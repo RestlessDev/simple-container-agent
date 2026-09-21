@@ -1,0 +1,10 @@
+{
+  "aad": "app-7f3a9c|env_secret",
+  "ct": "fnLOJZRBgo2PVAzfdik-SpBIbK3IHn8HOpysYXIlewmhEKP-Cow",
+  "enc": "o4dWSuiQ05bfLSydBSxaHLJpwpqOAy1tvlmbujzFb3Y",
+  "info": "scagent-sealed-v1",
+  "plain": "{\"PASSWORD\":\"hunter2\"}",
+  "priv_hex": "91f7a467df4ef97053ec2a47b6e619f632df9547bb009fd0bcc747909f1b7bd4",
+  "pub_hex": "b1f1b840de7a3241b02748cf9b05b74dc8c5e8451298738817bd76aa8ebe8c2b",
+  "v": 1
+}

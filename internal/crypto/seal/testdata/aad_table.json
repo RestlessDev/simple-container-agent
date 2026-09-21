@@ -1,0 +1,30 @@
+{
+  "comment": "AAD strings from API guide §8.2. The separator is a literal ASCII '|' (0x7c); no trailing separator, no whitespace.",
+  "rows": [
+    {
+      "builder": "AADEnvSecret",
+      "args": ["app-7f3a9c"],
+      "aad": "app-7f3a9c|env_secret"
+    },
+    {
+      "builder": "AADRegistryAuth",
+      "args": ["app-7f3a9c", "ghcr.io"],
+      "aad": "app-7f3a9c|registry_auth|ghcr.io"
+    },
+    {
+      "builder": "AADBackupTarget",
+      "args": ["b2-main"],
+      "aad": "agent|backup_target|b2-main"
+    },
+    {
+      "builder": "AADRestoreKey",
+      "args": ["app-7f3a9c-new"],
+      "aad": "app-7f3a9c-new|restore_key"
+    },
+    {
+      "builder": "AADBackupDataKey",
+      "args": ["app-7f3a9c", "2026-09-20T03-00-00Z"],
+      "aad": "app-7f3a9c|2026-09-20T03-00-00Z|data_key"
+    }
+  ]
+}

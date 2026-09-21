@@ -1,0 +1,10 @@
+{
+  "backup_id": "2026-09-20T03-00-00Z",
+  "ct": "GXKUjsf8KJ9HvGLe-8iMVxNFYEmygnM4dJFgxPZ--35lSZ381JnrcqgHaeEnW2Fr",
+  "data_key_hex": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+  "deployment_id": "app-7f3a9c",
+  "enc": "sln27pLcugERhQsTs_bczIJ3JvmwgjWrYpIraz8_Khk",
+  "info": "scagent-backup-v1",
+  "priv_hex": "3caa61bc13e56473e913a85c33cf4d603ac99a517eea95ed4573e772b64435f7",
+  "pub_hex": "693658254630f73ad8da78fb331bf976cd42f90e0e9c9e83f40c51072a6f7417"
+}
