@@ -38,19 +38,21 @@ func (tx *Tx) CreateOperation(ctx context.Context, op Operation) error {
 }
 
 // UpdateOperation applies fn to the operation with id and persists it.
-// Returns ErrNotFound if absent.
-func (s *Store) UpdateOperation(ctx context.Context, id string, fn func(*Operation)) error {
+// fn's error aborts the update. Returns ErrNotFound if absent.
+func (s *Store) UpdateOperation(ctx context.Context, id string, fn func(*Operation) error) error {
 	return s.WithTx(ctx, func(tx *Tx) error { return tx.UpdateOperation(ctx, id, fn) })
 }
 
 // UpdateOperation applies fn to the operation with id and persists it.
-// Returns ErrNotFound if absent.
-func (tx *Tx) UpdateOperation(ctx context.Context, id string, fn func(*Operation)) error {
+// fn's error aborts the update. Returns ErrNotFound if absent.
+func (tx *Tx) UpdateOperation(ctx context.Context, id string, fn func(*Operation) error) error {
 	op, err := tx.GetOperation(ctx, id)
 	if err != nil {
 		return err
 	}
-	fn(&op)
+	if err := fn(&op); err != nil {
+		return err
+	}
 	_, err = tx.tx.ExecContext(ctx, `UPDATE operations SET
 		deployment_id = ?, kind = ?, state = ?, progress_json = ?, result_json = ?, error_json = ?, updated_at = ?
 		WHERE id = ?`,
@@ -137,4 +139,34 @@ func (tx *Tx) ListOperations(ctx context.Context, depID string) ([]Operation, er
 		return nil, err
 	}
 	return out, rows.Err()
+}
+
+// PruneFinishedOperations deletes finished operations (succeeded or
+// failed) whose updated_at is older than cutoff and returns how many were
+// removed. Unfinished operations are never pruned.
+func (s *Store) PruneFinishedOperations(ctx context.Context, cutoff time.Time) (int, error) {
+	var out int
+	err := s.WithTx(ctx, func(tx *Tx) error {
+		n, err := tx.PruneFinishedOperations(ctx, cutoff)
+		if err != nil {
+			return err
+		}
+		out = n
+		return nil
+	})
+	return out, err
+}
+
+// PruneFinishedOperations deletes finished operations (succeeded or
+// failed) whose updated_at is older than cutoff and returns how many were
+// removed. Unfinished operations are never pruned.
+func (tx *Tx) PruneFinishedOperations(ctx context.Context, cutoff time.Time) (int, error) {
+	res, err := tx.tx.ExecContext(ctx, `DELETE FROM operations
+		WHERE state IN ('succeeded', 'failed') AND updated_at < ?`,
+		cutoff.UTC().Format(timeRFC3339Nano))
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return int(n), nil
 }

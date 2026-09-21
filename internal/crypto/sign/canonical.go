@@ -23,15 +23,15 @@ import (
 func CanonicalRequest(method, escapedPath, rawQuery string, ts int64, nonce string, body []byte) []byte {
 	sum := sha256.Sum256(body)
 	return []byte(fmt.Sprintf("SCA-ED25519-V1\n%s\n%s\n%s\n%d\n%s\n%x",
-		strings.ToUpper(method), escapedPath, canonicalQuery(rawQuery), ts, nonce, sum))
+		strings.ToUpper(method), escapedPath, CanonicalQuery(rawQuery), ts, nonce, sum))
 }
 
-// canonicalQuery re-encodes rawQuery with the pairs sorted by key then
+// CanonicalQuery re-encodes rawQuery with the pairs sorted by key then
 // value (guide §7.2; the Python reference signer sorts the parse_qsl list,
 // which is key-then-value). Encoding is standard form encoding: space as
 // '+', reserved characters percent-encoded with upper-case hex — the same
-// escaping url.Values.Encode() uses)Skip.
-func canonicalQuery(rawQuery string) string {
+// escaping url.Values.Encode() uses.
+func CanonicalQuery(rawQuery string) string {
 	if rawQuery == "" {
 		return ""
 	}

@@ -15,6 +15,7 @@ import (
 
 	"github.com/RestlessDev/simple-container-agent/code/internal/apierr"
 	"github.com/RestlessDev/simple-container-agent/code/internal/crypto/sign"
+	"github.com/RestlessDev/simple-container-agent/code/internal/ops"
 	"github.com/RestlessDev/simple-container-agent/code/internal/sys"
 	"github.com/RestlessDev/simple-container-agent/code/pkg/apitypes"
 )
@@ -37,6 +38,10 @@ type Options struct {
 	Nonces          *sign.NonceCache // replay protection; nil = disabled (tests)
 	SignatureWindow time.Duration    // timestamp skew; 0 = sign.DefaultWindow (60s)
 	MaxBodyBytes    int64            // request body limit; 0 = 1 MiB
+	Idem            IdemStore        // idempotency store; nil = disabled (tests)
+	Audit           AuditSink        // audit sink; nil = disabled (tests)
+	RateLimit       *RateLimit       // per-IP rate limit; nil = guide §7.5 defaults
+	Ops             *ops.Service     // operations endpoint backing; nil = 404
 }
 
 // Middleware wraps a handler. The chain order is documented in use.
@@ -52,13 +57,12 @@ type Server struct {
 	routes []string
 }
 
-// New builds a Server. The middleware chain starts as
-// recover → requestID → sizeLimit → signature → role; the ready gate is
-// applied per-route (it needs the route's ServeWhenNotReady flag). The
-// documented full order is
+// New builds a Server. The middleware chain is
 // recover → requestID → sizeLimit → rateLimit → signature → role →
-// ready (503 gate) → idempotency → audit; task 11 inserts the missing
-// pieces with use.
+// audit → idempotency; the ready gate is applied per-route (it needs the
+// route's ServeWhenNotReady flag), inside the mux. Audit wraps outside
+// idempotency so replays are audited with the replayed status; rateLimit
+// sits before signature so floods are rejected cheaply.
 func New(o Options) *Server {
 	if o.Logger == nil {
 		o.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -72,6 +76,9 @@ func New(o Options) *Server {
 	if o.MaxBodyBytes == 0 {
 		o.MaxBodyBytes = apitypes.MaxBodyBytes
 	}
+	if o.RateLimit == nil {
+		o.RateLimit = DefaultRateLimit
+	}
 	s := &Server{
 		mux:  http.NewServeMux(),
 		opts: o,
@@ -79,8 +86,15 @@ func New(o Options) *Server {
 	s.use(recoverMW(o.Logger))
 	s.use(requestIDMW(o.Rnd))
 	s.use(sizeLimitMW(o.MaxBodyBytes))
+	s.use(rateLimitMW(o.RateLimit, o.Clock))
 	s.use(signatureMW(o.Keys, o.Nonces, o.Clock, o.SignatureWindow, o.Logger))
 	s.use(roleMW())
+	if o.Audit != nil {
+		s.use(auditMW(o.Audit, o.Clock))
+	}
+	if o.Idem != nil {
+		s.use(idempotencyMiddleware(o.Idem, o.Clock))
+	}
 	// The catch-all 404 handler is behind the same middleware chain, so
 	// an unsigned probe of an unknown path gets 401, not a
 	// route-existence oracle.
@@ -89,6 +103,9 @@ func New(o Options) *Server {
 	// readiness gate so operators can see why the agent is not ready,
 	// but NOT exempt from signing.
 	s.HandleFunc("GET /v1/agent/health", s.handleHealth, ServeWhenNotReady())
+	// Operations endpoint (guide §9.3): read-only, so the default role
+	// for GET applies.
+	s.HandleFunc("GET /v1/operations/{id}", s.handleGetOperation)
 	return s
 }
 

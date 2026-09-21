@@ -52,6 +52,7 @@ func signatureMW(keys *sign.KeySet, nonces *sign.NonceCache, clk sys.Clock, wind
 				return
 			}
 			r.Body = io.NopCloser(bytes.NewReader(body))
+			r = r.WithContext(withBody(r.Context(), body))
 			r = r.WithContext(WithPrincipal(r.Context(), Principal{KeyID: pk.ID, Role: pk.Role}))
 			next.ServeHTTP(w, r)
 		})

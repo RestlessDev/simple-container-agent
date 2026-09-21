@@ -17,6 +17,7 @@ const (
 	ctxKeyRequestID ctxKey = iota
 	ctxKeyLogger
 	ctxKeyPrincipal
+	ctxKeyBody
 )
 
 // WithRequestID returns a context carrying the request id.
@@ -57,6 +58,21 @@ func WithPrincipal(ctx context.Context, p Principal) context.Context {
 func PrincipalFrom(ctx context.Context) (Principal, bool) {
 	p, ok := ctx.Value(ctxKeyPrincipal).(Principal)
 	return p, ok
+}
+
+// withBody returns a context carrying the exact request body bytes read by
+// the signature middleware (the signature covers them, so they are the
+// authoritative copy; the idempotency middleware hashes them instead of
+// re-reading the body).
+func withBody(ctx context.Context, body []byte) context.Context {
+	return context.WithValue(ctx, ctxKeyBody, body)
+}
+
+// bodyFrom returns the request body bytes stored by the signature
+// middleware, or nil.
+func bodyFrom(ctx context.Context) []byte {
+	b, _ := ctx.Value(ctxKeyBody).([]byte)
+	return b
 }
 
 // ClientPubKey returns the Ed25519 public key from the client certificate

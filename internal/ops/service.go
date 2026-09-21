@@ -1,0 +1,278 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package ops
+
+import (
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"time"
+
+	"github.com/RestlessDev/simple-container-agent/code/internal/apierr"
+	"github.com/RestlessDev/simple-container-agent/code/internal/state"
+	"github.com/RestlessDev/simple-container-agent/code/internal/sys"
+	"github.com/RestlessDev/simple-container-agent/code/pkg/apitypes"
+)
+
+// DefaultRetention is how long finished operations are kept (guide §9.3:
+// at least 24 h).
+const DefaultRetention = 48 * time.Hour
+
+// MaxWait caps the ?wait=true duration (guide §9.3).
+const MaxWait = 120 * time.Second
+
+// resultCap bounds the stored result JSON so post-deploy output stays
+// under 64 KiB per stream.
+const resultCap = 64 << 10
+
+// Service wraps the state store's operations table.
+type Service struct {
+	Store *state.Store
+	Clock sys.Clock
+	Rand  io.Reader
+}
+
+// Start creates a new operation in state pending with the given steps
+// pre-registered as pending. kind must be one of the apitypes.Op*
+// constants. depID is empty for agent-level operations.
+func (s *Service) Start(ctx context.Context, depID, kind string, steps ...string) (apitypes.Operation, error) {
+	if !isKnownKind(kind) {
+		return apitypes.Operation{}, fmt.Errorf("ops: unknown operation kind %q", kind)
+	}
+	id, err := s.newID()
+	if err != nil {
+		return apitypes.Operation{}, err
+	}
+	now := s.Clock.Now().UTC()
+	opSteps := make([]apitypes.OpStep, 0, len(steps))
+	for _, name := range steps {
+		opSteps = append(opSteps, apitypes.OpStep{Name: name, State: apitypes.OpPending})
+	}
+	progress, err := json.Marshal(opSteps)
+	if err != nil {
+		return apitypes.Operation{}, err
+	}
+	op := apitypes.Operation{
+		ID:           id,
+		Kind:         kind,
+		DeploymentID: depID,
+		State:        apitypes.OpPending,
+		CreatedAt:    now,
+		UpdatedAt:    now,
+		Steps:        opSteps,
+		Result:       json.RawMessage("null"),
+	}
+	if err := s.Store.CreateOperation(ctx, state.Operation{
+		ID:           id,
+		DeploymentID: depID,
+		Kind:         kind,
+		State:        apitypes.OpPending,
+		ProgressJSON: progress,
+		ResultJSON:   []byte("null"),
+		ErrorJSON:    []byte("null"),
+	}); err != nil {
+		return apitypes.Operation{}, err
+	}
+	return op, nil
+}
+
+// InFlight returns the id of a pending or running operation for depID, if
+// any. Handlers and the engine use it to answer 409 operation_in_progress
+// with details.operation_id.
+func (s *Service) InFlight(ctx context.Context, depID string) (opID string, ok bool, err error) {
+	ops, err := s.Store.ListOperations(ctx, depID)
+	if err != nil {
+		return "", false, err
+	}
+	for _, op := range ops {
+		if op.State == apitypes.OpPending || op.State == apitypes.OpRunning {
+			return op.ID, true, nil
+		}
+	}
+	return "", false, nil
+}
+
+// ListUnfinished returns every pending or running operation, for the
+// reconciler (task 31).
+func (s *Service) ListUnfinished(ctx context.Context) ([]apitypes.Operation, error) {
+	ops, err := s.Store.ListOperations(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	var out []apitypes.Operation
+	for _, op := range ops {
+		if op.State == apitypes.OpPending || op.State == apitypes.OpRunning {
+			out = append(out, toAPI(op))
+		}
+	}
+	return out, nil
+}
+
+// Prune deletes finished operations older than the retention and returns
+// how many were removed. Unfinished operations are never pruned.
+func (s *Service) Prune(ctx context.Context, olderThan time.Duration) (int, error) {
+	cutoff := s.Clock.Now().Add(-olderThan)
+	return s.Store.PruneFinishedOperations(ctx, cutoff)
+}
+
+// Step updates one step of the operation. The first step that becomes
+// running moves the operation from pending to running; a step that
+// becomes succeeded or failed gets finished_at. Unknown step names are
+// appended (names are informative, guide §9.3).
+func (s *Service) Step(ctx context.Context, id, name, st, detail string) error {
+	return s.Store.UpdateOperation(ctx, id, func(op *state.Operation) error {
+		var steps []apitypes.OpStep
+		if err := json.Unmarshal(op.ProgressJSON, &steps); err != nil {
+			return err
+		}
+		now := s.Clock.Now().UTC()
+		idx := -1
+		for i := range steps {
+			if steps[i].Name == name {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			steps = append(steps, apitypes.OpStep{Name: name})
+			idx = len(steps) - 1
+		}
+		steps[idx].State = st
+		steps[idx].Detail = detail
+		if st == apitypes.OpRunning && steps[idx].StartedAt == nil {
+			steps[idx].StartedAt = &now
+		}
+		if st == apitypes.OpSucceeded || st == apitypes.OpFailed {
+			steps[idx].FinishedAt = &now
+		}
+		progress, err := json.Marshal(steps)
+		if err != nil {
+			return err
+		}
+		op.ProgressJSON = progress
+		if op.State == apitypes.OpPending && st == apitypes.OpRunning {
+			op.State = apitypes.OpRunning
+		}
+		return nil
+	})
+}
+
+// Succeed marks the operation succeeded and stores the kind-specific
+// result, capped at 64 KiB.
+func (s *Service) Succeed(ctx context.Context, id string, result any) error {
+	b, err := json.Marshal(result)
+	if err != nil {
+		return err
+	}
+	if len(b) > resultCap {
+		b = b[:resultCap]
+	}
+	return s.Store.UpdateOperation(ctx, id, func(op *state.Operation) error {
+		op.State = apitypes.OpSucceeded
+		op.ResultJSON = b
+		op.ErrorJSON = []byte("null")
+		return nil
+	})
+}
+
+// Fail marks the operation failed and stores the canonical apierr
+// code/message/details — never the raw cause text of an unknown error.
+func (s *Service) Fail(ctx context.Context, id string, err error) error {
+	ae := apierr.From(err)
+	detail := apitypes.ErrorDetail{Code: ae.Code, Message: ae.Message, Details: ae.Details}
+	b, err := json.Marshal(detail)
+	if err != nil {
+		return err
+	}
+	return s.Store.UpdateOperation(ctx, id, func(op *state.Operation) error {
+		op.State = apitypes.OpFailed
+		op.ResultJSON = []byte("null")
+		op.ErrorJSON = b
+		return nil
+	})
+}
+
+// Get returns the operation with id, or state.ErrNotFound.
+func (s *Service) Get(ctx context.Context, id string) (apitypes.Operation, error) {
+	op, err := s.Store.GetOperation(ctx, id)
+	if err != nil {
+		return apitypes.Operation{}, err
+	}
+	return toAPI(op), nil
+}
+
+// Wait polls the operation until it finishes, ctx is cancelled, or max
+// elapses (capped at MaxWait). done is true only when the operation
+// reached succeeded or failed.
+func (s *Service) Wait(ctx context.Context, id string, max time.Duration) (op apitypes.Operation, done bool, err error) {
+	if max > MaxWait {
+		max = MaxWait
+	}
+	ticker := s.Clock.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	deadline := s.Clock.Now().Add(max)
+	for {
+		op, err = s.Get(ctx, id)
+		if err != nil {
+			return op, false, err
+		}
+		if op.State == apitypes.OpSucceeded || op.State == apitypes.OpFailed {
+			return op, true, nil
+		}
+		select {
+		case <-ctx.Done():
+			return op, false, ctx.Err()
+		case <-ticker.C():
+		}
+		if !s.Clock.Now().Before(deadline) {
+			return op, false, nil
+		}
+	}
+}
+
+// newID returns "op_" + 12 random bytes hex (24 hex chars, guide §9.3).
+func (s *Service) newID() (string, error) {
+	b := make([]byte, 12)
+	if _, err := io.ReadFull(s.Rand, b); err != nil {
+		return "", err
+	}
+	return "op_" + hex.EncodeToString(b), nil
+}
+
+// toAPI converts a state row to the API operation.
+func toAPI(op state.Operation) apitypes.Operation {
+	out := apitypes.Operation{
+		ID:           op.ID,
+		Kind:         op.Kind,
+		DeploymentID: op.DeploymentID,
+		State:        op.State,
+		CreatedAt:    op.CreatedAt,
+		UpdatedAt:    op.UpdatedAt,
+		Result:       json.RawMessage(op.ResultJSON),
+	}
+	if len(op.ProgressJSON) > 0 {
+		_ = json.Unmarshal(op.ProgressJSON, &out.Steps)
+	}
+	if len(op.ErrorJSON) > 0 && string(op.ErrorJSON) != "null" {
+		var ed apitypes.ErrorDetail
+		if json.Unmarshal(op.ErrorJSON, &ed) == nil {
+			out.Error = &ed
+		}
+	}
+	return out
+}
+
+// isKnownKind reports whether kind is one of the apitypes.Op* constants.
+func isKnownKind(kind string) bool {
+	switch kind {
+	case apitypes.OpDeploymentCreate, apitypes.OpDeploymentUpdate, apitypes.OpDeploymentPatch,
+		apitypes.OpDeploymentRedeploy, apitypes.OpDeploymentStart, apitypes.OpDeploymentStop,
+		apitypes.OpDeploymentRestart, apitypes.OpDeploymentDelete, apitypes.OpDeploymentExec,
+		apitypes.OpBackupCreate, apitypes.OpBackupVerify, apitypes.OpAgentUpgrade,
+		apitypes.OpAgentDecommission:
+		return true
+	}
+	return false
+}
