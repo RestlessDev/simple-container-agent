@@ -37,43 +37,6 @@ func (c *Client) Version(ctx context.Context) (podman.VersionInfo, error) {
 	}, nil
 }
 
-// Task 14: networks, volumes, secrets.
-
-// CreateNetwork is not implemented until task 14.
-func (c *Client) CreateNetwork(ctx context.Context, s podman.NetworkSpec) (podman.NetworkInfo, error) {
-	return podman.NetworkInfo{}, errors.New("not implemented")
-}
-
-// InspectNetwork is not implemented until task 14.
-func (c *Client) InspectNetwork(ctx context.Context, name string) (podman.NetworkInfo, error) {
-	return podman.NetworkInfo{}, errors.New("not implemented")
-}
-
-// RemoveNetwork is not implemented until task 14.
-func (c *Client) RemoveNetwork(ctx context.Context, name string) error {
-	return errors.New("not implemented")
-}
-
-// CreateVolume is not implemented until task 14.
-func (c *Client) CreateVolume(ctx context.Context, s podman.VolumeSpec) (podman.VolumeInfo, error) {
-	return podman.VolumeInfo{}, errors.New("not implemented")
-}
-
-// RemoveVolume is not implemented until task 14.
-func (c *Client) RemoveVolume(ctx context.Context, name string, force bool) error {
-	return errors.New("not implemented")
-}
-
-// CreateSecret is not implemented until task 14.
-func (c *Client) CreateSecret(ctx context.Context, name string, data []byte) error {
-	return errors.New("not implemented")
-}
-
-// RemoveSecret is not implemented until task 14.
-func (c *Client) RemoveSecret(ctx context.Context, name string) error {
-	return errors.New("not implemented")
-}
-
 // Task 15: logs, stats, exec, events.
 
 // Logs is not implemented until task 15.

@@ -1,0 +1,9 @@
+{
+  "Name": "scagent-app-1-data",
+  "Driver": "local",
+  "Mountpoint": "/var/lib/containers/storage/volumes/scagent-app-1-data/_data",
+  "Labels": {
+    "app": "db"
+  },
+  "Options": {}
+}

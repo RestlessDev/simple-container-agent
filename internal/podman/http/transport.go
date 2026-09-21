@@ -63,16 +63,24 @@ func (c *Client) libpodPath(endpoint string) string {
 // checks the status, and decodes the JSON body into out (if non-nil).
 // 2xx is success; 304 is success only via do304.
 func (c *Client) do(ctx context.Context, method, path string, query url.Values, body []byte, out any) error {
-	return c.doStatus(ctx, method, path, query, body, out, false)
+	ct := ""
+	if body != nil {
+		ct = "application/json"
+	}
+	return c.doStatus(ctx, method, path, query, body, out, false, ct)
 }
 
 // do304 is do with 304 treated as success (start/stop on an already
 // started/stopped container).
 func (c *Client) do304(ctx context.Context, method, path string, query url.Values, body []byte, out any) error {
-	return c.doStatus(ctx, method, path, query, body, out, true)
+	ct := ""
+	if body != nil {
+		ct = "application/json"
+	}
+	return c.doStatus(ctx, method, path, query, body, out, true, ct)
 }
 
-func (c *Client) doStatus(ctx context.Context, method, path string, query url.Values, body []byte, out any, ok304 bool) error {
+func (c *Client) doStatus(ctx context.Context, method, path string, query url.Values, body []byte, out any, ok304 bool, ct string) error {
 	if c.timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, c.timeout)
@@ -86,8 +94,8 @@ func (c *Client) doStatus(ctx context.Context, method, path string, query url.Va
 	if err != nil {
 		return err
 	}
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
+	if ct != "" {
+		req.Header.Set("Content-Type", ct)
 	}
 	resp, err := c.hc.Do(req)
 	if err != nil {

@@ -1,0 +1,18 @@
+{
+  "dns_enabled": true,
+  "driver": "bridge",
+  "internal": true,
+  "ipv6_enabled": false,
+  "labels": {
+    "app": "db"
+  },
+  "name": "scagent-app-1-net",
+  "options": {
+    "isolate": "true"
+  },
+  "subnets": [
+    {
+      "subnet": "10.89.5.0/24"
+    }
+  ]
+}

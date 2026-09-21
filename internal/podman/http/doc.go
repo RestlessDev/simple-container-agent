@@ -30,4 +30,15 @@
 // a real socket in the VM is the authority; if a field name is wrong
 // there, fix the mapping, regenerate goldens with -update, and record
 // the correction here.
+//
+// Task 14 notes:
+//   - Networks use lower-case JSON keys; volumes use upper-case Name,
+//     Label, Options, Mountpoint (a libpod inconsistency).
+//   - The bridge interface name comes from network_interface; if absent
+//     in a Podman version it is returned empty and task 28's firewall
+//     model matches on subnet instead.
+//   - Secrets use the file driver, which stores payloads unencrypted
+//     (root-only) under the graph root. Accepted risk: the agent's own
+//     copy is encrypted at rest (task 07) and the payload never appears
+//     in logs or error messages.
 package http

@@ -1,0 +1,16 @@
+{
+  "name": "scagent-app-1-net",
+  "id": "n1",
+  "driver": "bridge",
+  "network_interface": "podman1",
+  "subnets": [
+    {
+      "subnet": "10.89.5.0/24",
+      "gateway": "10.89.5.1"
+    }
+  ],
+  "ipv6_enabled": false,
+  "internal": false,
+  "dns_enabled": true,
+  "labels": {}
+}

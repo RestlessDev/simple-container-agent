@@ -32,11 +32,53 @@ func realClient(t *testing.T) *podmanhttp.Client {
 }
 
 // TestConformance_RealPodman runs the conformance suite against the real
-// client. Task 13 implements ping/version/images/containers only; tasks
-// 14-15 flip the remaining caps on.
+// client. Task 13 implemented ping/version/images/containers; task 14
+// adds networks/volumes/secrets; task 15 will add logs/exec/events.
 func TestConformance_RealPodman(t *testing.T) {
 	c := realClient(t)
-	podmantest.Run(t, func(t *testing.T) podman.Client { return c }, podmantest.Caps{})
+	podmantest.Run(t, func(t *testing.T) podman.Client { return c }, podmantest.Caps{
+		Networks: true,
+		Volumes:  true,
+		Secrets:  true,
+	})
+}
+
+// TestNetworkInterfaceNameMatchesHost creates a network and asserts the
+// bridge interface actually exists on the host.
+func TestNetworkInterfaceNameMatchesHost(t *testing.T) {
+	c := realClient(t)
+	ctx := context.Background()
+	name := "sca-iface-" + time.Now().Format("150405")
+	info, err := c.CreateNetwork(ctx, podman.NetworkSpec{Name: name})
+	if err != nil {
+		t.Fatalf("CreateNetwork: %v", err)
+	}
+	t.Cleanup(func() { _ = c.RemoveNetwork(ctx, name) })
+	if info.Interface == "" {
+		t.Skipf("network_interface absent in this Podman version; task 28 matches on subnet")
+	}
+	if _, err := os.Stat("/sys/class/net/" + info.Interface); err != nil {
+		t.Fatalf("bridge interface %s missing on host: %v", info.Interface, err)
+	}
+}
+
+// TestVolumeMountpointExists creates a volume and asserts its mountpoint
+// directory exists on the host.
+func TestVolumeMountpointExists(t *testing.T) {
+	c := realClient(t)
+	ctx := context.Background()
+	name := "sca-vol-" + time.Now().Format("150405")
+	info, err := c.CreateVolume(ctx, podman.VolumeSpec{Name: name})
+	if err != nil {
+		t.Fatalf("CreateVolume: %v", err)
+	}
+	t.Cleanup(func() { _ = c.RemoveVolume(ctx, name, true) })
+	if info.Mountpoint == "" {
+		t.Fatalf("empty mountpoint")
+	}
+	if st, err := os.Stat(info.Mountpoint); err != nil || !st.IsDir() {
+		t.Fatalf("mountpoint %s is not a directory: %v", info.Mountpoint, err)
+	}
 }
 
 // TestSpecGeneratorFeatures creates a container with limits, ports,
