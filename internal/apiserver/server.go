@@ -27,13 +27,16 @@ type Readiness interface {
 
 // Options configures the server.
 type Options struct {
-	Ready   Readiness // nil = always ready (tests); task 38 wires the real one
-	Cert    tls.Certificate
-	Keys    *sign.KeySet
-	Logger  *slog.Logger
-	Clock   sys.Clock
-	Version string
-	Rnd     io.Reader // request ids; nil = crypto/rand.Reader
+	Ready           Readiness // nil = always ready (tests); task 38 wires the real one
+	Cert            tls.Certificate
+	Keys            *sign.KeySet
+	Logger          *slog.Logger
+	Clock           sys.Clock
+	Version         string
+	Rnd             io.Reader        // request ids; nil = crypto/rand.Reader
+	Nonces          *sign.NonceCache // replay protection; nil = disabled (tests)
+	SignatureWindow time.Duration    // timestamp skew; 0 = sign.DefaultWindow (60s)
+	MaxBodyBytes    int64            // request body limit; 0 = 1 MiB
 }
 
 // Middleware wraps a handler. The chain order is documented in use.
@@ -50,11 +53,12 @@ type Server struct {
 }
 
 // New builds a Server. The middleware chain starts as
-// recover → requestID; the ready gate is applied per-route (it needs the
-// route's ServeWhenNotReady flag). The documented full order is
+// recover → requestID → sizeLimit → signature → role; the ready gate is
+// applied per-route (it needs the route's ServeWhenNotReady flag). The
+// documented full order is
 // recover → requestID → sizeLimit → rateLimit → signature → role →
-// ready (503 gate) → idempotency → audit; tasks 10 and 11 insert the
-// missing pieces with use.
+// ready (503 gate) → idempotency → audit; task 11 inserts the missing
+// pieces with use.
 func New(o Options) *Server {
 	if o.Logger == nil {
 		o.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -65,18 +69,25 @@ func New(o Options) *Server {
 	if o.Rnd == nil {
 		o.Rnd = rand.Reader
 	}
+	if o.MaxBodyBytes == 0 {
+		o.MaxBodyBytes = apitypes.MaxBodyBytes
+	}
 	s := &Server{
 		mux:  http.NewServeMux(),
 		opts: o,
 	}
 	s.use(recoverMW(o.Logger))
 	s.use(requestIDMW(o.Rnd))
+	s.use(sizeLimitMW(o.MaxBodyBytes))
+	s.use(signatureMW(o.Keys, o.Nonces, o.Clock, o.SignatureWindow, o.Logger))
+	s.use(roleMW())
 	// The catch-all 404 handler is behind the same middleware chain, so
-	// an unsigned probe of an unknown path gets 401 (task 10), not a
+	// an unsigned probe of an unknown path gets 401, not a
 	// route-existence oracle.
 	s.mux.Handle("/", s.wrapRoute(&route{pattern: "/", handler: http.HandlerFunc(notFoundJSON)}))
 	// Stub health endpoint (full body is task 26); exempt from the
-	// readiness gate so operators can see why the agent is not ready.
+	// readiness gate so operators can see why the agent is not ready,
+	// but NOT exempt from signing.
 	s.HandleFunc("GET /v1/agent/health", s.handleHealth, ServeWhenNotReady())
 	return s
 }
@@ -137,6 +148,9 @@ func (s *Server) wrapRoute(rt *route) http.Handler {
 		}
 		inner.ServeHTTP(w, r)
 	})
+	if rt.role == sign.RoleAdmin {
+		h = adminGate(h)
+	}
 	if s.opts.Ready != nil {
 		h = readyGate(s.opts.Ready, rt.exempt)(h)
 	}

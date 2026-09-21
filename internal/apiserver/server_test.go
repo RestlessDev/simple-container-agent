@@ -4,12 +4,15 @@ package apiserver
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"math/big"
@@ -57,9 +60,33 @@ func testServer(t *testing.T, ready Readiness, keys ...ed25519.PublicKey) (*Serv
 func pinnedKeys(pubs ...ed25519.PublicKey) []sign.PinnedKey {
 	out := make([]sign.PinnedKey, 0, len(pubs))
 	for i, p := range pubs {
-		out = append(out, sign.PinnedKey{ID: string(rune('a' + i)), Pub: p, Role: sign.RoleAdmin})
+		out = append(out, sign.PinnedKey{ID: fmt.Sprintf("k%d", i+1), Pub: p, Role: sign.RoleAdmin})
 	}
 	return out
+}
+
+// testNonce returns a unique nonce valid under the sign package's
+// pattern (16-64 chars of [A-Za-z0-9_-]).
+func testNonce(n int) string {
+	return fmt.Sprintf("n%015d", n)
+}
+
+// testSigner signs requests with one pinned key. Each call uses a fresh
+// nonce so consecutive requests are not replays.
+type testSigner struct {
+	t     *testing.T
+	clk   sys.Clock
+	priv  ed25519.PrivateKey
+	keyID string
+	n     int
+}
+
+func (s *testSigner) req(method, path string, body []byte) *http.Request {
+	s.t.Helper()
+	s.n++
+	req := httptest.NewRequest(method, path, bytes.NewReader(body))
+	sign.Sign(s.priv, s.keyID, req, body, s.clk.Now(), testNonce(s.n))
+	return req
 }
 
 func testLogger() *slog.Logger {
@@ -123,21 +150,28 @@ func tlsClient(t *testing.T, addr string, cert tls.Certificate) (*tls.Conn, erro
 	return conn, nil
 }
 
-// doTLSRequest performs one HTTP/1.1 request over a fresh TLS connection
-// and returns the response. The TLS 1.3 client-certificate subtlety means
-// handshake errors can surface on the first read/write, so this returns
-// any error from dial, handshake, write, or read.
-func doTLSRequest(t *testing.T, addr string, cert tls.Certificate, method, path string) (*http.Response, error) {
+// doSignedTLSRequest performs one signed HTTP/1.1 request over a fresh
+// TLS connection and returns the response. The request is signed with the
+// client certificate's private key under keyID. The TLS 1.3
+// client-certificate subtlety means handshake errors can surface on the
+// first read/write, so this returns any error from dial, handshake,
+// write, or read.
+func doSignedTLSRequest(t *testing.T, addr string, cert tls.Certificate, keyID string, clk sys.Clock, method, path string, body []byte) (*http.Response, error) {
 	t.Helper()
 	conn, err := tlsClient(t, addr, cert)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = conn.Close() }()
-	req, err := http.NewRequest(method, "https://"+addr+path, nil)
+	req, err := http.NewRequest(method, "https://"+addr+path, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
+	priv, ok := cert.PrivateKey.(ed25519.PrivateKey)
+	if !ok {
+		return nil, errors.New("client cert key is not Ed25519")
+	}
+	sign.Sign(priv, keyID, req, body, clk.Now(), testNonce(1))
 	if err := req.Write(conn); err != nil {
 		return nil, err
 	}
@@ -187,8 +221,9 @@ func TestServer_RejectsUnpinnedClientKey(t *testing.T) {
 
 func TestServer_AcceptsPinnedClientKey(t *testing.T) {
 	cert, pub := clientCert(t)
+	clk := sys.NewFakeClock(time.Date(2026, 9, 21, 0, 0, 0, 0, time.UTC))
 	_, srv := testServer(t, nil, pub)
-	resp, err := doTLSRequest(t, srv.Listener.Addr().String(), cert, "GET", "/v1/agent/health")
+	resp, err := doSignedTLSRequest(t, srv.Listener.Addr().String(), cert, "k1", clk, "GET", "/v1/agent/health", nil)
 	if err != nil {
 		t.Fatalf("request: %v", err)
 	}
@@ -223,10 +258,11 @@ func TestServer_RejectsTLS12(t *testing.T) {
 func TestServer_KeySetReplaceTakesEffectWithoutRestart(t *testing.T) {
 	certA, pubA := clientCert(t)
 	certB, pubB := clientCert(t)
+	clk := sys.NewFakeClock(time.Date(2026, 9, 21, 0, 0, 0, 0, time.UTC))
 	s, srv := testServer(t, nil, pubA)
 
 	// certA works.
-	resp, err := doTLSRequest(t, srv.Listener.Addr().String(), certA, "GET", "/v1/agent/health")
+	resp, err := doSignedTLSRequest(t, srv.Listener.Addr().String(), certA, "k1", clk, "GET", "/v1/agent/health", nil)
 	if err != nil {
 		t.Fatalf("certA request: %v", err)
 	}
@@ -237,7 +273,7 @@ func TestServer_KeySetReplaceTakesEffectWithoutRestart(t *testing.T) {
 
 	// Add pubB: a new connection with certB now works.
 	s.opts.Keys.Replace(pinnedKeys(pubA, pubB))
-	resp, err = doTLSRequest(t, srv.Listener.Addr().String(), certB, "GET", "/v1/agent/health")
+	resp, err = doSignedTLSRequest(t, srv.Listener.Addr().String(), certB, "k2", clk, "GET", "/v1/agent/health", nil)
 	if err != nil {
 		t.Fatalf("certB request after replace: %v", err)
 	}
@@ -259,7 +295,7 @@ func TestServer_KeySetReplaceTakesEffectWithoutRestart(t *testing.T) {
 			t.Fatalf("certB still accepted after removal")
 		}
 	}
-	resp, err = doTLSRequest(t, srv.Listener.Addr().String(), certA, "GET", "/v1/agent/health")
+	resp, err = doSignedTLSRequest(t, srv.Listener.Addr().String(), certA, "k1", clk, "GET", "/v1/agent/health", nil)
 	if err != nil {
 		t.Fatalf("existing certA connection failed after replace: %v", err)
 	}
@@ -272,8 +308,9 @@ func TestServer_KeySetReplaceTakesEffectWithoutRestart(t *testing.T) {
 func TestServer_ClientCertExpiryIgnored(t *testing.T) {
 	cert := expiredClientCert(t)
 	pub := cert.Leaf.PublicKey.(ed25519.PublicKey)
+	clk := sys.NewFakeClock(time.Date(2026, 9, 21, 0, 0, 0, 0, time.UTC))
 	_, srv := testServer(t, nil, pub)
-	resp, err := doTLSRequest(t, srv.Listener.Addr().String(), cert, "GET", "/v1/agent/health")
+	resp, err := doSignedTLSRequest(t, srv.Listener.Addr().String(), cert, "k1", clk, "GET", "/v1/agent/health", nil)
 	if err != nil {
 		t.Fatalf("expired cert request: %v", err)
 	}
@@ -285,14 +322,20 @@ func TestServer_ClientCertExpiryIgnored(t *testing.T) {
 
 func TestNotReady_Returns503JSONForEveryRouteExceptHealthAndInfo(t *testing.T) {
 	ready := &fakeReadiness{ok: false, reason: "firewall not applied"}
+	clk := sys.NewFakeClock(time.Date(2026, 9, 21, 0, 0, 0, 0, time.UTC))
+	pub, priv, err := ed25519.GenerateKey(testutil.SeededRand(3))
+	if err != nil {
+		t.Fatalf("GenerateKey: %v", err)
+	}
 	s := New(Options{
 		Ready:  ready,
 		Cert:   mustCert(t),
-		Keys:   sign.NewKeySet(),
-		Clock:  sys.NewFakeClock(time.Date(2026, 9, 21, 0, 0, 0, 0, time.UTC)),
+		Keys:   sign.NewKeySet(pinnedKeys(pub)...),
+		Clock:  clk,
 		Rnd:    testutil.SeededRand(1),
 		Logger: testLogger(),
 	})
+	sg := &testSigner{t: t, clk: clk, priv: priv, keyID: "k1"}
 	ok := func(w http.ResponseWriter, r *http.Request) {
 		WriteJSON(w, http.StatusOK, map[string]string{"ok": "true"})
 	}
@@ -302,7 +345,7 @@ func TestNotReady_Returns503JSONForEveryRouteExceptHealthAndInfo(t *testing.T) {
 	s.HandleFunc("POST /v1/probe-c", ok)
 
 	rr := httptest.NewRecorder()
-	s.Handler().ServeHTTP(rr, httptest.NewRequest("GET", "/v1/probe-b", nil))
+	s.Handler().ServeHTTP(rr, sg.req("GET", "/v1/probe-b", nil))
 	if rr.Code != http.StatusServiceUnavailable {
 		t.Fatalf("probe-b: got %d, want 503", rr.Code)
 	}
@@ -311,14 +354,14 @@ func TestNotReady_Returns503JSONForEveryRouteExceptHealthAndInfo(t *testing.T) {
 	}
 
 	rr = httptest.NewRecorder()
-	s.Handler().ServeHTTP(rr, httptest.NewRequest("POST", "/v1/probe-c", nil))
+	s.Handler().ServeHTTP(rr, sg.req("POST", "/v1/probe-c", nil))
 	if rr.Code != http.StatusServiceUnavailable {
 		t.Fatalf("probe-c: got %d, want 503", rr.Code)
 	}
 
 	for _, path := range []string{"/v1/agent/health", "/v1/agent/info", "/v1/probe-a"} {
 		rr = httptest.NewRecorder()
-		s.Handler().ServeHTTP(rr, httptest.NewRequest("GET", path, nil))
+		s.Handler().ServeHTTP(rr, sg.req("GET", path, nil))
 		if rr.Code != http.StatusOK {
 			t.Fatalf("%s: got %d, want 200", path, rr.Code)
 		}
@@ -327,24 +370,30 @@ func TestNotReady_Returns503JSONForEveryRouteExceptHealthAndInfo(t *testing.T) {
 
 func TestNotReady_FlipsWithoutRestart(t *testing.T) {
 	ready := &fakeReadiness{ok: false}
+	clk := sys.NewFakeClock(time.Date(2026, 9, 21, 0, 0, 0, 0, time.UTC))
+	pub, priv, err := ed25519.GenerateKey(testutil.SeededRand(3))
+	if err != nil {
+		t.Fatalf("GenerateKey: %v", err)
+	}
 	s := New(Options{
 		Ready:  ready,
 		Cert:   mustCert(t),
-		Keys:   sign.NewKeySet(),
-		Clock:  sys.NewFakeClock(time.Date(2026, 9, 21, 0, 0, 0, 0, time.UTC)),
+		Keys:   sign.NewKeySet(pinnedKeys(pub)...),
+		Clock:  clk,
 		Rnd:    testutil.SeededRand(1),
 		Logger: testLogger(),
 	})
+	sg := &testSigner{t: t, clk: clk, priv: priv, keyID: "k1"}
 	s.HandleFunc("GET /v1/probe", func(w http.ResponseWriter, r *http.Request) { WriteJSON(w, 200, map[string]string{"ok": "true"}) })
 
 	rr := httptest.NewRecorder()
-	s.Handler().ServeHTTP(rr, httptest.NewRequest("GET", "/v1/probe", nil))
+	s.Handler().ServeHTTP(rr, sg.req("GET", "/v1/probe", nil))
 	if rr.Code != http.StatusServiceUnavailable {
 		t.Fatalf("not ready: got %d, want 503", rr.Code)
 	}
 	ready.ok = true
 	rr = httptest.NewRecorder()
-	s.Handler().ServeHTTP(rr, httptest.NewRequest("GET", "/v1/probe", nil))
+	s.Handler().ServeHTTP(rr, sg.req("GET", "/v1/probe", nil))
 	if rr.Code != http.StatusOK {
 		t.Fatalf("ready: got %d, want 200", rr.Code)
 	}
@@ -352,38 +401,77 @@ func TestNotReady_FlipsWithoutRestart(t *testing.T) {
 
 func TestNotReady_ReasonNotLeakedToClient(t *testing.T) {
 	ready := &fakeReadiness{ok: false, reason: "firewall not applied"}
+	clk := sys.NewFakeClock(time.Date(2026, 9, 21, 0, 0, 0, 0, time.UTC))
+	pub, priv, err := ed25519.GenerateKey(testutil.SeededRand(3))
+	if err != nil {
+		t.Fatalf("GenerateKey: %v", err)
+	}
 	s := New(Options{
 		Ready:  ready,
 		Cert:   mustCert(t),
-		Keys:   sign.NewKeySet(),
-		Clock:  sys.NewFakeClock(time.Date(2026, 9, 21, 0, 0, 0, 0, time.UTC)),
+		Keys:   sign.NewKeySet(pinnedKeys(pub)...),
+		Clock:  clk,
 		Rnd:    testutil.SeededRand(1),
 		Logger: testLogger(),
 	})
+	sg := &testSigner{t: t, clk: clk, priv: priv, keyID: "k1"}
 	s.HandleFunc("GET /v1/probe", func(w http.ResponseWriter, r *http.Request) { WriteJSON(w, 200, map[string]string{"ok": "true"}) })
 	rr := httptest.NewRecorder()
-	s.Handler().ServeHTTP(rr, httptest.NewRequest("GET", "/v1/probe", nil))
+	s.Handler().ServeHTTP(rr, sg.req("GET", "/v1/probe", nil))
 	if strings.Contains(rr.Body.String(), "firewall") {
 		t.Fatalf("reason leaked to client: %s", rr.Body.String())
 	}
 }
 
-// TestNotReady_DoesNotHideAuthFailures is written here and enabled when
-// task 10 lands: with signature verification wired, an unsigned request
-// to a non-exempt route while not ready must get 401, not 503 (the gate
-// sits after signature and role).
+// TestNotReady_DoesNotHideAuthFailures: the readiness gate sits after
+// signature and role, so an unsigned request to a non-exempt route while
+// not ready gets 401, not 503.
 func TestNotReady_DoesNotHideAuthFailures(t *testing.T) {
-	t.Skip("enabled when task 10 lands")
-}
-
-func TestNoUnauthenticatedRoutes(t *testing.T) {
+	ready := &fakeReadiness{ok: false}
+	clk := sys.NewFakeClock(time.Date(2026, 9, 21, 0, 0, 0, 0, time.UTC))
+	pub, priv, err := ed25519.GenerateKey(testutil.SeededRand(3))
+	if err != nil {
+		t.Fatalf("GenerateKey: %v", err)
+	}
 	s := New(Options{
+		Ready:  ready,
 		Cert:   mustCert(t),
-		Keys:   sign.NewKeySet(),
-		Clock:  sys.NewFakeClock(time.Date(2026, 9, 21, 0, 0, 0, 0, time.UTC)),
+		Keys:   sign.NewKeySet(pinnedKeys(pub)...),
+		Clock:  clk,
 		Rnd:    testutil.SeededRand(1),
 		Logger: testLogger(),
 	})
+	sg := &testSigner{t: t, clk: clk, priv: priv, keyID: "k1"}
+	s.HandleFunc("GET /v1/probe", func(w http.ResponseWriter, r *http.Request) { WriteJSON(w, 200, map[string]string{"ok": "true"}) })
+
+	// Unsigned while not ready: 401, not 503.
+	rr := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rr, httptest.NewRequest("GET", "/v1/probe", nil))
+	if rr.Code != http.StatusUnauthorized {
+		t.Fatalf("unsigned while not ready: got %d, want 401", rr.Code)
+	}
+	// Signed while not ready: 503.
+	rr = httptest.NewRecorder()
+	s.Handler().ServeHTTP(rr, sg.req("GET", "/v1/probe", nil))
+	if rr.Code != http.StatusServiceUnavailable {
+		t.Fatalf("signed while not ready: got %d, want 503", rr.Code)
+	}
+}
+
+func TestNoUnauthenticatedRoutes(t *testing.T) {
+	clk := sys.NewFakeClock(time.Date(2026, 9, 21, 0, 0, 0, 0, time.UTC))
+	pub, priv, err := ed25519.GenerateKey(testutil.SeededRand(3))
+	if err != nil {
+		t.Fatalf("GenerateKey: %v", err)
+	}
+	s := New(Options{
+		Cert:   mustCert(t),
+		Keys:   sign.NewKeySet(pinnedKeys(pub)...),
+		Clock:  clk,
+		Rnd:    testutil.SeededRand(1),
+		Logger: testLogger(),
+	})
+	sg := &testSigner{t: t, clk: clk, priv: priv, keyID: "k1"}
 	s.HandleFunc("GET /v1/deployments", func(w http.ResponseWriter, r *http.Request) {})
 	for _, route := range s.Routes() {
 		path := route
@@ -395,11 +483,17 @@ func TestNoUnauthenticatedRoutes(t *testing.T) {
 		}
 	}
 	// No /healthz, no public path: unknown paths hit the JSON 404
-	// catch-all, which is behind the same middleware chain.
+	// catch-all, which is behind the same middleware chain. Unsigned, it
+	// is 401 (no route-existence oracle); signed, it is 404.
 	rr := httptest.NewRecorder()
 	s.Handler().ServeHTTP(rr, httptest.NewRequest("GET", "/healthz", nil))
+	if rr.Code != http.StatusUnauthorized {
+		t.Fatalf("unsigned /healthz: got %d, want 401", rr.Code)
+	}
+	rr = httptest.NewRecorder()
+	s.Handler().ServeHTTP(rr, sg.req("GET", "/healthz", nil))
 	if rr.Code != http.StatusNotFound {
-		t.Fatalf("/healthz: got %d, want 404", rr.Code)
+		t.Fatalf("signed /healthz: got %d, want 404", rr.Code)
 	}
 	if code := errorCode(t, rr.Body.Bytes()); code != "not_found" {
 		t.Fatalf("/healthz code: got %q, want not_found", code)
@@ -407,13 +501,19 @@ func TestNoUnauthenticatedRoutes(t *testing.T) {
 }
 
 func TestRouter_MethodNotAllowedIsJSON(t *testing.T) {
+	clk := sys.NewFakeClock(time.Date(2026, 9, 21, 0, 0, 0, 0, time.UTC))
+	pub, priv, err := ed25519.GenerateKey(testutil.SeededRand(3))
+	if err != nil {
+		t.Fatalf("GenerateKey: %v", err)
+	}
 	s := New(Options{
 		Cert:   mustCert(t),
-		Keys:   sign.NewKeySet(),
-		Clock:  sys.NewFakeClock(time.Date(2026, 9, 21, 0, 0, 0, 0, time.UTC)),
+		Keys:   sign.NewKeySet(pinnedKeys(pub)...),
+		Clock:  clk,
 		Rnd:    testutil.SeededRand(1),
 		Logger: testLogger(),
 	})
+	sg := &testSigner{t: t, clk: clk, priv: priv, keyID: "k1"}
 	ok := func(w http.ResponseWriter, r *http.Request) { WriteJSON(w, 200, map[string]string{"ok": "true"}) }
 	s.HandleFunc("GET /v1/probe", ok)
 	s.HandleFunc("POST /v1/probe", ok)
@@ -421,7 +521,7 @@ func TestRouter_MethodNotAllowedIsJSON(t *testing.T) {
 	// Wrong method on a known path: fails closed as 404 not_found (the
 	// guide has no 405).
 	rr := httptest.NewRecorder()
-	s.Handler().ServeHTTP(rr, httptest.NewRequest("PUT", "/v1/probe", nil))
+	s.Handler().ServeHTTP(rr, sg.req("PUT", "/v1/probe", nil))
 	if rr.Code != http.StatusNotFound {
 		t.Fatalf("got %d, want 404", rr.Code)
 	}
@@ -434,15 +534,21 @@ func TestRouter_MethodNotAllowedIsJSON(t *testing.T) {
 }
 
 func TestRouter_UnknownPathIs404JSON(t *testing.T) {
+	clk := sys.NewFakeClock(time.Date(2026, 9, 21, 0, 0, 0, 0, time.UTC))
+	pub, priv, err := ed25519.GenerateKey(testutil.SeededRand(3))
+	if err != nil {
+		t.Fatalf("GenerateKey: %v", err)
+	}
 	s := New(Options{
 		Cert:   mustCert(t),
-		Keys:   sign.NewKeySet(),
-		Clock:  sys.NewFakeClock(time.Date(2026, 9, 21, 0, 0, 0, 0, time.UTC)),
+		Keys:   sign.NewKeySet(pinnedKeys(pub)...),
+		Clock:  clk,
 		Rnd:    testutil.SeededRand(1),
 		Logger: testLogger(),
 	})
+	sg := &testSigner{t: t, clk: clk, priv: priv, keyID: "k1"}
 	rr := httptest.NewRecorder()
-	s.Handler().ServeHTTP(rr, httptest.NewRequest("GET", "/v1/nope", nil))
+	s.Handler().ServeHTTP(rr, sg.req("GET", "/v1/nope", nil))
 	if rr.Code != http.StatusNotFound {
 		t.Fatalf("got %d, want 404", rr.Code)
 	}
@@ -487,8 +593,14 @@ func TestServe_GracefulShutdown(t *testing.T) {
 			return
 		}
 		defer func() { _ = conn.Close() }()
-		_, err = io.WriteString(conn, "GET /v1/slow HTTP/1.1\r\nHost: x\r\n\r\n")
+		req, err := http.NewRequest("GET", "https://"+addr+"/v1/slow", nil)
 		if err != nil {
+			reqDone <- err
+			return
+		}
+		priv := cert.PrivateKey.(ed25519.PrivateKey)
+		sign.Sign(priv, "k1", req, nil, s.opts.Clock.Now(), testNonce(1))
+		if err := req.Write(conn); err != nil {
 			reqDone <- err
 			return
 		}

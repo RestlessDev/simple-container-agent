@@ -7,6 +7,8 @@ import (
 	"crypto/ed25519"
 	"log/slog"
 	"net/http"
+
+	"github.com/RestlessDev/simple-container-agent/code/internal/crypto/sign"
 )
 
 type ctxKey int
@@ -14,6 +16,7 @@ type ctxKey int
 const (
 	ctxKeyRequestID ctxKey = iota
 	ctxKeyLogger
+	ctxKeyPrincipal
 )
 
 // WithRequestID returns a context carrying the request id.
@@ -38,9 +41,26 @@ func LoggerFrom(ctx context.Context) *slog.Logger {
 	return l
 }
 
+// Principal is the authenticated caller: the pinned key that signed the
+// request and its role.
+type Principal struct {
+	KeyID string
+	Role  sign.Role
+}
+
+// WithPrincipal returns a context carrying the authenticated principal.
+func WithPrincipal(ctx context.Context, p Principal) context.Context {
+	return context.WithValue(ctx, ctxKeyPrincipal, p)
+}
+
+// PrincipalFrom returns the authenticated principal stored in ctx.
+func PrincipalFrom(ctx context.Context) (Principal, bool) {
+	p, ok := ctx.Value(ctxKeyPrincipal).(Principal)
+	return p, ok
+}
+
 // ClientPubKey returns the Ed25519 public key from the client certificate
-// in r.TLS, or nil if there is none or it is not Ed25519. Task 10 uses
-// this to identify the caller.
+// in r.TLS, or nil if there is none or it is not Ed25519.
 func ClientPubKey(r *http.Request) ed25519.PublicKey {
 	if r.TLS == nil || len(r.TLS.PeerCertificates) == 0 {
 		return nil
