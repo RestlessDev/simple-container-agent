@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: Apache-2.0
+
+GO ?= go
+VERSION ?= dev
+COMMIT ?= none
+DATE ?= unknown
+LDFLAGS := -s -w -X github.com/RestlessDev/simple-container-agent/code/internal/version.Version=$(VERSION) -X github.com/RestlessDev/simple-container-agent/code/internal/version.Commit=$(COMMIT) -X github.com/RestlessDev/simple-container-agent/code/internal/version.Date=$(DATE)
+
+.PHONY: fmt fmt-check vet lint test test-race build check vm-up vm-test vm-integration vm-e2e vm-down
+
+fmt:
+	gofmt -w .
+
+fmt-check:
+	@test -z "$$(gofmt -l .)" || (echo "gofmt needed on:"; gofmt -l .; exit 1)
+
+vet:
+	$(GO) vet ./...
+
+lint:
+	@if command -v golangci-lint >/dev/null 2>&1; then golangci-lint run; else echo "golangci-lint not installed, skipping"; fi
+
+test:
+	CGO_ENABLED=0 $(GO) test -count=1 ./...
+
+test-race:
+	CGO_ENABLED=1 $(GO) test -race -count=1 ./...
+
+build:
+	mkdir -p dist
+	@for cmd in $$(ls cmd); do \
+		echo "building cmd/$$cmd"; \
+		CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o dist/$$cmd ./cmd/$$cmd || exit 1; \
+	done
+
+check: fmt-check vet lint test-race
+
+vm-up:
+	./dev/vm-test.sh up
+
+vm-test:
+	./dev/vm-test.sh test
+
+vm-integration:
+	./dev/vm-test.sh integration
+
+vm-e2e:
+	./dev/vm-test.sh e2e
+
+vm-down:
+	./dev/vm-test.sh down
