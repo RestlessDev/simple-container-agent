@@ -170,12 +170,19 @@ func (s *Service) Succeed(ctx context.Context, id string, result any) error {
 	if len(b) > resultCap {
 		b = b[:resultCap]
 	}
-	return s.Store.UpdateOperation(ctx, id, func(op *state.Operation) error {
+	var depID string
+	err = s.Store.UpdateOperation(ctx, id, func(op *state.Operation) error {
+		depID = op.DeploymentID
 		op.State = apitypes.OpSucceeded
 		op.ResultJSON = b
 		op.ErrorJSON = []byte("null")
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	s.emitFinished(ctx, depID, id, apitypes.OpSucceeded)
+	return nil
 }
 
 // Fail marks the operation failed and stores the canonical apierr
@@ -187,12 +194,36 @@ func (s *Service) Fail(ctx context.Context, id string, err error) error {
 	if err != nil {
 		return err
 	}
-	return s.Store.UpdateOperation(ctx, id, func(op *state.Operation) error {
+	var depID string
+	err = s.Store.UpdateOperation(ctx, id, func(op *state.Operation) error {
+		depID = op.DeploymentID
 		op.State = apitypes.OpFailed
 		op.ResultJSON = []byte("null")
 		op.ErrorJSON = b
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	s.emitFinished(ctx, depID, id, apitypes.OpFailed)
+	return nil
+}
+
+// emitFinished appends the operation.finished event (guide §15.3:
+// data.operation_id, data.state). Events are best-effort; the
+// operation row is the source of truth.
+func (s *Service) emitFinished(ctx context.Context, depID, opID, st string) {
+	data, err := json.Marshal(map[string]any{"operation_id": opID, "state": st})
+	if err != nil {
+		return
+	}
+	if _, err := s.Store.AppendEvent(ctx, state.Event{
+		Type:         apitypes.EventOperationFinished,
+		DeploymentID: depID,
+		DataJSON:     data,
+	}); err != nil {
+		return
+	}
 }
 
 // Get returns the operation with id, or state.ErrNotFound.

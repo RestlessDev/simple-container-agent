@@ -117,22 +117,24 @@ type freeProbe struct{}
 
 func (freeProbe) Free(proto string, port int) bool { return true }
 
-// diskProbe returns a fixed free-disk percentage.
-type diskProbe struct{ pct float64 }
+// diskProbe returns a fixed free-disk percentage; the pointer lets
+// tests simulate the disk filling up mid-test.
+type diskProbe struct{ pct *float64 }
 
-func (d diskProbe) FreePercent(ctx context.Context) (float64, error) { return d.pct, nil }
+func (d diskProbe) FreePercent(ctx context.Context) (float64, error) { return *d.pct, nil }
 
 // testEnv bundles the engine and its fakes for one test.
 type testEnv struct {
-	e      *Engine
-	fake   *podman.Fake
-	sealer *fakeSealer
-	st     *state.Store
-	clk    *sys.FakeClock
-	quota  *fakeQuota
-	fw     *fakeFirewall
-	alloc  *ports.Allocator
-	ledger *capacity.Ledger
+	e       *Engine
+	fake    *podman.Fake
+	sealer  *fakeSealer
+	st      *state.Store
+	clk     *sys.FakeClock
+	quota   *fakeQuota
+	fw      *fakeFirewall
+	alloc   *ports.Allocator
+	ledger  *capacity.Ledger
+	diskPct *float64 // live free-disk percentage of the probe
 }
 
 // engineOpts tweaks the standard test engine.
@@ -149,13 +151,14 @@ func newTestEngine(t *testing.T) *testEnv {
 // newTestEngineOpts builds an engine with custom options.
 func newTestEngineOpts(t *testing.T, o engineOpts) *testEnv {
 	t.Helper()
-	st := testutil.TempStore(t)
 	clk := sys.NewFakeClock(time.Date(2026, 9, 21, 0, 0, 0, 0, time.UTC))
+	st := testutil.TempStoreClock(t, clk)
 	fake := podman.NewFake(clk)
 	sealer := &fakeSealer{values: map[string][]byte{}}
 	box := atrest.NewBox([32]byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32})
 	cfg := config.Default()
 	rnd := rand.New(rand.NewSource(1))
+	diskPct := o.diskPct
 	opsSvc := &ops.Service{Store: st, Clock: clk, Rand: rnd}
 	alloc := ports.New(st, ports.DefaultRange(), cfg.Policy().ReservedPorts, freeProbe{}, rnd)
 	ledger := capacity.New(st, capacity.Host{MemoryBytes: 8 << 30, CPUs: 4, DiskBytes: 100 << 30, PortsTotal: 20000},
@@ -170,7 +173,7 @@ func newTestEngineOpts(t *testing.T, o engineOpts) *testEnv {
 			DefaultMemoryBytes:   512 << 20,
 			DiskLowPercent:       10,
 			DiskCriticalPercent:  3,
-		}, diskProbe{pct: o.diskPct})
+		}, diskProbe{pct: &diskPct})
 	quotaFake := &fakeQuota{}
 	fw := &fakeFirewall{}
 	e := New(Deps{
@@ -179,7 +182,7 @@ func newTestEngineOpts(t *testing.T, o engineOpts) *testEnv {
 		Quota: quotaFake, Firewall: fw,
 	})
 	t.Cleanup(func() { e.Shutdown(context.Background()) })
-	return &testEnv{e: e, fake: fake, sealer: sealer, st: st, clk: clk, quota: quotaFake, fw: fw, alloc: alloc, ledger: ledger}
+	return &testEnv{e: e, fake: fake, sealer: sealer, st: st, clk: clk, quota: quotaFake, fw: fw, alloc: alloc, ledger: ledger, diskPct: &diskPct}
 }
 
 // waitForOp blocks until the operation reaches a terminal state.

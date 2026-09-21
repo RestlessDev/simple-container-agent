@@ -28,6 +28,7 @@ type Engine struct {
 	baseCtx context.Context
 	cancel  context.CancelFunc
 	wg      sync.WaitGroup
+	locks   *keyedMutex
 }
 
 // Deps is everything the engine needs. Sealer opens sealed values with
@@ -68,7 +69,7 @@ func New(d Deps) *Engine {
 		d.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Engine{deps: d, baseCtx: ctx, cancel: cancel}
+	return &Engine{deps: d, baseCtx: ctx, cancel: cancel, locks: newKeyedMutex()}
 }
 
 // Wait blocks until every background operation has finished (tests and

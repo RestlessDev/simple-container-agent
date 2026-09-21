@@ -135,9 +135,11 @@ func (e *Engine) pipeline(ctx context.Context, r *run) error {
 		if err := e.deps.Ops.Step(ctx, r.opID, s.name, apitypes.OpRunning, ""); err != nil {
 			return err
 		}
-		if !r.willRun && s.name == stepStart {
+		if !r.willRun && (s.name == stepStart || s.name == stepHooks) {
 			// start:false creates the stack without starting it
-			// (guide §11.1); nothing counts against memory/CPU.
+			// (guide §11.1); nothing counts against memory/CPU and
+			// post_deploy scripts cannot run on unstarted containers
+			// (guide §11.2: they run after the stack is started).
 			_ = e.deps.Ops.Step(ctx, r.opID, s.name, apitypes.OpSucceeded, "skipped (start:false)")
 			continue
 		}

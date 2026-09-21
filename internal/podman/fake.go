@@ -49,6 +49,7 @@ type Fake struct {
 	execCalls  []execCall
 	blockExec  map[string]chan struct{}
 	health     map[string]string
+	stopTimes  map[string]int
 	events     []Event
 	eventSubs  []*sub[Event]
 }
@@ -127,6 +128,7 @@ func NewFake(clk sys.Clock) *Fake {
 		stats:      make(map[string]ContainerStats),
 		execRes:    make(map[string]ExecResult),
 		blockExec:  make(map[string]chan struct{}),
+		stopTimes:  make(map[string]int),
 		health:     make(map[string]string),
 	}
 }
@@ -174,6 +176,26 @@ func (f *Fake) record(method, arg string) {
 // hold f.mu.
 func (f *Fake) recordLocked(method, arg string) {
 	f.calls = append(f.calls, method+":"+arg)
+}
+
+// StopTimeouts returns the stop timeout recorded per container id
+// (tests assert the grace-period resolution).
+func (f *Fake) StopTimeouts() map[string]int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make(map[string]int, len(f.stopTimes))
+	for id, t := range f.stopTimes {
+		out[id] = t
+	}
+	return out
+}
+
+// imageBase strips a pinned digest (ref@sha256:...) from a ref.
+func imageBase(ref string) string {
+	if i := strings.Index(ref, "@"); i >= 0 {
+		return ref[:i]
+	}
+	return ref
 }
 
 func (f *Fake) nextIDLocked(kind string) string {
@@ -261,7 +283,7 @@ func (f *Fake) RemoveImage(ctx context.Context, ref string, force bool) error {
 	}
 	if !force {
 		for _, c := range f.containers {
-			if c.spec.Image == ref {
+			if imageBase(c.spec.Image) == imageBase(ref) {
 				return f.conflict("image in use by container " + c.id)
 			}
 		}
@@ -462,10 +484,7 @@ func (f *Fake) CreateContainer(ctx context.Context, s ContainerSpec) (string, er
 		// The engine pins images to a digest (ref@sha256:...) after
 		// pulling; real podman resolves the digest, so look the base
 		// ref up when the pinned ref is not present.
-		base := s.Image
-		if i := strings.Index(base, "@"); i >= 0 {
-			base = base[:i]
-		}
+		base := imageBase(s.Image)
 		if _, ok := f.images[base]; !ok {
 			return "", f.notFound("image not found: " + s.Image)
 		}
@@ -547,6 +566,7 @@ func (f *Fake) StopContainer(ctx context.Context, id string, timeoutSec int) err
 		f.mu.Unlock()
 		return f.notFound("container not found: " + id)
 	}
+	f.stopTimes[id] = timeoutSec
 	if c.state == "exited" || c.state == "stopped" {
 		f.mu.Unlock()
 		f.record("StopContainer", id)
