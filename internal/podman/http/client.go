@@ -4,9 +4,7 @@ package http
 
 import (
 	"context"
-	"errors"
 	"net/http"
-	"time"
 
 	"github.com/RestlessDev/simple-container-agent/code/internal/podman"
 )
@@ -35,26 +33,4 @@ func (c *Client) Version(ctx context.Context) (podman.VersionInfo, error) {
 		OS:         raw.Os,
 		Arch:       raw.Arch,
 	}, nil
-}
-
-// Task 15: logs, stats, exec, events.
-
-// Logs is not implemented until task 15.
-func (c *Client) Logs(ctx context.Context, id string, o podman.LogOptions) (<-chan podman.LogLine, error) {
-	return nil, errors.New("not implemented")
-}
-
-// Stats is not implemented until task 15.
-func (c *Client) Stats(ctx context.Context, id string) (podman.ContainerStats, error) {
-	return podman.ContainerStats{}, errors.New("not implemented")
-}
-
-// Exec is not implemented until task 15.
-func (c *Client) Exec(ctx context.Context, id string, s podman.ExecSpec) (podman.ExecResult, error) {
-	return podman.ExecResult{}, errors.New("not implemented")
-}
-
-// Events is not implemented until task 15.
-func (c *Client) Events(ctx context.Context, since time.Time) (<-chan podman.Event, error) {
-	return nil, errors.New("not implemented")
 }

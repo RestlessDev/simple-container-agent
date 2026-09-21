@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"net/url"
 	"time"
+
+	"github.com/RestlessDev/simple-container-agent/code/internal/sys"
 )
 
 // Config configures the libpod HTTP client.
@@ -26,6 +28,8 @@ type Client struct {
 	apiVer  string
 	hc      *http.Client
 	timeout time.Duration
+	clk     sys.Clock
+	socket  string // unix socket path; empty when using an injected http.Client
 }
 
 // New returns a client dialing the unix socket.
@@ -45,13 +49,13 @@ func New(cfg Config) *Client {
 		},
 		DisableCompression: true,
 	}}
-	return &Client{root: "http://d", apiVer: cfg.APIVersion, hc: hc, timeout: cfg.Timeout}
+	return &Client{root: "http://d", apiVer: cfg.APIVersion, hc: hc, timeout: cfg.Timeout, clk: sys.RealClock{}, socket: cfg.Socket}
 }
 
 // NewWithHTTPClient returns a client pointed at baseURL (an
 // httptest.Server in unit tests) using hc for transport.
 func NewWithHTTPClient(baseURL string, hc *http.Client) *Client {
-	return &Client{root: baseURL, apiVer: "v5.0.0", hc: hc, timeout: 60 * time.Second}
+	return &Client{root: baseURL, apiVer: "v5.0.0", hc: hc, timeout: 60 * time.Second, clk: sys.RealClock{}}
 }
 
 // libpodPath returns the full URL for a libpod endpoint.

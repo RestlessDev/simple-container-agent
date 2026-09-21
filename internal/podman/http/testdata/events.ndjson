@@ -1,0 +1,2 @@
+{"Type":"container","Action":"die","Actor":{"ID":"abc123","Attributes":{"name":"web","containerExitCode":"0"}},"time":1789952400,"timeNano":1789952400123456789}
+{"Type":"container","Action":"start","Actor":{"ID":"abc123","Attributes":{"name":"web"}},"time":1789952401,"timeNano":1789952401123456789}

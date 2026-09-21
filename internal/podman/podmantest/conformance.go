@@ -451,7 +451,7 @@ func Run(t *testing.T, newClient func(t *testing.T) podman.Client, caps Caps) {
 			t.Fatalf("PullImage: %v", err)
 		}
 		t.Cleanup(func() { _ = c.RemoveImage(ctx, ref, true) })
-		id, err := c.CreateContainer(ctx, podman.ContainerSpec{Name: name, Image: ref})
+		id, err := c.CreateContainer(ctx, podman.ContainerSpec{Name: name, Image: ref, Command: []string{"sleep", "infinity"}})
 		if err != nil {
 			t.Fatalf("CreateContainer: %v", err)
 		}

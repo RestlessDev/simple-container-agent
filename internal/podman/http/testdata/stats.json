@@ -1,0 +1,18 @@
+{
+  "Error": null,
+  "Stats": [
+    {
+      "Id": "abc123",
+      "Name": "web",
+      "CPUNano": 123456789,
+      "SystemNano": 987654321,
+      "MemUsage": 1048576,
+      "MemLimit": 1073741824,
+      "NetInput": 1000,
+      "NetOutput": 2000,
+      "BlockInput": 3000,
+      "BlockOutput": 4000,
+      "PIDs": 5
+    }
+  ]
+}

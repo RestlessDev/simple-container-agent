@@ -33,13 +33,16 @@ func realClient(t *testing.T) *podmanhttp.Client {
 
 // TestConformance_RealPodman runs the conformance suite against the real
 // client. Task 13 implemented ping/version/images/containers; task 14
-// adds networks/volumes/secrets; task 15 will add logs/exec/events.
+// adds networks/volumes/secrets; task 15 adds logs/exec/events.
 func TestConformance_RealPodman(t *testing.T) {
 	c := realClient(t)
 	podmantest.Run(t, func(t *testing.T) podman.Client { return c }, podmantest.Caps{
 		Networks: true,
 		Volumes:  true,
 		Secrets:  true,
+		Logs:     true,
+		Exec:     true,
+		Events:   true,
 	})
 }
 
@@ -182,6 +185,161 @@ func TestIDMapOwnership(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 	}
 	t.Fatalf("file /data/f never appeared on the host")
+}
+
+// TestLogsMultilineRealPodman creates a container that prints three
+// lines across stdout and stderr, then asserts Logs returns them
+// split correctly.
+func TestLogsMultilineRealPodman(t *testing.T) {
+	c := realClient(t)
+	ctx := context.Background()
+	ref := "docker.io/library/alpine:3.20"
+	if _, err := c.PullImage(ctx, ref, nil); err != nil {
+		t.Fatalf("PullImage: %v", err)
+	}
+	t.Cleanup(func() { _ = c.RemoveImage(ctx, ref, true) })
+	name := "sca-logs-" + time.Now().Format("150405")
+	id, err := c.CreateContainer(ctx, podman.ContainerSpec{
+		Name:    name,
+		Image:   ref,
+		Command: []string{"sh", "-c", "echo one; echo two; echo three >&2"},
+	})
+	if err != nil {
+		t.Fatalf("CreateContainer: %v", err)
+	}
+	t.Cleanup(func() { _ = c.RemoveContainer(ctx, id, true) })
+	if err := c.StartContainer(ctx, id); err != nil {
+		t.Fatalf("StartContainer: %v", err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	var lines []podman.LogLine
+	for {
+		ch, err := c.Logs(ctx, id, podman.LogOptions{Tail: -1})
+		if err != nil {
+			t.Fatalf("Logs: %v", err)
+		}
+		lines = drainLogLines(t, ch)
+		if len(lines) >= 3 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if len(lines) != 3 {
+		t.Fatalf("Logs: got %d lines %v, want 3", len(lines), lines)
+	}
+	if lines[0].Text != "one" || lines[0].Stream != "stdout" {
+		t.Fatalf("line 0: got %+v, want stdout %q", lines[0], "one")
+	}
+	if lines[1].Text != "two" || lines[1].Stream != "stdout" {
+		t.Fatalf("line 1: got %+v, want stdout %q", lines[1], "two")
+	}
+	if lines[2].Text != "three" || lines[2].Stream != "stderr" {
+		t.Fatalf("line 2: got %+v, want stderr %q", lines[2], "three")
+	}
+}
+
+// TestExecStartStreamRealPodman runs a command that writes to both
+// streams and asserts the multiplexed output and exit code.
+func TestExecStartStreamRealPodman(t *testing.T) {
+	c := realClient(t)
+	ctx := context.Background()
+	ref := "docker.io/library/alpine:3.20"
+	if _, err := c.PullImage(ctx, ref, nil); err != nil {
+		t.Fatalf("PullImage: %v", err)
+	}
+	t.Cleanup(func() { _ = c.RemoveImage(ctx, ref, true) })
+	name := "sca-exec-" + time.Now().Format("150405")
+	id, err := c.CreateContainer(ctx, podman.ContainerSpec{
+		Name:    name,
+		Image:   ref,
+		Command: []string{"sleep", "infinity"},
+	})
+	if err != nil {
+		t.Fatalf("CreateContainer: %v", err)
+	}
+	t.Cleanup(func() { _ = c.RemoveContainer(ctx, id, true) })
+	if err := c.StartContainer(ctx, id); err != nil {
+		t.Fatalf("StartContainer: %v", err)
+	}
+	res, err := c.Exec(ctx, id, podman.ExecSpec{Cmd: []string{"sh", "-c", "echo out; echo err >&2"}})
+	if err != nil {
+		t.Fatalf("Exec: %v", err)
+	}
+	if res.ExitCode != 0 {
+		t.Fatalf("ExitCode: got %d, want 0", res.ExitCode)
+	}
+	if string(res.Stdout) != "out\n" {
+		t.Fatalf("Stdout: got %q, want %q", res.Stdout, "out\n")
+	}
+	if string(res.Stderr) != "err\n" {
+		t.Fatalf("Stderr: got %q, want %q", res.Stderr, "err\n")
+	}
+	if res.Truncated || res.TimedOut {
+		t.Fatalf("got Truncated=%v TimedOut=%v, want false/false", res.Truncated, res.TimedOut)
+	}
+}
+
+// TestEventsRealPodman observes start and die events for a container.
+func TestEventsRealPodman(t *testing.T) {
+	c := realClient(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ch, err := c.Events(ctx, time.Now().Add(-time.Hour))
+	if err != nil {
+		t.Fatalf("Events: %v", err)
+	}
+	ref := "docker.io/library/alpine:3.20"
+	if _, err := c.PullImage(ctx, ref, nil); err != nil {
+		t.Fatalf("PullImage: %v", err)
+	}
+	t.Cleanup(func() { _ = c.RemoveImage(ctx, ref, true) })
+	name := "sca-evt-" + time.Now().Format("150405")
+	id, err := c.CreateContainer(ctx, podman.ContainerSpec{
+		Name:    name,
+		Image:   ref,
+		Command: []string{"sleep", "infinity"},
+	})
+	if err != nil {
+		t.Fatalf("CreateContainer: %v", err)
+	}
+	t.Cleanup(func() { _ = c.RemoveContainer(ctx, id, true) })
+	if err := c.StartContainer(ctx, id); err != nil {
+		t.Fatalf("StartContainer: %v", err)
+	}
+	waitEvent(t, ch, "start", name)
+	if err := c.StopContainer(ctx, id, 10); err != nil {
+		t.Fatalf("StopContainer: %v", err)
+	}
+	waitEvent(t, ch, "die", name)
+}
+
+// drainLogLines reads a non-follow log channel to completion.
+func drainLogLines(t *testing.T, ch <-chan podman.LogLine) []podman.LogLine {
+	t.Helper()
+	var out []podman.LogLine
+	for l := range ch {
+		out = append(out, l)
+	}
+	return out
+}
+
+// waitEvent waits for an event with the given action and container name.
+func waitEvent(t *testing.T, ch <-chan podman.Event, action, name string) {
+	t.Helper()
+	deadline := time.After(15 * time.Second)
+	for {
+		select {
+		case e, ok := <-ch:
+			if !ok {
+				t.Fatalf("events channel closed while waiting for %s/%s", action, name)
+			}
+			if e.Action == action && e.Name == name {
+				return
+			}
+		case <-deadline:
+			t.Fatalf("timed out waiting for event %s/%s", action, name)
+		}
+	}
 }
 
 func readFile(t *testing.T, path string) string {

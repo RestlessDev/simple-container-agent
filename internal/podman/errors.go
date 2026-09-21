@@ -16,6 +16,11 @@ var ErrNotFound = errors.New("podman: not found")
 // has containers, removing a running container without force.
 var ErrConflict = errors.New("podman: conflict")
 
+// ErrNotRunning is returned (via errors.Is) when an operation requires a
+// running container but the container is not running (e.g. Stats on a
+// stopped container).
+var ErrNotRunning = errors.New("podman: not running")
+
 // APIError wraps other failures (HTTP status + message). errors.Is works
 // for 404 -> ErrNotFound and 409 -> ErrConflict.
 type APIError struct {
