@@ -1,0 +1,61 @@
+name: full
+services:
+  web:
+    image: ghcr.io/acme/web:1.4
+    command: ["serve", "--port", "8080"]
+    entrypoint: ["/entry.sh"]
+    environment:
+      DATABASE_URL: postgres://app:${DB_PASSWORD}@db/app
+      MODE: prod
+    ports:
+      - "8080"
+      - "9000/udp"
+    expose:
+      - "9090"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./rel:/x:ro
+    networks:
+      frontend:
+        aliases: [web]
+      backend: {}
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped
+    user: "1000:1000"
+    working_dir: /app
+    hostname: web
+    cap_add: [NET_ADMIN]
+    cap_drop: [ALL]
+    read_only: true
+    init: true
+    mem_limit: 512m
+    cpus: 1.5
+    cpu_shares: 512
+    pids_limit: 100
+    labels:
+      app: web
+    secrets:
+      - db_password
+    stop_grace_period: 1m30s
+    stop_signal: SIGTERM
+  db:
+    image: postgres:16
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+volumes:
+  pgdata: {}
+networks:
+  frontend:
+    internal: true
+  backend: {}
+secrets:
+  db_password:
+    external: true

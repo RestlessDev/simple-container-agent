@@ -1,0 +1,12 @@
+x-common: &common
+  image: nginx
+  labels:
+    app: web
+services:
+  web:
+    <<: *common
+    ports:
+      - "80"
+  api:
+    <<: *common
+    command: ["api"]

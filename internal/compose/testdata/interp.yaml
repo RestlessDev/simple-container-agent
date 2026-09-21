@@ -1,0 +1,8 @@
+services:
+  web:
+    image: nginx
+    environment:
+      A: ${A}
+      B: ${B:-def}
+      C: "$$HOME"
+      D: ${A:?missing A}

@@ -1,0 +1,132 @@
+{
+  "name": "full",
+  "services": [
+    {
+      "name": "db",
+      "image": "postgres:16",
+      "volumes": [
+        {
+          "type": "volume",
+          "source": "pgdata",
+          "target": "/var/lib/postgresql/data"
+        }
+      ],
+      "networks": {
+        "default": {}
+      }
+    },
+    {
+      "name": "web",
+      "image": "ghcr.io/acme/web:1.4",
+      "command": [
+        "serve",
+        "--port",
+        "8080"
+      ],
+      "entrypoint": [
+        "/entry.sh"
+      ],
+      "environment": {
+        "DATABASE_URL": "postgres://app:s3cret@db/app",
+        "MODE": "prod"
+      },
+      "ports": [
+        {
+          "target": 8080,
+          "protocol": "tcp"
+        },
+        {
+          "target": 9000,
+          "protocol": "udp"
+        }
+      ],
+      "expose": [
+        9090
+      ],
+      "volumes": [
+        {
+          "type": "volume",
+          "source": "pgdata",
+          "target": "/var/lib/postgresql/data"
+        },
+        {
+          "type": "bind",
+          "source": "./rel",
+          "target": "/x",
+          "read_only": true
+        }
+      ],
+      "networks": {
+        "backend": {},
+        "frontend": {
+          "aliases": [
+            "web"
+          ]
+        }
+      },
+      "depends_on": {
+        "db": "service_healthy"
+      },
+      "healthcheck": {
+        "test": [
+          "CMD-SHELL",
+          "pg_isready -U app"
+        ],
+        "interval": 30000000000,
+        "timeout": 5000000000,
+        "start_period": 10000000000,
+        "retries": 3
+      },
+      "restart": "unless-stopped",
+      "user": "1000:1000",
+      "working_dir": "/app",
+      "hostname": "web",
+      "cap_add": [
+        "NET_ADMIN"
+      ],
+      "cap_drop": [
+        "ALL"
+      ],
+      "read_only": true,
+      "init": true,
+      "mem_limit": 536870912,
+      "cpus": 1.5,
+      "cpu_shares": 512,
+      "pids_limit": 100,
+      "labels": {
+        "app": "web"
+      },
+      "secrets": [
+        {
+          "source": "db_password",
+          "target": "/run/secrets/db_password"
+        }
+      ],
+      "stop_grace_period": 90000000000,
+      "stop_signal": "SIGTERM"
+    }
+  ],
+  "networks": [
+    {
+      "name": "backend"
+    },
+    {
+      "name": "default"
+    },
+    {
+      "name": "frontend",
+      "internal": true
+    }
+  ],
+  "volumes": [
+    {
+      "name": "pgdata"
+    }
+  ],
+  "secrets": [
+    {
+      "name": "db_password",
+      "external": true
+    }
+  ]
+}

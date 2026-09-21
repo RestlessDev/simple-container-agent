@@ -1,0 +1,11 @@
+services:
+  web:
+    image: nginx
+    ports:
+      - "8080:80"
+      - "127.0.0.1:53:53/udp"
+      - "80"
+      - target: 443
+        published: "8443"
+        protocol: tcp
+      - "8000-8010:8000-8010"
