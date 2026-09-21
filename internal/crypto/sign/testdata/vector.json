@@ -1,0 +1,14 @@
+{
+  "seed_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "public_key_b64": "A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=",
+  "method": "POST",
+  "path": "/v1/hostnames/a%2Fb",
+  "raw_query": "b=2&a=1&a=0",
+  "query": "a=0&a=1&b=2",
+  "timestamp": 1789946012,
+  "nonce": "Zx3yQp0mF7aBn2cD9eG5hA",
+  "body_b64": "eyJwdWxsIjp0cnVlfQ==",
+  "body_len": 13,
+  "canonical": "SCA-ED25519-V1\nPOST\n/v1/hostnames/a%2Fb\na=0&a=1&b=2\n1789946012\nZx3yQp0mF7aBn2cD9eG5hA\n8081cbce3f652737d5e9f39909f08a109cb4d6f80e954d3538c608d58811952f",
+  "signature_b64url": "OGt2yGgb0a9ehZuUsBHSmBt8oq4mXqAPg10f5ez7kMfgwKRaRAffFHiOkdINzNP-SGg2GlQiV1UQZIu9SDAJCQ"
+}
