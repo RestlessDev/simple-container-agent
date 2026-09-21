@@ -1,0 +1,15 @@
+{
+  "Code": "policy_violation",
+  "Status": 422,
+  "Message": "The compose file violates 1 policy rules",
+  "Details": {
+    "violations": [
+      {
+        "rule": "privileged",
+        "service": "web",
+        "path": "services.web.privileged",
+        "message": "privileged containers are not allowed"
+      }
+    ]
+  }
+}

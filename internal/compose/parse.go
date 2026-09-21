@@ -39,6 +39,12 @@ var serviceKeyAllowlist = map[string]bool{
 	"cpus": true, "cpu_shares": true, "pids_limit": true, "labels": true,
 	"secrets": true, "stop_grace_period": true, "stop_signal": true,
 	"deploy": true, "name": true, "profiles": true,
+	// Policy-relevant keys (task 17): modeled so the policy engine can
+	// reject them with specific rule ids.
+	"network_mode": true, "pid": true, "ipc": true, "uts": true,
+	"userns_mode": true, "cgroup": true, "cgroup_parent": true,
+	"devices": true, "device_cgroup_rules": true, "security_opt": true,
+	"sysctls": true, "build": true,
 }
 
 // Parse turns a compose document into the normalized internal model.
@@ -115,9 +121,12 @@ func convert(p *types.Project, raw []byte) (*Project, error) {
 	for _, n := range sortedKeys(p.Networks) {
 		nc := p.Networks[n]
 		out.Networks = append(out.Networks, Network{
-			Name:     n,
-			Internal: nc.Internal,
-			Labels:   map[string]string(nc.Labels),
+			Name:       n,
+			Internal:   nc.Internal,
+			External:   bool(nc.External),
+			Driver:     nc.Driver,
+			DriverOpts: map[string]string(nc.DriverOpts),
+			Labels:     map[string]string(nc.Labels),
 		})
 	}
 	if needsDefault {
@@ -126,7 +135,13 @@ func convert(p *types.Project, raw []byte) (*Project, error) {
 	sort.Slice(out.Networks, func(i, j int) bool { return out.Networks[i].Name < out.Networks[j].Name })
 	for _, n := range sortedKeys(p.Volumes) {
 		vc := p.Volumes[n]
-		out.Volumes = append(out.Volumes, Volume{Name: n, Labels: map[string]string(vc.Labels)})
+		out.Volumes = append(out.Volumes, Volume{
+			Name:       n,
+			External:   bool(vc.External),
+			Driver:     vc.Driver,
+			DriverOpts: map[string]string(vc.DriverOpts),
+			Labels:     map[string]string(vc.Labels),
+		})
 	}
 	for _, n := range sortedKeys(p.Secrets) {
 		sc := p.Secrets[n]
@@ -136,7 +151,32 @@ func convert(p *types.Project, raw []byte) (*Project, error) {
 			File:     sc.File,
 		})
 	}
+	out.Unsupported = topLevelUnsupported(raw)
 	return out, nil
+}
+
+// topLevelUnsupported returns dotted paths of top-level keys the model
+// does not represent (e.g. "include"). "configs" is a known key (spec
+// §12.3 allows inline content) but is not modeled yet, so it is not
+// flagged.
+func topLevelUnsupported(raw []byte) []string {
+	var doc map[string]any
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		return nil
+	}
+	var out []string
+	for k := range doc {
+		switch k {
+		case "name", "services", "networks", "volumes", "secrets", "configs":
+			continue
+		}
+		if strings.HasPrefix(k, "x-") {
+			continue
+		}
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }
 
 func convertService(name string, s types.ServiceConfig, unsupported []string) Service {
@@ -159,14 +199,34 @@ func convertService(name string, s types.ServiceConfig, unsupported []string) Se
 		Labels:          map[string]string(s.Labels),
 		StopGracePeriod: time.Duration(derefDuration(s.StopGracePeriod)),
 		StopSignal:      s.StopSignal,
+		NetworkMode:     s.NetworkMode,
+		Pid:             s.Pid,
+		Ipc:             s.Ipc,
+		Uts:             s.Uts,
+		UserNSMode:      s.UserNSMode,
+		Cgroup:          s.Cgroup,
+		CgroupParent:    s.CgroupParent,
+		SecurityOpt:     s.SecurityOpt,
+		Sysctls:         map[string]string(s.Sysctls),
+		Build:           s.Build != nil,
 		Unsupported:     unsupported,
 	}
+	for _, d := range s.Devices {
+		out.Devices = append(out.Devices, d.Source)
+	}
+	out.DeviceCgroupRules = s.DeviceCgroupRules
 	for _, p := range s.Ports {
 		proto := p.Protocol
 		if proto == "" {
 			proto = "tcp"
 		}
-		out.Ports = append(out.Ports, Port{Target: int(p.Target), Protocol: proto})
+		published := 0
+		if p.Published != "" {
+			if n, err := strconv.Atoi(p.Published); err == nil {
+				published = n
+			}
+		}
+		out.Ports = append(out.Ports, Port{Target: int(p.Target), Published: published, Protocol: proto})
 	}
 	for _, e := range s.Expose {
 		portStr := strings.SplitN(e, "/", 2)[0]

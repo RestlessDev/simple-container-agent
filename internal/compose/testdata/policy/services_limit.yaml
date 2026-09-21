@@ -1,0 +1,7 @@
+services:
+  a:
+    image: nginx
+  b:
+    image: nginx
+  c:
+    image: nginx

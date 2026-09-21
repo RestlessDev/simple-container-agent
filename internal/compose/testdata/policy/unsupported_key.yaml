@@ -1,0 +1,5 @@
+services:
+  web:
+    image: nginx
+    dns:
+      - 1.1.1.1

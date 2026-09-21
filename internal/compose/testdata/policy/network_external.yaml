@@ -1,0 +1,7 @@
+networks:
+  ext:
+    external: true
+services:
+  web:
+    image: nginx
+    networks: [ext]

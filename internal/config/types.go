@@ -218,6 +218,46 @@ type FeaturesConfig struct {
 	CapAddAllowlist   []string `yaml:"cap_add_allowlist"`
 }
 
+// defaultCapAddAllowlist is the capability set every container gets
+// (spec §12.2); used when features.cap_add_allowlist is empty.
+var defaultCapAddAllowlist = []string{
+	"CHOWN", "DAC_OVERRIDE", "FOWNER", "FSETID", "KILL", "SETGID", "SETUID",
+	"SETPCAP", "NET_BIND_SERVICE", "SYS_CHROOT", "MKNOD", "AUDIT_WRITE", "SETFCAP",
+}
+
+// Policy is the compose policy configuration (task 17): the limits the
+// policy engine enforces. Derived from Config by Config.Policy.
+type Policy struct {
+	MaxServices          int
+	MaxPortsPerService   int
+	AllowedCaps          []string
+	AllowPrivilegedPorts bool
+	AllowedRegistries    []string
+	MaxEnvBytes          int
+	ReservedPorts        []int
+}
+
+// Policy derives the compose policy from the configuration. AllowedCaps
+// falls back to the default hardening list when the allowlist is empty;
+// AllowPrivilegedPorts is always false (no config key); MaxEnvBytes has
+// no config key and defaults to 64 KiB; ReservedPorts always includes
+// the agent API port, SSH and the WireGuard port.
+func (c Config) Policy() Policy {
+	caps := c.Features.CapAddAllowlist
+	if len(caps) == 0 {
+		caps = defaultCapAddAllowlist
+	}
+	return Policy{
+		MaxServices:          c.Limits.MaxServicesPerDeployment,
+		MaxPortsPerService:   c.Limits.MaxPortsPerDeployment,
+		AllowedCaps:          caps,
+		AllowPrivilegedPorts: false,
+		AllowedRegistries:    c.Features.RegistryAllowlist,
+		MaxEnvBytes:          int(64 * KiB),
+		ReservedPorts:        []int{c.Agent.APIPort, 22, 51820},
+	}
+}
+
 // DiskConfig is the disk section.
 type DiskConfig struct {
 	LowFreePercent      int    `yaml:"low_free_percent"`

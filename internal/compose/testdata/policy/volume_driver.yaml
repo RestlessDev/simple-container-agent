@@ -1,0 +1,8 @@
+volumes:
+  data:
+    driver: nfs
+services:
+  web:
+    image: nginx
+    volumes:
+      - data:/x

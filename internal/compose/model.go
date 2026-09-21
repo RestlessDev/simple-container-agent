@@ -13,6 +13,9 @@ type Project struct {
 	Networks []Network   `json:"networks"`
 	Volumes  []Volume    `json:"volumes"`
 	Secrets  []SecretRef `json:"secrets"`
+	// Unsupported holds dotted paths of top-level keys the parser saw
+	// but the model does not represent (e.g. "include").
+	Unsupported []string `json:"unsupported,omitempty"`
 }
 
 // Service is one compose service (one container).
@@ -45,18 +48,34 @@ type Service struct {
 	Secrets         []ServiceSecret       `json:"secrets,omitempty"`
 	StopGracePeriod time.Duration         `json:"stop_grace_period,omitempty"`
 	StopSignal      string                `json:"stop_signal,omitempty"`
+	// Policy-relevant fields (task 17): the parser records them so the
+	// policy engine can reject them with specific rule ids.
+	NetworkMode       string            `json:"network_mode,omitempty"`
+	Pid               string            `json:"pid,omitempty"`
+	Ipc               string            `json:"ipc,omitempty"`
+	Uts               string            `json:"uts,omitempty"`
+	UserNSMode        string            `json:"userns_mode,omitempty"`
+	Cgroup            string            `json:"cgroup,omitempty"`
+	CgroupParent      string            `json:"cgroup_parent,omitempty"`
+	Devices           []string          `json:"devices,omitempty"`
+	DeviceCgroupRules []string          `json:"device_cgroup_rules,omitempty"`
+	SecurityOpt       []string          `json:"security_opt,omitempty"`
+	Sysctls           map[string]string `json:"sysctls,omitempty"`
+	Build             bool              `json:"build,omitempty"`
 	// Unsupported holds dotted paths of keys the parser saw but the
 	// model does not represent (e.g. services.web.devices). The policy
 	// engine (task 17) decides whether each is rejected.
 	Unsupported []string `json:"unsupported,omitempty"`
 }
 
-// Port is one published container port. Host port and host IP are
-// ignored: the agent allocates them (spec §5.2). Ranges are expanded
-// into individual ports by the parser.
+// Port is one published container port. Published is the host port the
+// CP requested (0 = the agent allocates one, spec §5.2); the policy
+// engine checks it against reserved/privileged ports. Ranges are
+// expanded into individual ports by the parser.
 type Port struct {
-	Target   int    `json:"target"`
-	Protocol string `json:"protocol"` // tcp|udp
+	Target    int    `json:"target"`
+	Published int    `json:"published,omitempty"`
+	Protocol  string `json:"protocol"` // tcp|udp
 }
 
 // ServiceVolume is one volume mount of a service.
@@ -100,15 +119,21 @@ type ServiceSecret struct {
 
 // Network is a stack-scoped network.
 type Network struct {
-	Name     string            `json:"name"`
-	Internal bool              `json:"internal,omitempty"`
-	Labels   map[string]string `json:"labels,omitempty"`
+	Name       string            `json:"name"`
+	Internal   bool              `json:"internal,omitempty"`
+	External   bool              `json:"external,omitempty"`
+	Driver     string            `json:"driver,omitempty"`
+	DriverOpts map[string]string `json:"driver_opts,omitempty"`
+	Labels     map[string]string `json:"labels,omitempty"`
 }
 
 // Volume is a named volume.
 type Volume struct {
-	Name   string            `json:"name"`
-	Labels map[string]string `json:"labels,omitempty"`
+	Name       string            `json:"name"`
+	External   bool              `json:"external,omitempty"`
+	Driver     string            `json:"driver,omitempty"`
+	DriverOpts map[string]string `json:"driver_opts,omitempty"`
+	Labels     map[string]string `json:"labels,omitempty"`
 }
 
 // SecretRef is a compose-level secret declaration. Values come from the

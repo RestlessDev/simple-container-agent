@@ -68,13 +68,13 @@ func TestParse_ShortAndLongPortSyntax(t *testing.T) {
 	p := mustParse(t, fixture(t, "short_syntax.yaml"), nil, "ports")
 	s := p.Services[0]
 	want := []Port{
+		{Target: 80, Published: 8080, Protocol: "tcp"},
+		{Target: 53, Published: 53, Protocol: "udp"},
 		{Target: 80, Protocol: "tcp"},
-		{Target: 53, Protocol: "udp"},
-		{Target: 80, Protocol: "tcp"},
-		{Target: 443, Protocol: "tcp"},
+		{Target: 443, Published: 8443, Protocol: "tcp"},
 	}
 	for i := 8000; i <= 8010; i++ {
-		want = append(want, Port{Target: i, Protocol: "tcp"})
+		want = append(want, Port{Target: i, Published: i, Protocol: "tcp"})
 	}
 	if len(s.Ports) != len(want) {
 		t.Fatalf("Ports: got %d, want %d", len(s.Ports), len(want))
@@ -343,8 +343,8 @@ func TestParse_UnknownServiceKeyRecordedInUnsupported(t *testing.T) {
 services:
   web:
     image: nginx
-    devices:
-      - /dev/sda:/dev/sda
+    dns:
+      - 1.1.1.1
     ulimits:
       nofile: 1024
     deploy:
@@ -365,7 +365,7 @@ services:
 	want := []string{
 		"services.web.deploy.replicas",
 		"services.web.deploy.resources.reservations.memory",
-		"services.web.devices",
+		"services.web.dns",
 		"services.web.ulimits",
 	}
 	if len(web.Unsupported) != len(want) {

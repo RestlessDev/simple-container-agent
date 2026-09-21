@@ -1,0 +1,5 @@
+services:
+  web:
+    image: nginx
+    cap_add:
+      - SYS_ADMIN
