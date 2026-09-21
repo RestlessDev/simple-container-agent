@@ -1,0 +1,15 @@
+{
+  "freed_bytes": 1073741824,
+  "removed": {
+    "containers": 2,
+    "networks": 1,
+    "volumes": 1,
+    "secrets": 0,
+    "images": 3
+  },
+  "kept": {
+    "volumes": [
+      "pgdata"
+    ]
+  }
+}

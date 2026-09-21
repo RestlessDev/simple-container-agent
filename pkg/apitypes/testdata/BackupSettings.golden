@@ -1,0 +1,6 @@
+{
+  "target": "b2-main",
+  "schedule": "0 3 * * *",
+  "retain": 7,
+  "consistency": "stop"
+}

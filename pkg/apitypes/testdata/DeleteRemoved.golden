@@ -1,0 +1,7 @@
+{
+  "containers": 2,
+  "networks": 1,
+  "volumes": 1,
+  "secrets": 0,
+  "images": 3
+}

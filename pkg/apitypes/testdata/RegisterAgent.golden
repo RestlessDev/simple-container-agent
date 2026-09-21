@@ -1,0 +1,8 @@
+{
+  "version": "0.1.0",
+  "api_versions": [
+    "v1"
+  ],
+  "machine_id": "bc020a35b7f9cb1382e7b534c68e3c53",
+  "cloud_instance_id": "i-0abc123def456"
+}

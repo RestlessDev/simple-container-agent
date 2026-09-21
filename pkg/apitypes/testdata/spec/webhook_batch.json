@@ -1,0 +1,6 @@
+{
+  "agent_id": "agt_01HZXK3M9P",
+  "events": [
+    { "seq": 10412, "type": "service.oom", "time": "2026-09-20T15:04:41Z", "deployment_id": "app-7f3a9c", "service": "web", "data": {} }
+  ]
+}

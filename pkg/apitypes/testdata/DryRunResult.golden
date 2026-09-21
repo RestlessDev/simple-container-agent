@@ -1,0 +1,31 @@
+{
+  "valid": false,
+  "violations": [
+    {
+      "rule": "privileged",
+      "service": "web",
+      "path": "services.web.privileged",
+      "message": "privileged containers are not allowed"
+    }
+  ],
+  "normalized": {
+    "services": {
+      "web": {
+        "image": "ghcr.io/acme/web:1.4",
+        "privileged": true
+      }
+    }
+  },
+  "budget": {
+    "memory_bytes": 2147483648,
+    "cpu_millicores": 1500,
+    "disk_bytes": 10737418240
+  },
+  "ports": 2,
+  "warnings": [
+    "services.web.deploy.replicas ignored"
+  ],
+  "capacity": {
+    "fits": true
+  }
+}

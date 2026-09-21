@@ -1,0 +1,10 @@
+{
+  "name": "core-1",
+  "public_key": "Zm9vYmFyYmF6cXV4MTIzNDU2Nzg5MGFiY2RlZjAxMjM0NTY=",
+  "tunnel_ip": "10.77.1.5",
+  "api": true,
+  "endpoint": "198.51.100.10:51820",
+  "last_handshake": "2026-09-20T15:03:58Z",
+  "rx_bytes": 1048576,
+  "tx_bytes": 2097152
+}

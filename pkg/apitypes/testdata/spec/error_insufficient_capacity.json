@@ -1,0 +1,7 @@
+{
+  "error": {
+    "code": "insufficient_capacity",
+    "message": "Not enough memory to start this deployment",
+    "details": { "resource": "memory", "required": 2147483648, "available": 1073741824 }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "ts": "2026-09-20T15:04:22.118Z",
+  "service": "web",
+  "stream": "stdout",
+  "line": "GET /healthz 200"
+}

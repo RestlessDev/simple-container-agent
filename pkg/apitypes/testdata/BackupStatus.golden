@@ -1,0 +1,5 @@
+{
+  "target": "b2-main",
+  "schedule": "0 3 * * *",
+  "last_backup_at": "2026-09-20T03:00:12Z"
+}

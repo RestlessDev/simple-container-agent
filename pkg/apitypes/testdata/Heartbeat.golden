@@ -1,0 +1,23 @@
+{
+  "agent_id": "agt_01HZXK3M9P",
+  "time": "2026-09-20T15:04:05Z",
+  "version": "0.1.0",
+  "uptime_s": 86400,
+  "applied_generation": 42,
+  "clock_skew_ms": -12,
+  "deployments": {
+    "total": 12,
+    "running": 9
+  },
+  "capacity": {
+    "memory_free_bytes": 3221225472,
+    "cpu_free_millicores": 1500,
+    "disk_free_bytes": 53687091200,
+    "ports_free": 19800
+  },
+  "tunnel": {
+    "last_handshake": "2026-09-20T15:03:58Z"
+  },
+  "health": "ok",
+  "degraded_reasons": []
+}

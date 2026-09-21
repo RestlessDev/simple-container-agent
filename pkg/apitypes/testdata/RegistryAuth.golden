@@ -1,0 +1,8 @@
+{
+  "server": "ghcr.io",
+  "sealed": {
+    "v": 1,
+    "enc": "6rcxcxx_puY4MSTYFBHJ1LhBKrmF1dD4oEm7TyU5d3Q",
+    "ct": "A8d_cK32D7JiXq6gJFVI3Lvkn-IDU5KWgVpezO0g4_0Dx39wrfYPsmJerqAkVUjcu-Sf4gNTkpaBWl7M7SDj_Q"
+  }
+}

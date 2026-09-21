@@ -1,0 +1,18 @@
+{
+  "resources": {
+    "memory_bytes": 1073741824
+  },
+  "ports": [
+    {
+      "container_port": 8080,
+      "protocol": "tcp",
+      "kind": "http",
+      "hostnames": [
+        "blog.customer.com"
+      ],
+      "groups": [
+        "default"
+      ]
+    }
+  ]
+}

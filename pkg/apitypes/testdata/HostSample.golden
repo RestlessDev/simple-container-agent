@@ -1,0 +1,51 @@
+{
+  "time": "2026-09-20T15:04:05Z",
+  "cpu": {
+    "percent": 23.5,
+    "per_core": [
+      30.1,
+      20,
+      22.2,
+      21.7
+    ],
+    "load1": 0.8,
+    "load5": 0.7,
+    "load15": 0.6
+  },
+  "memory": {
+    "total_bytes": 8589934592,
+    "used_bytes": 3221225472,
+    "available_bytes": 5368709120,
+    "swap_used_bytes": 0
+  },
+  "disks": [
+    {
+      "mount": "/var/lib/containers",
+      "total_bytes": 107374182400,
+      "used_bytes": 26843545600,
+      "inodes_used": 210000,
+      "inodes_total": 52428800
+    }
+  ],
+  "network": {
+    "rx_bytes": 123456789,
+    "tx_bytes": 98765432,
+    "rx_bps": 12000,
+    "tx_bps": 8000
+  },
+  "tunnel": {
+    "rx_bytes": 1048576,
+    "tx_bytes": 2097152
+  },
+  "allocated": {
+    "memory_bytes": 4294967296,
+    "cpu_millicores": 3000,
+    "disk_bytes": 26843545600,
+    "ports": 200
+  },
+  "containers": {
+    "running": 14,
+    "stopped": 5,
+    "unhealthy": 0
+  }
+}

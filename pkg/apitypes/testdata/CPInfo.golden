@@ -1,0 +1,12 @@
+{
+  "keys": [
+    {
+      "id": "k2",
+      "ed25519": "096kPOINxudttfXjzmEe1LDH1QRtF3bx8iI31QPBU68=",
+      "role": "admin"
+    }
+  ],
+  "tls_client_spki": [
+    "sha256:37b490bdfad4e92b9db69cfb84aca2bfb1926073feb8775e27990cb07fea07c3"
+  ]
+}

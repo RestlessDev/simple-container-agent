@@ -1,0 +1,11 @@
+{
+  "state": "running",
+  "container_id": "d0f631ca1ddba8db3bcfcb9e057cdc98d0379f1bee00e75a545147a27dadd982",
+  "image": "ghcr.io/acme/web:1.4",
+  "image_digest": "sha256:a43c9bd24f792152f6ffdb375910e128c823cffed4a3762337fb6920d442f404",
+  "health": "healthy",
+  "restart_count": 0,
+  "exit_code": null,
+  "oom_killed": false,
+  "started_at": "2026-09-20T15:04:20Z"
+}

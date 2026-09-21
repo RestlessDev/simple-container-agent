@@ -1,0 +1,6 @@
+{
+  "url": "https://cp.example.com/api/agents/events",
+  "events": [
+    "*"
+  ]
+}

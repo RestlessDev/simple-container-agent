@@ -1,0 +1,12 @@
+{
+  "running": {
+    "memory_bytes": 4294967296,
+    "cpu_millicores": 3000,
+    "deployments": 9
+  },
+  "disk": {
+    "running_bytes": 21474836480,
+    "stopped_bytes": 5368709120
+  },
+  "ports": 200
+}

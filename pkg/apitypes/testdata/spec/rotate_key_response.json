@@ -1,0 +1,8 @@
+{
+  "tls_spki": "sha256:77c0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e",
+  "public_keys": {
+    "sign": "A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=",
+    "enc": "AclmB//JPxf0x0FMvs9WKouxgBwKYIBn+6qEmfh3bS0="
+  },
+  "effective_at": "2026-09-20T15:10:00Z"
+}

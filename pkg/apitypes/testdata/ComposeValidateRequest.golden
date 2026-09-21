@@ -1,0 +1,6 @@
+{
+  "compose": "services:\n  web:\n    image: nginx\n",
+  "env": {
+    "APP_ENV": "production"
+  }
+}

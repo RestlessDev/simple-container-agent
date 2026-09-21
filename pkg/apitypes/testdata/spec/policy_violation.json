@@ -1,0 +1,12 @@
+{
+  "error": {
+    "code": "policy_violation",
+    "message": "The compose file violates 2 policy rules",
+    "details": {
+      "violations": [
+        { "rule": "privileged", "service": "web", "path": "services.web.privileged", "message": "privileged containers are not allowed" },
+        { "rule": "bind_mount", "service": "web", "path": "services.web.volumes[0]", "message": "host bind mounts are not allowed" }
+      ]
+    }
+  }
+}

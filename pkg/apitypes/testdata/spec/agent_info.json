@@ -1,0 +1,25 @@
+{
+  "agent_id": "agt_01HZXK3M9P",
+  "version": "0.1.0",
+  "api_versions": ["v1"],
+  "time": "2026-09-20T15:04:05Z",
+  "uptime_s": 86400,
+  "labels": { "pool": "default", "region": "nyc3", "tier": "standard", "disk_backend": "xfs-data-disk" },
+  "public_keys": {
+    "sign": "A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=",
+    "enc": "AclmB//JPxf0x0FMvs9WKouxgBwKYIBn+6qEmfh3bS0=",
+    "wg": "3nGz0fZq0kP1Y0m0bC6gQ0y4e2s0mQ0h0V0m0m0m0m0=",
+    "tls_spki": "sha256:01ce8340469c784d6b3aa0a2e59647f213805173b4c31a2f7757655435b66320"
+  },
+  "tunnel": { "mode": "wireguard", "ip": "10.77.0.7" },
+  "capabilities": {
+    "compose": true, "wireguard": true, "disk_quota": true, "backup": true, "cgroup_v2": true, "exec": false
+  },
+  "features": ["compose", "wireguard", "quota", "backup", "proxy-groups"],
+  "host": {
+    "hostname": "agent-nyc3-01", "os": "ubuntu 24.04", "kernel": "6.8.0-45-generic", "arch": "amd64",
+    "cpu_count": 4, "memory_bytes": 8589934592, "disk_bytes": 107374182400,
+    "podman_version": "5.0.3", "provider": "digitalocean"
+  },
+  "applied_generation": 42
+}

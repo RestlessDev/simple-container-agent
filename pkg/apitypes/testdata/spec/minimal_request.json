@@ -1,0 +1,6 @@
+{
+  "deployment_id": "hello-1",
+  "compose": "services:\n  web:\n    image: docker.io/library/nginx:alpine\n    ports: [\"80\"]\n",
+  "resources": { "memory_bytes": 268435456, "cpu_millicores": 250, "disk_quota_bytes": 1073741824 },
+  "services": { "web": { "ports": [ { "container_port": 80, "protocol": "tcp", "kind": "http", "hostnames": ["hello-1.hosts.example.com"] } ] } }
+}

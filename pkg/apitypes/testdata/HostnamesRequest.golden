@@ -1,0 +1,18 @@
+{
+  "hostnames": [
+    "blog.customer.com"
+  ],
+  "services": {
+    "web": {
+      "ports": [
+        {
+          "container_port": 8080,
+          "protocol": "tcp",
+          "hostnames": [
+            "blog.customer.com"
+          ]
+        }
+      ]
+    }
+  }
+}

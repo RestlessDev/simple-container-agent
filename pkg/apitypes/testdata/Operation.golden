@@ -1,0 +1,33 @@
+{
+  "id": "op_9f2c41d07a3b5e8c1d2f3a4b",
+  "kind": "deployment.create",
+  "deployment_id": "app-7f3a9c",
+  "state": "running",
+  "created_at": "2026-09-20T15:04:05Z",
+  "updated_at": "2026-09-20T15:04:12Z",
+  "steps": [
+    {
+      "name": "validate",
+      "state": "succeeded",
+      "started_at": "2026-09-20T15:04:05Z",
+      "finished_at": "2026-09-20T15:04:06Z"
+    },
+    {
+      "name": "admit",
+      "state": "succeeded",
+      "started_at": "2026-09-20T15:04:06Z",
+      "finished_at": "2026-09-20T15:04:07Z"
+    },
+    {
+      "name": "resolve_images",
+      "state": "running",
+      "detail": "pulling ghcr.io/acme/web:1.4"
+    },
+    {
+      "name": "containers",
+      "state": "pending"
+    }
+  ],
+  "result": null,
+  "error": null
+}

@@ -1,0 +1,23 @@
+{
+  "hostname": "agent-nyc3-01",
+  "public_ips": [
+    "203.0.113.20"
+  ],
+  "private_ips": [
+    "10.132.0.4"
+  ],
+  "cpu_count": 4,
+  "memory_bytes": 8589934592,
+  "disk_bytes": 107374182400,
+  "os": "ubuntu 24.04",
+  "kernel": "6.8.0-45-generic",
+  "arch": "amd64",
+  "podman_version": "5.0.3",
+  "provider": "digitalocean",
+  "capabilities": {
+    "backup": true,
+    "cgroup_v2": true,
+    "disk_quota": true,
+    "wireguard": true
+  }
+}

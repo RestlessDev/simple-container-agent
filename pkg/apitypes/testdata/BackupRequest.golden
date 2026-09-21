@@ -1,0 +1,11 @@
+{
+  "target": "b2-main",
+  "consistency": "stop",
+  "recipients": [
+    {
+      "kid": "app-1",
+      "pub": "AclmB//JPxf0x0FMvs9WKouxgBwKYIBn+6qEmfh3bS0="
+    }
+  ],
+  "note": "pre-migration"
+}

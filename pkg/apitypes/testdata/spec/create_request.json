@@ -1,0 +1,40 @@
+{
+  "deployment_id": "app-7f3a9c",
+
+  "compose": "services:\n  web:\n    image: ghcr.io/acme/web:1.4\n    ports:\n      - \"8080\"\n      - \"9000/udp\"\n    environment:\n      DATABASE_URL: postgres://app:${DB_PASSWORD}@db/app\n    depends_on:\n      db: { condition: service_healthy }\n  db:\n    image: docker.io/library/postgres:16\n    volumes:\n      - pgdata:/var/lib/postgresql/data\n    healthcheck:\n      test: [\"CMD-SHELL\", \"pg_isready -U app\"]\nvolumes:\n  pgdata: {}\n",
+
+  "env": { "APP_ENV": "production" },
+  "env_secret": { "sealed": { "v": 1, "enc": "6cIc0NFgK6lVXX-48Z9B2IkWI3nE2FtXny07PpwNywU", "ct": "0I4bA2qdkBGdjZ4Sao47R2oh4PZhsyphGikNOsR7NuXQjhsDap2QEZ2NnhJqjjtHaiHg9mGzKmEaKQ06xHs25Q" } },
+
+  "registry_auth": [
+    { "server": "ghcr.io", "sealed": { "v": 1, "enc": "6rcxcxx_puY4MSTYFBHJ1LhBKrmF1dD4oEm7TyU5d3Q", "ct": "A8d_cK32D7JiXq6gJFVI3Lvkn-IDU5KWgVpezO0g4_0Dx39wrfYPsmJerqAkVUjcu-Sf4gNTkpaBWl7M7SDj_Q" } }
+  ],
+
+  "resources": { "memory_bytes": 2147483648, "cpu_millicores": 1500, "disk_quota_bytes": 10737418240 },
+
+  "services": {
+    "web": {
+      "resources": { "memory_bytes": 1073741824, "cpu_millicores": 1000, "layer_quota_bytes": 1073741824 },
+      "ports": [
+        { "container_port": 8080, "protocol": "tcp", "kind": "http",
+          "hostnames": ["blog-7f3a.hosts.example.com", "blog.customer.com"], "groups": ["default"] },
+        { "container_port": 9000, "protocol": "udp", "kind": "udp", "groups": ["default"] }
+      ]
+    },
+    "db": { "resources": { "memory_bytes": 1073741824, "cpu_millicores": 500 } }
+  },
+
+  "volumes": { "pgdata": { "quota_bytes": 8589934592 } },
+
+  "hostnames": ["blog.customer.com", "www.customer.com"],
+  "network": { "egress": "internet" },
+
+  "post_deploy": [
+    { "service": "web", "script": "#!/bin/sh\nset -e\n./migrate.sh\n", "timeout_s": 120, "on_failure": "fail_deployment" }
+  ],
+
+  "backup": { "target": "b2-main", "schedule": "0 3 * * *", "retain": 7, "consistency": "stop" },
+
+  "start": true,
+  "labels": { "tenant": "acme" }
+}

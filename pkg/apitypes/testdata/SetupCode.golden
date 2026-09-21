@@ -1,0 +1,9 @@
+{
+  "u": "https://cp.example.com",
+  "t": "iZfsmj2h5EeSuTb5uv_WdCYpANWvi_3qsjUS0Rdm3gk",
+  "p": "sha256:01ce8340469c784d6b3aa0a2e59647f213805173b4c31a2f7757655435b66320",
+  "l": {
+    "pool": "default"
+  },
+  "v": "0.1.0"
+}

@@ -1,0 +1,10 @@
+{
+  "target": "b2-main",
+  "backup_id": "2026-09-20T03-00-00Z",
+  "source_deployment_id": "app-7f3a9c",
+  "sealed_key": {
+    "v": 1,
+    "enc": "qmPtT84E1BGcivvjET14qKdGR-MiQtwRUxQKandZasw",
+    "ct": "hMbaCgK_9XkqjJpTn50YO7RloJC6yvhuxFBECPckVwGExtoKAr_1eSqMmlOfnRg7tGWgkLrK-G7EUEQI9yRXAQ"
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "hostnames": [
+    "blog.customer.com"
+  ],
+  "resources": {
+    "memory_bytes": 2147483648
+  },
+  "env": {
+    "APP_ENV": "production"
+  }
+}

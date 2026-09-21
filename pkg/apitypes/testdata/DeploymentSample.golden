@@ -1,0 +1,24 @@
+{
+  "deployment_id": "app-7f3a9c",
+  "time": "2026-09-20T15:04:05Z",
+  "services": {
+    "web": {
+      "state": "running",
+      "cpu_percent": 12.5,
+      "memory_bytes": 268435456,
+      "memory_limit_bytes": 1073741824,
+      "net_rx_bytes": 1048576,
+      "net_tx_bytes": 2097152,
+      "block_read_bytes": 0,
+      "block_write_bytes": 4096,
+      "pids": 23,
+      "restarts": 0,
+      "oom_killed": false,
+      "health": "healthy"
+    }
+  },
+  "disk": {
+    "used_bytes": 734003200,
+    "quota_bytes": 10737418240
+  }
+}

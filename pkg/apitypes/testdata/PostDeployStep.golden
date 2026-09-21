@@ -1,0 +1,7 @@
+{
+  "service": "web",
+  "script": "#!/bin/sh\nset -e\n./migrate.sh\n",
+  "timeout_s": 120,
+  "on_failure": "fail_deployment",
+  "run": "once"
+}

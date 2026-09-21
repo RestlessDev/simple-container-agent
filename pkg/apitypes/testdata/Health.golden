@@ -1,0 +1,29 @@
+{
+  "status": "ok",
+  "checks": {
+    "clock": {
+      "ok": true,
+      "skew_ms": -12
+    },
+    "cp_reachable": {
+      "ok": true
+    },
+    "firewall": {
+      "ok": true,
+      "applied_generation": 42
+    },
+    "podman": {
+      "ok": true,
+      "version": "5.0.3"
+    },
+    "quota_backend": {
+      "ok": true,
+      "backend": "xfs-project"
+    },
+    "wireguard": {
+      "ok": true,
+      "last_handshake": "2026-09-20T15:03:58Z"
+    }
+  },
+  "degraded_reasons": []
+}

@@ -1,0 +1,44 @@
+{
+  "token": "iZfsmj2h5EeSuTb5uv_WdCYpANWvi_3qsjUS0Rdm3gk",
+  "agent": {
+    "version": "0.1.0",
+    "api_versions": [
+      "v1"
+    ],
+    "machine_id": "bc020a35b7f9cb1382e7b534c68e3c53",
+    "cloud_instance_id": "i-0abc123def456"
+  },
+  "public_keys": {
+    "sign": "A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=",
+    "enc": "AclmB//JPxf0x0FMvs9WKouxgBwKYIBn+6qEmfh3bS0=",
+    "wg": "3nGz0fZq0kP1Y0m0bC6gQ0y4e2s0mQ0h0V0m0m0m0m0=",
+    "tls_spki": "sha256:01ce8340469c784d6b3aa0a2e59647f213805173b4c31a2f7757655435b66320"
+  },
+  "labels": {
+    "pool": "default",
+    "region": "nyc3"
+  },
+  "facts": {
+    "hostname": "agent-nyc3-01",
+    "public_ips": [
+      "203.0.113.20"
+    ],
+    "private_ips": [
+      "10.132.0.4"
+    ],
+    "cpu_count": 4,
+    "memory_bytes": 8589934592,
+    "disk_bytes": 107374182400,
+    "os": "ubuntu 24.04",
+    "kernel": "6.8.0-45-generic",
+    "arch": "amd64",
+    "podman_version": "5.0.3",
+    "provider": "digitalocean",
+    "capabilities": {
+      "backup": true,
+      "cgroup_v2": true,
+      "disk_quota": true,
+      "wireguard": true
+    }
+  }
+}

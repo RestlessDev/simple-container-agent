@@ -1,0 +1,27 @@
+{
+  "resources": {
+    "memory_bytes": 2147483648
+  },
+  "services": {
+    "web": {
+      "resources": {
+        "memory_bytes": 1073741824
+      }
+    }
+  },
+  "hostnames": [
+    "blog.customer.com"
+  ],
+  "labels": {
+    "tenant": "acme"
+  },
+  "backup": null,
+  "volumes": {
+    "pgdata": {
+      "quota_bytes": 8589934592
+    }
+  },
+  "env": {
+    "APP_ENV": "production"
+  }
+}

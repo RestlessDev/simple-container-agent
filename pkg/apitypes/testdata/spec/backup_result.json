@@ -1,0 +1,8 @@
+{
+  "backup_id": "2026-09-20T03-00-00Z",
+  "target": "b2-main",
+  "bytes": 734003200,
+  "volumes": ["pgdata"],
+  "duration_s": 42,
+  "restarted": true
+}

@@ -1,0 +1,7 @@
+{
+  "name": "pgdata",
+  "parts": [
+    "volumes/pgdata.tar.zst.enc.000",
+    "volumes/pgdata.tar.zst.enc.001"
+  ]
+}

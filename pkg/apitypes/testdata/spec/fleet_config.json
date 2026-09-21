@@ -1,0 +1,74 @@
+{
+  "generation": 42,
+  "issued_at": "2026-09-20T15:00:00Z",
+  "cp_keys": [
+    {
+      "id": "k2",
+      "ed25519": "096kPOINxudttfXjzmEe1LDH1QRtF3bx8iI31QPBU68=",
+      "role": "admin"
+    },
+    {
+      "id": "k1",
+      "ed25519": "4wcYsZ3lG0v+kLpySep5/9tVCt2J//MOVcOG6Csv9y8=",
+      "role": "admin"
+    },
+    {
+      "id": "mon",
+      "ed25519": "kCKXe7XhvzYUFc0QjBfufvgipp/efTVBxnerghAl+FQ=",
+      "role": "read-only"
+    }
+  ],
+  "cp_tls_client_spki": [
+    "sha256:37b490bdfad4e92b9db69cfb84aca2bfb1926073feb8775e27990cb07fea07c3",
+    "sha256:7a091ac4f56edeb631f2082cdbf91a65e4ec5a8bc3689442053c88a76530ddf3"
+  ],
+  "data_path": "wireguard",
+  "overlay": {
+    "cidr": "10.77.0.0/16",
+    "listen_port": 51820
+  },
+  "core_endpoint": "core.example.com:51820",
+  "proxy_groups": {
+    "default": [
+      {
+        "name": "core-1",
+        "wg_public_key": "R7/pFlvCySvXujLmjjEa7PweHX61GjSclij11C8eyHI=",
+        "tunnel_ip": "10.77.1.5",
+        "api": true
+      }
+    ],
+    "eu-edge": [
+      {
+        "name": "edge-eu-1",
+        "wg_public_key": "tJrNgm49zCa/atlY/G+M7f755I/ZbocYsVBbej7SwOE=",
+        "tunnel_ip": "10.77.2.5"
+      }
+    ]
+  },
+  "api_sources": [
+    {
+      "cidr": "198.51.100.0/24"
+    }
+  ],
+  "heartbeat_interval_s": 30,
+  "min_agent_version": "0.1.0",
+  "webhook_url": "https://cp.example.com/api/agents/events",
+  "metrics_url": null,
+  "backup_targets": {
+    "b2-main": {
+      "endpoint": "https://s3.us-west-004.backblazeb2.com",
+      "bucket": "acme-scagent-backups",
+      "sealed_credentials": {
+        "v": 1,
+        "enc": "4PLnwwGv3ty2J0Mm4N0jow5thH9LzDvfA0nM5ucekB4",
+        "ct": "VSf3NWqHzsXQYXZzMrr23VKo2YrUaXBL4n5utAOrkudVJ_c1aofOxdBhdnMyuvbdUqjZitRpcEvifm60A6uS5w"
+      },
+      "recipients": []
+    }
+  },
+  "feature_flags": {
+    "exec": false
+  },
+  "signed_by": "k1",
+  "signature": "rW7_x04-zXfMa7PqhSnqtgDWqUsbNtN8Asv11HHqF5mtbv_HTj7Nd8xrs-qFKeq2ANapSxs203wCy_XUceoXmQ"
+}

@@ -1,0 +1,8 @@
+{
+  "seq": 10412,
+  "type": "service.died",
+  "time": "2026-09-20T15:04:41Z",
+  "deployment_id": "app-7f3a9c",
+  "service": "web",
+  "data": { "exit_code": 137, "oom_killed": true }
+}

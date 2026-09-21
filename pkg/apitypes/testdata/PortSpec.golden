@@ -1,0 +1,11 @@
+{
+  "container_port": 8080,
+  "protocol": "tcp",
+  "kind": "http",
+  "hostnames": [
+    "blog.customer.com"
+  ],
+  "groups": [
+    "default"
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "total":     { "memory_bytes": 8589934592, "cpu_millicores": 4000, "disk_bytes": 107374182400, "ports": 20000 },
+  "reserved":  { "memory_bytes": 536870912,  "cpu_millicores": 1000, "disk_bytes": 10737418240 },
+  "committed": {
+    "running": { "memory_bytes": 4294967296, "cpu_millicores": 3000, "deployments": 9 },
+    "disk":    { "running_bytes": 21474836480, "stopped_bytes": 5368709120 },
+    "ports":   200
+  },
+  "free":      { "memory_bytes": 3758096384, "cpu_millicores": 9000, "disk_bytes": 69793218560, "ports": 19800 },
+  "deployments": { "total": 12, "running": 9, "stopped": 3, "max": 50 }
+}

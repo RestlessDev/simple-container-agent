@@ -1,0 +1,16 @@
+{
+  "targets": {
+    "b2-main": {
+      "endpoint": "https://s3.us-west-004.backblazeb2.com",
+      "region": "us-west-004",
+      "bucket": "acme-backups",
+      "prefix": "prod",
+      "path_style": false,
+      "sealed_credentials": { "v": 1, "enc": "4PLnwwGv3ty2J0Mm4N0jow5thH9LzDvfA0nM5ucekB4", "ct": "VSf3NWqHzsXQYXZzMrr23VKo2YrUaXBL4n5utAOrkudVJ_c1aofOxdBhdnMyuvbdUqjZitRpcEvifm60A6uS5w" },
+      "recipients": [
+        { "kid": "app-1",    "pub": "AclmB//JPxf0x0FMvs9WKouxgBwKYIBn+6qEmfh3bS0=" },
+        { "kid": "recovery", "pub": "A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=" }
+      ]
+    }
+  }
+}
