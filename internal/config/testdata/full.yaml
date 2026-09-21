@@ -1,0 +1,52 @@
+agent:
+  listen: ""
+  api_port: 9443
+  data_dir: /var/lib/scagent
+  config_dir: /etc/scagent
+podman:
+  socket: /run/podman/podman.sock
+ports:
+  range: [20000, 39999]
+  bind_address: ""
+limits:
+  reserve_memory: 1GiB
+  reserve_cpu_millicores: 1000
+  overcommit: { cpu: 4.0, memory: 1.0, disk: 1.0 }
+  max_deployments: 25
+  max_ports_per_deployment: 128
+  max_services_per_deployment: 32
+  max_compose_bytes: 256KiB
+defaults:
+  service_memory: 512MiB
+  service_pids_limit: 512
+  layer_quota: 2GiB
+  stop_timeout: 10s
+logs:
+  max_size: 50MiB
+  max_files: 3
+features:
+  exec: false
+  ipv6: false
+  persist_secrets: true
+  registry_allowlist: []
+  cap_add_allowlist: []
+disk:
+  low_free_percent: 10
+  critical_free_percent: 3
+  pressure_policy: refuse
+firewall:
+  allow_broad_cidrs: false
+  min_prefix_v4: 16
+  min_prefix_v6: 48
+  admin_ssh_cidrs: []
+wireguard:
+  data_path: wireguard
+  allow_direct: false
+  interface: wg-sca
+  listen_port: 51820
+  listen_public: false
+  listen_sources: []
+  reresolve_interval: 60s
+metrics:
+  sample_interval: 10s
+  retention: 168h
