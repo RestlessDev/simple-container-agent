@@ -30,6 +30,7 @@ type Client interface {
 	StopContainer(ctx context.Context, id string, timeoutSec int) error
 	RestartContainer(ctx context.Context, id string, timeoutSec int) error
 	RemoveContainer(ctx context.Context, id string, force bool) error
+	UpdateLimits(ctx context.Context, id string, s ContainerSpec) error     // live cgroup update; unsupported runtimes fail
 	InspectContainer(ctx context.Context, id string) (ContainerInfo, error) // ErrNotFound (errors.Is) when absent
 	ListContainers(ctx context.Context, labels map[string]string) ([]ContainerInfo, error)
 	Logs(ctx context.Context, id string, o LogOptions) (<-chan LogLine, error)

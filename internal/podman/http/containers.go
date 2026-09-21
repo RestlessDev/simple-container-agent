@@ -61,6 +61,21 @@ func (c *Client) RemoveContainer(ctx context.Context, id string, force bool) err
 	return c.do(ctx, http.MethodDelete, c.libpodPath("containers/"+id), q, nil, nil)
 }
 
+// UpdateLimits applies new cgroup limits to a running container
+// (podman update). Runtimes that cannot update a limit live fail.
+func (c *Client) UpdateLimits(ctx context.Context, id string, s podman.ContainerSpec) error {
+	body, err := json.Marshal(map[string]any{
+		"memory":      s.Limits.MemoryBytes,
+		"memory_swap": -1,
+		"cpus":        float64(s.Limits.CPUQuotaMicros) / float64(s.Limits.CPUPeriodMicros),
+		"pids_limit":  s.Limits.PidsLimit,
+	})
+	if err != nil {
+		return err
+	}
+	return c.do(ctx, http.MethodPost, c.libpodPath("containers/"+id+"/update"), nil, body, nil)
+}
+
 // inspectRaw is the subset of libpod inspect JSON the agent reads.
 type inspectRaw struct {
 	Id           string `json:"Id"`

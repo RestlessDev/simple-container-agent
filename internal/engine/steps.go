@@ -165,6 +165,7 @@ func (e *Engine) stepPersist(ctx context.Context, r *run) error {
 	if err := e.deps.Store.CreateDeployment(ctx, state.Deployment{
 		ID: r.depID, State: apitypes.StateCreating, Desired: desired,
 		SpecJSON: specJSON, SpecHash: r.specHash, IDMapIndex: -1,
+		HostnamesJSON: mustJSON(spec.Hostnames),
 	}); err != nil {
 		return err
 	}
@@ -591,10 +592,14 @@ func (e *Engine) buildResult(r *run, state string) apitypes.Deployment {
 		postDeploy = append(postDeploy, res.ToAPI())
 	}
 
+	rev := r.revision
+	if rev == 0 {
+		rev = 1
+	}
 	return apitypes.Deployment{
 		DeploymentID: r.depID,
 		State:        state,
-		Revision:     1,
+		Revision:     rev,
 		Services:     services,
 		Ports:        e.resultPorts(r),
 		Hostnames:    r.req.Hostnames,

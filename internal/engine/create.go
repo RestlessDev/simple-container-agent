@@ -62,6 +62,7 @@ type run struct {
 	depID    string
 	willRun  bool
 	specHash string
+	revision int
 
 	project        *compose.Project
 	envVars        map[string]string

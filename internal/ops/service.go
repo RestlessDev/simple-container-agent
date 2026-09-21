@@ -209,6 +209,38 @@ func (s *Service) Fail(ctx context.Context, id string, err error) error {
 	return nil
 }
 
+// FailWithResult marks the operation failed with a kind-specific
+// result (guide §11.5: a rolled-back update carries
+// {"rolled_back":true}).
+func (s *Service) FailWithResult(ctx context.Context, id string, err error, result any) error {
+	ae := apierr.From(err)
+	detail := apitypes.ErrorDetail{Code: ae.Code, Message: ae.Message, Details: ae.Details}
+	b, err := json.Marshal(detail)
+	if err != nil {
+		return err
+	}
+	rb, err := json.Marshal(result)
+	if err != nil {
+		return err
+	}
+	if len(rb) > resultCap {
+		rb = rb[:resultCap]
+	}
+	var depID string
+	err = s.Store.UpdateOperation(ctx, id, func(op *state.Operation) error {
+		depID = op.DeploymentID
+		op.State = apitypes.OpFailed
+		op.ResultJSON = rb
+		op.ErrorJSON = b
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	s.emitFinished(ctx, depID, id, apitypes.OpFailed)
+	return nil
+}
+
 // emitFinished appends the operation.finished event (guide §15.3:
 // data.operation_id, data.state). Events are best-effort; the
 // operation row is the source of truth.

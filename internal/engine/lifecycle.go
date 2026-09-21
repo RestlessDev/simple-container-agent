@@ -393,14 +393,23 @@ func (e *Engine) restartPipeline(ctx context.Context, r *run, service string) er
 
 // step records one operation step around fn.
 func (e *Engine) step(ctx context.Context, r *run, name string, fn func() error) error {
+	return e.stepDetail(ctx, r, name, func() (string, error) {
+		return "", fn()
+	})
+}
+
+// stepDetail records one operation step around fn, keeping the detail
+// fn returns on success (e.g. "orphaned volumes kept: ...").
+func (e *Engine) stepDetail(ctx context.Context, r *run, name string, fn func() (string, error)) error {
 	if err := e.deps.Ops.Step(ctx, r.opID, name, apitypes.OpRunning, ""); err != nil {
 		return err
 	}
-	if err := fn(); err != nil {
+	detail, err := fn()
+	if err != nil {
 		_ = e.deps.Ops.Step(ctx, r.opID, name, apitypes.OpFailed, err.Error())
 		return err
 	}
-	return e.deps.Ops.Step(ctx, r.opID, name, apitypes.OpSucceeded, "")
+	return e.deps.Ops.Step(ctx, r.opID, name, apitypes.OpSucceeded, detail)
 }
 
 // markNoop records every step of a no-op operation as succeeded
@@ -515,6 +524,15 @@ func (e *Engine) loadLifecycle(ctx context.Context, r *run) error {
 // failed create rolled back its allocations, so published ports fall
 // back to zero — the plan is still needed for the resource names.
 func (e *Engine) lifecyclePlan(r *run) (*translate.Plan, error) {
+	images := make(map[string]string, len(r.project.Services))
+	for _, svc := range r.project.Services {
+		images[svc.Name] = svc.Image
+	}
+	return e.lifecyclePlanImages(r, images)
+}
+
+// lifecyclePlanImages is lifecyclePlan with an explicit image map.
+func (e *Engine) lifecyclePlanImages(r *run, images map[string]string) (*translate.Plan, error) {
 	allocs, err := e.deps.Ports.ForDeployment(r.ctx, r.depID)
 	if err != nil {
 		return nil, err
@@ -530,10 +548,6 @@ func (e *Engine) lifecyclePlan(r *run) (*translate.Plan, error) {
 				portsMap[key] = 0
 			}
 		}
-	}
-	images := make(map[string]string, len(r.project.Services))
-	for _, svc := range r.project.Services {
-		images[svc.Name] = svc.Image
 	}
 	return translate.Translate(translate.Input{
 		DeploymentID:   r.depID,

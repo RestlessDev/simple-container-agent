@@ -66,6 +66,7 @@ type fakeNetwork struct {
 type fakeVolume struct {
 	spec       VolumeSpec
 	mountpoint string
+	marker     string
 }
 
 type fakeContainer struct {
@@ -256,6 +257,16 @@ func (f *Fake) PullImage(ctx context.Context, ref string, auth *RegistryAuth) (s
 	return digest, nil
 }
 
+// SetImageDigest overrides the digest of a local image (redeploy tests
+// simulate a new image push).
+func (f *Fake) SetImageDigest(ref, digest string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if img, ok := f.images[ref]; ok {
+		img.info.Digest = digest
+	}
+}
+
 // InspectImage returns the image for ref, or ErrNotFound.
 func (f *Fake) InspectImage(ctx context.Context, ref string) (ImageInfo, error) {
 	if err := f.fail("InspectImage"); err != nil {
@@ -392,6 +403,26 @@ func (f *Fake) RemoveNetwork(ctx context.Context, name string) error {
 }
 
 // CreateVolume creates a volume; duplicate names are ErrConflict.
+// SetVolumeMarker writes a marker into a volume (update tests assert
+// volume data survives a spec change).
+func (f *Fake) SetVolumeMarker(name, marker string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if v, ok := f.volumes[name]; ok {
+		v.marker = marker
+	}
+}
+
+// VolumeMarker returns the marker of a volume, or "".
+func (f *Fake) VolumeMarker(name string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if v, ok := f.volumes[name]; ok {
+		return v.marker
+	}
+	return ""
+}
+
 func (f *Fake) CreateVolume(ctx context.Context, s VolumeSpec) (VolumeInfo, error) {
 	if err := f.fail("CreateVolume"); err != nil {
 		return VolumeInfo{}, err
@@ -643,6 +674,22 @@ func (f *Fake) RemoveContainer(ctx context.Context, id string, force bool) error
 
 // InspectContainer returns a copy of the container, or ErrNotFound.
 // Mutating the result does not affect the fake.
+func (f *Fake) UpdateLimits(ctx context.Context, id string, s ContainerSpec) error {
+	if err := f.fail("UpdateLimits"); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	c, ok := f.containers[id]
+	if !ok {
+		f.mu.Unlock()
+		return f.notFound("container not found: " + id)
+	}
+	c.spec.Limits = s.Limits
+	f.mu.Unlock()
+	f.record("UpdateLimits", id)
+	return nil
+}
+
 func (f *Fake) InspectContainer(ctx context.Context, id string) (ContainerInfo, error) {
 	if err := f.fail("InspectContainer"); err != nil {
 		return ContainerInfo{}, err

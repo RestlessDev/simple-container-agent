@@ -18,6 +18,7 @@ type Deployment struct {
 	SpecJSON      []byte
 	SpecHash      string
 	IDMapIndex    int
+	Revision      int
 	HostnamesJSON []byte
 	LabelsJSON    []byte
 	LastErrorJSON []byte
@@ -84,7 +85,7 @@ func (s *Store) GetDeployment(ctx context.Context, id string) (Deployment, error
 // GetDeployment returns the deployment with id, or ErrNotFound.
 func (tx *Tx) GetDeployment(ctx context.Context, id string) (Deployment, error) {
 	row := tx.tx.QueryRowContext(ctx, `SELECT id, state, desired, spec_json, spec_hash, idmap_index,
-		hostnames_json, labels_json, last_error_json, created_at, updated_at FROM deployments WHERE id = ?`, id)
+		revision, hostnames_json, labels_json, last_error_json, created_at, updated_at FROM deployments WHERE id = ?`, id)
 	return scanDeployment(row.Scan)
 }
 
@@ -105,7 +106,7 @@ func (s *Store) ListDeployments(ctx context.Context, f DeploymentFilter) ([]Depl
 // ListDeployments returns deployments matching the filter, ordered by id.
 func (tx *Tx) ListDeployments(ctx context.Context, f DeploymentFilter) ([]Deployment, error) {
 	query := `SELECT id, state, desired, spec_json, spec_hash, idmap_index,
-		hostnames_json, labels_json, last_error_json, created_at, updated_at FROM deployments`
+		revision, hostnames_json, labels_json, last_error_json, created_at, updated_at FROM deployments`
 	var args []any
 	var conds []string
 	if f.State != "" {
@@ -156,9 +157,9 @@ func (tx *Tx) UpdateDeployment(ctx context.Context, id string, fn func(*Deployme
 	fn(&d)
 	_, err = tx.tx.ExecContext(ctx, `UPDATE deployments SET
 		state = ?, desired = ?, spec_json = ?, spec_hash = ?, idmap_index = ?,
-		hostnames_json = ?, labels_json = ?, last_error_json = ?, updated_at = ?
+		revision = ?, hostnames_json = ?, labels_json = ?, last_error_json = ?, updated_at = ?
 		WHERE id = ?`,
-		d.State, d.Desired, d.SpecJSON, d.SpecHash, d.IDMapIndex,
+		d.State, d.Desired, d.SpecJSON, d.SpecHash, d.IDMapIndex, d.Revision,
 		jsonOr(d.HostnamesJSON, "[]"), jsonOr(d.LabelsJSON, "{}"),
 		jsonOr(d.LastErrorJSON, "null"), tx.now(), id)
 	return err
@@ -192,7 +193,7 @@ func scanDeployment(scan func(...any) error) (Deployment, error) {
 	var d Deployment
 	var created, updated string
 	err := scan(&d.ID, &d.State, &d.Desired, &d.SpecJSON, &d.SpecHash, &d.IDMapIndex,
-		&d.HostnamesJSON, &d.LabelsJSON, &d.LastErrorJSON, &created, &updated)
+		&d.Revision, &d.HostnamesJSON, &d.LabelsJSON, &d.LastErrorJSON, &created, &updated)
 	if err != nil {
 		return Deployment{}, wrapErr(err)
 	}
