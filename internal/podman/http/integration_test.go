@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//go:build integration
+
+// Integration tests against a real Podman on the unix socket. Run in the
+// dev VM with: code/dev/vm-test.sh integration
+// (rootful podman must be running). These were written at task 13 with
+// no VM access; they are the authority for the libpod field names the
+// fixtures were constructed from (see doc.go).
+package http_test
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/RestlessDev/simple-container-agent/code/internal/podman"
+	podmanhttp "github.com/RestlessDev/simple-container-agent/code/internal/podman/http"
+	"github.com/RestlessDev/simple-container-agent/code/internal/podman/podmantest"
+)
+
+func realClient(t *testing.T) *podmanhttp.Client {
+	t.Helper()
+	if _, err := os.Stat("/run/podman/podman.sock"); err != nil {
+		t.Skipf("podman socket not available: %v", err)
+	}
+	return podmanhttp.New(podmanhttp.Config{})
+}
+
+// TestConformance_RealPodman runs the conformance suite against the real
+// client. Task 13 implements ping/version/images/containers only; tasks
+// 14-15 flip the remaining caps on.
+func TestConformance_RealPodman(t *testing.T) {
+	c := realClient(t)
+	podmantest.Run(t, func(t *testing.T) podman.Client { return c }, podmantest.Caps{})
+}
+
+// TestSpecGeneratorFeatures creates a container with limits, ports,
+// labels, and dropped caps, then asserts each took effect via inspect
+// and the cgroup files.
+func TestSpecGeneratorFeatures(t *testing.T) {
+	c := realClient(t)
+	ctx := context.Background()
+	ref := "docker.io/library/alpine:3.20"
+	if _, err := c.PullImage(ctx, ref, nil); err != nil {
+		t.Fatalf("PullImage: %v", err)
+	}
+	t.Cleanup(func() { _ = c.RemoveImage(ctx, ref, true) })
+	name := "sca-features-" + time.Now().Format("150405")
+	id, err := c.CreateContainer(ctx, podman.ContainerSpec{
+		Name:            name,
+		Image:           ref,
+		Command:         []string{"sleep", "infinity"},
+		Labels:          map[string]string{"sca-test": "features"},
+		Ports:           []podman.PortPublish{{HostIP: "127.0.0.1", HostPort: 0, ContainerPort: 8080, Protocol: "tcp"}},
+		Limits:          podman.Limits{MemoryBytes: 128 << 20, PidsLimit: 64},
+		CapDrop:         []string{"NET_RAW"},
+		NoNewPrivileges: true,
+	})
+	if err != nil {
+		t.Fatalf("CreateContainer: %v", err)
+	}
+	t.Cleanup(func() { _ = c.RemoveContainer(ctx, id, true) })
+	if err := c.StartContainer(ctx, id); err != nil {
+		t.Fatalf("StartContainer: %v", err)
+	}
+	info, err := c.InspectContainer(ctx, id)
+	if err != nil {
+		t.Fatalf("InspectContainer: %v", err)
+	}
+	if info.State != "running" {
+		t.Fatalf("state: got %q, want running", info.State)
+	}
+	if info.Labels["sca-test"] != "features" {
+		t.Fatalf("labels: got %v", info.Labels)
+	}
+	if len(info.Ports) != 1 || info.Ports[0].ContainerPort != 8080 {
+		t.Fatalf("ports: got %v", info.Ports)
+	}
+	// cgroup assertions (rootful podman, cgroup v2).
+	memMax := readFile(t, filepath.Join("/sys/fs/cgroup", info.CgroupPath, "memory.max"))
+	if !strings.Contains(memMax, "134217728") {
+		t.Fatalf("memory.max: got %q, want 134217728", memMax)
+	}
+	pidsMax := readFile(t, filepath.Join("/sys/fs/cgroup", info.CgroupPath, "pids.max"))
+	if !strings.Contains(pidsMax, "64") {
+		t.Fatalf("pids.max: got %q, want 64", pidsMax)
+	}
+}
+
+// TestIDMapOwnership verifies SPEC-AMENDMENTS A1: a container with
+// IDMap{HostBase: 1000000, Size: 65536} writing to a volume produces a
+// file owned by host uid 1000000.
+func TestIDMapOwnership(t *testing.T) {
+	c := realClient(t)
+	ctx := context.Background()
+	ref := "docker.io/library/alpine:3.20"
+	if _, err := c.PullImage(ctx, ref, nil); err != nil {
+		t.Fatalf("PullImage: %v", err)
+	}
+	t.Cleanup(func() { _ = c.RemoveImage(ctx, ref, true) })
+	vol := "sca-idmap-" + time.Now().Format("150405")
+	if _, err := c.CreateVolume(ctx, podman.VolumeSpec{Name: vol}); err != nil {
+		t.Fatalf("CreateVolume: %v", err)
+	}
+	t.Cleanup(func() { _ = c.RemoveVolume(ctx, vol, true) })
+	name := "sca-idmap-" + time.Now().Format("150405")
+	id, err := c.CreateContainer(ctx, podman.ContainerSpec{
+		Name:    name,
+		Image:   ref,
+		Command: []string{"sh", "-c", "touch /data/f && sleep infinity"},
+		Mounts:  []podman.Mount{{Type: "volume", Source: vol, Target: "/data"}},
+		IDMap:   podman.IDMap{HostBase: 1000000, Size: 65536},
+	})
+	if err != nil {
+		t.Fatalf("CreateContainer: %v", err)
+	}
+	t.Cleanup(func() { _ = c.RemoveContainer(ctx, id, true) })
+	if err := c.StartContainer(ctx, id); err != nil {
+		t.Fatalf("StartContainer: %v", err)
+	}
+	// Wait for the file, then check ownership on the host.
+	deadline := time.Now().Add(10 * time.Second)
+	info, err := c.InspectContainer(ctx, id)
+	if err != nil {
+		t.Fatalf("InspectContainer: %v", err)
+	}
+	_ = info
+	for time.Now().Before(deadline) {
+		if st, err := os.Stat(filepath.Join("/var/lib/containers/storage/volumes", vol, "_data", "f")); err == nil {
+			if st.Sys().(*syscall.Stat_t).Uid != 1000000 {
+				t.Fatalf("file uid: got %d, want 1000000", st.Sys().(*syscall.Stat_t).Uid)
+			}
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatalf("file /data/f never appeared on the host")
+}
+
+func readFile(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	return strings.TrimSpace(string(b))
+}

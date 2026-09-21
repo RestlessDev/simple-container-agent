@@ -1,0 +1,59 @@
+{
+  "Id": "abc123def456abc123def456abc123def456abc123def456abc123def456abc1",
+  "Name": "/web",
+  "Image": "sha256:beefcafe00000000000000000000000000000000000000000000000000000000",
+  "ImageName": "docker.io/library/alpine:3.20",
+  "RestartCount": 2,
+  "CgroupPath": "/sys/fs/cgroup/libpod/abc123def456abc123def456abc123def456abc123def456abc123def456abc1",
+  "State": {
+    "Status": "running",
+    "Running": true,
+    "Paused": false,
+    "Restarting": false,
+    "OOMKilled": false,
+    "Dead": false,
+    "Pid": 12345,
+    "ExitCode": 0,
+    "Error": "",
+    "StartedAt": "2026-09-21T00:00:01.123456789Z",
+    "FinishedAt": "0001-01-01T00:00:00Z",
+    "Health": {
+      "Status": "healthy",
+      "FailingStreak": 0,
+      "Log": []
+    }
+  },
+  "Config": {
+    "Labels": {
+      "app": "web",
+      "tier": "x"
+    },
+    "Image": "docker.io/library/alpine:3.20"
+  },
+  "NetworkSettings": {
+    "Ports": {
+      "8080/tcp": [
+        {
+          "HostIp": "0.0.0.0",
+          "HostPort": "8080"
+        }
+      ],
+      "53/udp": [
+        {
+          "HostIp": "127.0.0.1",
+          "HostPort": "5353"
+        }
+      ]
+    },
+    "Networks": {
+      "podman": {
+        "NetworkID": "n1",
+        "Aliases": ["web"]
+      },
+      "sca-net": {
+        "NetworkID": "n2",
+        "Aliases": ["web"]
+      }
+    }
+  }
+}

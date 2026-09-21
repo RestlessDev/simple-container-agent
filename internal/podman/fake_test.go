@@ -25,7 +25,14 @@ func TestFake_Conformance(t *testing.T) {
 	podmantest.Run(t, func(t *testing.T) podman.Client {
 		f, _ := newFake(t)
 		return f
-	}, podmantest.Caps{})
+	}, podmantest.Caps{
+		Networks: true,
+		Volumes:  true,
+		Secrets:  true,
+		Logs:     true,
+		Exec:     true,
+		Events:   true,
+	})
 }
 
 func TestFake_FailOnPersists(t *testing.T) {

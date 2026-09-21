@@ -20,11 +20,26 @@ import (
 )
 
 // Caps describes capabilities that may differ between implementations.
+// The zero value means only the task-13 subset (ping, version, images,
+// containers) is supported; tasks 14-15 flip the rest on as the real
+// client implements them.
 type Caps struct {
 	// ExecTimeoutKills reports that Exec with a Timeout kills the
 	// process (real Podman) instead of returning a TimedOut result
 	// (the fake).
 	ExecTimeoutKills bool
+	// Networks reports CreateNetwork/InspectNetwork/RemoveNetwork.
+	Networks bool
+	// Volumes reports CreateVolume/RemoveVolume.
+	Volumes bool
+	// Secrets reports CreateSecret/RemoveSecret.
+	Secrets bool
+	// Logs reports Logs.
+	Logs bool
+	// Exec reports Exec.
+	Exec bool
+	// Events reports Events.
+	Events bool
 }
 
 var uniqCounter atomic.Int64
@@ -137,24 +152,33 @@ func Run(t *testing.T, newClient func(t *testing.T) podman.Client, caps Caps) {
 		if _, err := c.InspectContainer(ctx, missing); !errors.Is(err, podman.ErrNotFound) {
 			t.Fatalf("InspectContainer missing: got %v, want ErrNotFound", err)
 		}
-		if _, err := c.InspectNetwork(ctx, missing); !errors.Is(err, podman.ErrNotFound) {
-			t.Fatalf("InspectNetwork missing: got %v, want ErrNotFound", err)
-		}
-		if err := c.RemoveNetwork(ctx, missing); !errors.Is(err, podman.ErrNotFound) {
-			t.Fatalf("RemoveNetwork missing: got %v, want ErrNotFound", err)
-		}
-		if err := c.RemoveVolume(ctx, missing, false); !errors.Is(err, podman.ErrNotFound) {
-			t.Fatalf("RemoveVolume missing: got %v, want ErrNotFound", err)
-		}
-		if err := c.RemoveSecret(ctx, missing); !errors.Is(err, podman.ErrNotFound) {
-			t.Fatalf("RemoveSecret missing: got %v, want ErrNotFound", err)
-		}
 		if _, err := c.InspectImage(ctx, missing); !errors.Is(err, podman.ErrNotFound) {
 			t.Fatalf("InspectImage missing: got %v, want ErrNotFound", err)
+		}
+		if caps.Networks {
+			if _, err := c.InspectNetwork(ctx, missing); !errors.Is(err, podman.ErrNotFound) {
+				t.Fatalf("InspectNetwork missing: got %v, want ErrNotFound", err)
+			}
+			if err := c.RemoveNetwork(ctx, missing); !errors.Is(err, podman.ErrNotFound) {
+				t.Fatalf("RemoveNetwork missing: got %v, want ErrNotFound", err)
+			}
+		}
+		if caps.Volumes {
+			if err := c.RemoveVolume(ctx, missing, false); !errors.Is(err, podman.ErrNotFound) {
+				t.Fatalf("RemoveVolume missing: got %v, want ErrNotFound", err)
+			}
+		}
+		if caps.Secrets {
+			if err := c.RemoveSecret(ctx, missing); !errors.Is(err, podman.ErrNotFound) {
+				t.Fatalf("RemoveSecret missing: got %v, want ErrNotFound", err)
+			}
 		}
 	})
 
 	t.Run("NetworkLifecycle", func(t *testing.T) {
+		if !caps.Networks {
+			t.Skip("networks not supported")
+		}
 		c := newClient(t)
 		ctx := context.Background()
 		name := uniq("net")
@@ -182,6 +206,9 @@ func Run(t *testing.T, newClient func(t *testing.T) podman.Client, caps Caps) {
 	})
 
 	t.Run("NetworkInUse", func(t *testing.T) {
+		if !caps.Networks {
+			t.Skip("networks not supported")
+		}
 		c := newClient(t)
 		ctx := context.Background()
 		ref := uniq("img") + ":latest"
@@ -215,6 +242,9 @@ func Run(t *testing.T, newClient func(t *testing.T) podman.Client, caps Caps) {
 	})
 
 	t.Run("VolumeLifecycle", func(t *testing.T) {
+		if !caps.Volumes {
+			t.Skip("volumes not supported")
+		}
 		c := newClient(t)
 		ctx := context.Background()
 		name := uniq("vol")
@@ -235,6 +265,9 @@ func Run(t *testing.T, newClient func(t *testing.T) podman.Client, caps Caps) {
 	})
 
 	t.Run("VolumeInUse", func(t *testing.T) {
+		if !caps.Volumes {
+			t.Skip("volumes not supported")
+		}
 		c := newClient(t)
 		ctx := context.Background()
 		ref := uniq("img") + ":latest"
@@ -268,6 +301,9 @@ func Run(t *testing.T, newClient func(t *testing.T) podman.Client, caps Caps) {
 	})
 
 	t.Run("SecretLifecycle", func(t *testing.T) {
+		if !caps.Secrets {
+			t.Skip("secrets not supported")
+		}
 		c := newClient(t)
 		ctx := context.Background()
 		name := uniq("sec")
@@ -351,6 +387,9 @@ func Run(t *testing.T, newClient func(t *testing.T) podman.Client, caps Caps) {
 	})
 
 	t.Run("LogsTail", func(t *testing.T) {
+		if !caps.Logs {
+			t.Skip("logs not supported")
+		}
 		c := newClient(t)
 		ctx := context.Background()
 		ref := uniq("img") + ":latest"
@@ -401,6 +440,9 @@ func Run(t *testing.T, newClient func(t *testing.T) podman.Client, caps Caps) {
 	})
 
 	t.Run("Exec", func(t *testing.T) {
+		if !caps.Exec {
+			t.Skip("exec not supported")
+		}
 		c := newClient(t)
 		ctx := context.Background()
 		ref := uniq("img") + ":latest"
@@ -430,6 +472,9 @@ func Run(t *testing.T, newClient func(t *testing.T) podman.Client, caps Caps) {
 	})
 
 	t.Run("Events", func(t *testing.T) {
+		if !caps.Events {
+			t.Skip("events not supported")
+		}
 		c := newClient(t)
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()

@@ -1,0 +1,17 @@
+{
+  "healthconfig": {
+    "Interval": 30000000000,
+    "Retries": 3,
+    "StartPeriod": 10000000000,
+    "Test": [
+      "CMD-SHELL",
+      "wget -q localhost:8080/healthz"
+    ],
+    "Timeout": 5000000000
+  },
+  "image": "alpine:3.20",
+  "name": "web",
+  "netns": {
+    "nsmode": "bridge"
+  }
+}

@@ -1,0 +1,149 @@
+{
+  "cap_add": [
+    "NET_ADMIN"
+  ],
+  "cap_drop": [
+    "NET_RAW",
+    "MKNOD"
+  ],
+  "cgroup_parent": "sca.slice",
+  "command": [
+    "sleep",
+    "infinity"
+  ],
+  "entrypoint": [
+    "/bin/sh",
+    "-c"
+  ],
+  "env": {
+    "BAZ": "qux",
+    "FOO": "bar"
+  },
+  "healthconfig": {
+    "Interval": 30000000000,
+    "Retries": 3,
+    "StartPeriod": 10000000000,
+    "Test": [
+      "CMD",
+      "wget",
+      "-q",
+      "localhost:8080/healthz"
+    ],
+    "Timeout": 5000000000
+  },
+  "hostname": "web-1",
+  "idmappings": {
+    "GIDMap": [
+      {
+        "container_id": 0,
+        "host_id": 1000000,
+        "size": 65536
+      }
+    ],
+    "UIDMap": [
+      {
+        "container_id": 0,
+        "host_id": 1000000,
+        "size": 65536
+      }
+    ]
+  },
+  "image": "alpine:3.20",
+  "init": true,
+  "labels": {
+    "app": "web",
+    "tier": "x"
+  },
+  "log_configuration": {
+    "driver": "json-file",
+    "options": {
+      "max-size": "10485760"
+    }
+  },
+  "mounts": [
+    {
+      "Destination": "/tmp",
+      "Options": [
+        "size=64m"
+      ],
+      "Source": "",
+      "Type": "tmpfs"
+    },
+    {
+      "Destination": "/hosts",
+      "ReadOnly": true,
+      "Source": "/etc/hosts",
+      "Type": "bind"
+    }
+  ],
+  "name": "web",
+  "netns": {
+    "nsmode": "bridge"
+  },
+  "networks": {
+    "sca-net": {
+      "aliases": [
+        "web",
+        "www"
+      ]
+    }
+  },
+  "no_new_privileges": true,
+  "portmappings": [
+    {
+      "container_port": 80,
+      "host_ip": "0.0.0.0",
+      "host_port": 8080,
+      "protocol": "tcp"
+    }
+  ],
+  "read_only_filesystem": true,
+  "resource_limits": {
+    "cpu": {
+      "period": 100000,
+      "quota": 100000,
+      "shares": 512
+    },
+    "memory": {
+      "limit": 536870912,
+      "swap": 1073741824
+    },
+    "pids": {
+      "limit": 256
+    }
+  },
+  "restart_policy": "on-failure",
+  "restart_tries": 3,
+  "secret_env": {
+    "DB_PASSWORD": "dbpass"
+  },
+  "secrets": [
+    {
+      "mode": 256,
+      "source": "tls",
+      "target": "/run/secrets/tls"
+    }
+  ],
+  "stop_signal": "SIGTERM",
+  "stop_timeout": 15,
+  "storage_opts": {
+    "size": "10G"
+  },
+  "sysctl": {
+    "net.ipv4.ip_forward": "1"
+  },
+  "user": "1000:1000",
+  "userns": {
+    "nsmode": "private"
+  },
+  "volumes": [
+    {
+      "Dest": "/data",
+      "Name": "data",
+      "Options": [
+        "ro"
+      ]
+    }
+  ],
+  "work_dir": "/app"
+}

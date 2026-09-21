@@ -1,0 +1,11 @@
+{
+  "Version": "5.0.3",
+  "ApiVersion": "5.0.0",
+  "MinAPIVersion": "4.0.0",
+  "GitCommit": "abc123",
+  "GoVersion": "go1.22.5",
+  "Os": "linux",
+  "Arch": "amd64",
+  "KernelVersion": "6.8.0-45-generic",
+  "BuildTime": "2024-08-01T00:00:00Z"
+}

@@ -1,0 +1,26 @@
+{
+  "idmappings": {
+    "GIDMap": [
+      {
+        "container_id": 0,
+        "host_id": 1000000,
+        "size": 65536
+      }
+    ],
+    "UIDMap": [
+      {
+        "container_id": 0,
+        "host_id": 1000000,
+        "size": 65536
+      }
+    ]
+  },
+  "image": "alpine:3.20",
+  "name": "web",
+  "netns": {
+    "nsmode": "bridge"
+  },
+  "userns": {
+    "nsmode": "private"
+  }
+}

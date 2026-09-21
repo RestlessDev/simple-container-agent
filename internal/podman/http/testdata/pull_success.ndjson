@@ -1,0 +1,7 @@
+{"stream":"Pulling from docker.io/library/alpine:3.20\n"}
+{"status":"Pulling fs layer","progressDetail":{},"id":"a24bb4013296"}
+{"status":"Downloading","progressDetail":{"current":1234,"total":3456789},"progress":"[=> ] 1.2kB/3.4MB","id":"a24bb4013296"}
+{"status":"Download complete","progressDetail":{},"id":"a24bb4013296"}
+{"status":"Extracting","progressDetail":{},"id":"a24bb4013296"}
+{"status":"Pull complete","progressDetail":{},"id":"a24bb4013296"}
+{"id":"sha256:beefcafe00000000000000000000000000000000000000000000000000000000","images":["sha256:beefcafe00000000000000000000000000000000000000000000000000000000"]}

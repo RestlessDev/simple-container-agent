@@ -1,0 +1,15 @@
+{
+  "image": "alpine:3.20",
+  "name": "web",
+  "netns": {
+    "nsmode": "bridge"
+  },
+  "networks": {
+    "default": {},
+    "sca-net": {
+      "aliases": [
+        "web"
+      ]
+    }
+  }
+}

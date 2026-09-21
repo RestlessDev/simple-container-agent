@@ -1,0 +1,40 @@
+[
+  {
+    "Id": "abc123def456abc123def456abc123def456abc123def456abc123def456abc1",
+    "Names": ["/web"],
+    "Image": "docker.io/library/alpine:3.20",
+    "ImageID": "sha256:beefcafe00000000000000000000000000000000000000000000000000000000",
+    "Command": ["echo", "hi"],
+    "Created": 1720000000,
+    "Ports": [
+      {
+        "container_port": 8080,
+        "host_port": 8080,
+        "host_ip": "0.0.0.0",
+        "protocol": "tcp"
+      }
+    ],
+    "Labels": {
+      "app": "web",
+      "tier": "x"
+    },
+    "State": "running",
+    "Status": "Up 2 minutes",
+    "ExitCode": 0
+  },
+  {
+    "Id": "def456abc123def456abc123def456abc123def456abc123def456abc123def4",
+    "Names": ["/db"],
+    "Image": "docker.io/library/alpine:3.20",
+    "ImageID": "sha256:beefcafe00000000000000000000000000000000000000000000000000000000",
+    "Command": ["sleep", "infinity"],
+    "Created": 1720000001,
+    "Ports": [],
+    "Labels": {
+      "app": "db"
+    },
+    "State": "exited",
+    "Status": "Exited (0) 5 minutes ago",
+    "ExitCode": 0
+  }
+]

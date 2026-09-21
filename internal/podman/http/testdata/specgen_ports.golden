@@ -1,0 +1,21 @@
+{
+  "image": "coredns:latest",
+  "name": "dns",
+  "netns": {
+    "nsmode": "bridge"
+  },
+  "portmappings": [
+    {
+      "container_port": 53,
+      "host_ip": "0.0.0.0",
+      "host_port": 53,
+      "protocol": "udp"
+    },
+    {
+      "container_port": 53,
+      "host_ip": "127.0.0.1",
+      "host_port": 8053,
+      "protocol": "tcp"
+    }
+  ]
+}
