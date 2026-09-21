@@ -1,0 +1,54 @@
+[
+  {
+    "name": "validate",
+    "state": "succeeded"
+  },
+  {
+    "name": "admit",
+    "state": "succeeded"
+  },
+  {
+    "name": "persist",
+    "state": "succeeded"
+  },
+  {
+    "name": "resolve_images",
+    "state": "succeeded"
+  },
+  {
+    "name": "secrets",
+    "state": "succeeded"
+  },
+  {
+    "name": "networks",
+    "state": "succeeded"
+  },
+  {
+    "name": "volumes",
+    "state": "succeeded"
+  },
+  {
+    "name": "quota",
+    "state": "succeeded"
+  },
+  {
+    "name": "containers",
+    "state": "succeeded"
+  },
+  {
+    "name": "firewall",
+    "state": "succeeded"
+  },
+  {
+    "name": "start",
+    "state": "succeeded"
+  },
+  {
+    "name": "hooks",
+    "state": "succeeded"
+  },
+  {
+    "name": "finalize",
+    "state": "succeeded"
+  }
+]

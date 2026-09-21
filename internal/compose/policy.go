@@ -208,6 +208,12 @@ func checkService(s Service, pol config.Policy) []Violation {
 			})
 			continue
 		}
+		if strings.HasSuffix(u, ".deploy.replicas") {
+			// Guide §12.4: replicas are not supported; the key is
+			// ignored and reported as a dry-run warning, not a
+			// violation.
+			continue
+		}
 		vs = append(vs, Violation{
 			Rule: apitypes.RuleUnsupportedKey, Service: svc, Path: u,
 			Message: fmt.Sprintf("unsupported key %q", u),

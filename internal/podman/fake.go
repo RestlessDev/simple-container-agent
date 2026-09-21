@@ -41,6 +41,7 @@ type Fake struct {
 	calls      []string
 	failOn     map[string]error
 	failOnce   map[string]error
+	failNth    map[string]failNth
 	logLines   map[string][]LogLine
 	logSubs    map[string][]*sub[LogLine]
 	stats      map[string]ContainerStats
@@ -118,12 +119,19 @@ func NewFake(clk sys.Clock) *Fake {
 		nextID:     make(map[string]int),
 		failOn:     make(map[string]error),
 		failOnce:   make(map[string]error),
+		failNth:    make(map[string]failNth),
 		logLines:   make(map[string][]LogLine),
 		logSubs:    make(map[string][]*sub[LogLine]),
 		stats:      make(map[string]ContainerStats),
 		execRes:    make(map[string]ExecResult),
 		health:     make(map[string]string),
 	}
+}
+
+// failNth is a pending nth-call failure.
+type failNth struct {
+	n   int
+	err error
 }
 
 // fail returns the injected failure for method, consuming one-shot
@@ -134,6 +142,14 @@ func (f *Fake) fail(method string) error {
 	if err, ok := f.failOnce[method]; ok {
 		delete(f.failOnce, method)
 		return err
+	}
+	if fn, ok := f.failNth[method]; ok {
+		fn.n--
+		if fn.n == 0 {
+			delete(f.failNth, method)
+			return fn.err
+		}
+		f.failNth[method] = fn
 	}
 	return f.failOn[method]
 }
@@ -190,6 +206,9 @@ func (f *Fake) PullImage(ctx context.Context, ref string, auth *RegistryAuth) (s
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if auth != nil {
+		f.recordLocked("PullImageAuth", auth.Server)
+	}
 	if img, ok := f.images[ref]; ok {
 		f.recordLocked("PullImage", ref)
 		return img.info.Digest, nil
@@ -431,7 +450,16 @@ func (f *Fake) CreateContainer(ctx context.Context, s ContainerSpec) (string, er
 		return "", f.conflict("container name already exists: " + s.Name)
 	}
 	if _, ok := f.images[s.Image]; !ok {
-		return "", f.notFound("image not found: " + s.Image)
+		// The engine pins images to a digest (ref@sha256:...) after
+		// pulling; real podman resolves the digest, so look the base
+		// ref up when the pinned ref is not present.
+		base := s.Image
+		if i := strings.Index(base, "@"); i >= 0 {
+			base = base[:i]
+		}
+		if _, ok := f.images[base]; !ok {
+			return "", f.notFound("image not found: " + s.Image)
+		}
 	}
 	for _, na := range s.Networks {
 		if _, ok := f.networks[na.Name]; !ok {
@@ -902,11 +930,43 @@ func (f *Fake) FailOnce(method string, err error) {
 	f.failOnce[method] = err
 }
 
+// FailNth makes the nth call to method fail with err (1-based), for
+// rollback tests that need a mid-sequence failure.
+func (f *Fake) FailNth(method string, n int, err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.failNth[method] = failNth{n: n, err: err}
+}
+
 // Calls returns the recorded "Method:arg" call log.
 func (f *Fake) Calls() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]string(nil), f.calls...)
+}
+
+// ResetCalls clears the recorded call log (engine tests run several
+// creates against one fake).
+func (f *Fake) ResetCalls() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = nil
+}
+
+// Counts returns the number of live resources of each kind, for
+// rollback assertions in engine tests.
+func (f *Fake) Counts() (containers, networks, volumes, secrets int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.containers), len(f.networks), len(f.volumes), len(f.secrets)
+}
+
+// SecretData returns the plaintext of a secret, for engine tests.
+func (f *Fake) SecretData(name string) ([]byte, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	v, ok := f.secrets[name]
+	return append([]byte(nil), v...), ok
 }
 
 // labelsMatch reports whether all filter labels are present with the
