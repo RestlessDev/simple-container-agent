@@ -1,0 +1,107 @@
+{
+  "Networks": [
+    {
+      "Name": "scagent-dep1-default",
+      "Subnet": "",
+      "Internal": false,
+      "DNSEnabled": true,
+      "Isolate": false,
+      "Labels": {
+        "scagent.deployment": "dep1",
+        "scagent.managed": "true",
+        "scagent.revision": "3",
+        "scagent.service": ""
+      }
+    }
+  ],
+  "Volumes": null,
+  "Secrets": null,
+  "Containers": [
+    {
+      "Spec": {
+        "Name": "scagent-dep1-game-1",
+        "Image": "docker.io/library/game@sha256:abababababababababababababababababababababababababababababababab",
+        "Command": null,
+        "Entrypoint": null,
+        "Env": {},
+        "SecretEnv": null,
+        "Secrets": null,
+        "Labels": {
+          "scagent.deployment": "dep1",
+          "scagent.managed": "true",
+          "scagent.revision": "3",
+          "scagent.service": "game",
+          "scagent.spec-hash": "8a388a96d3565e72"
+        },
+        "Networks": [
+          {
+            "Name": "scagent-dep1-default",
+            "Aliases": [
+              "game"
+            ]
+          }
+        ],
+        "Ports": [
+          {
+            "HostIP": "10.0.0.1",
+            "HostPort": 38080,
+            "ContainerPort": 8080,
+            "Protocol": "tcp"
+          },
+          {
+            "HostIP": "10.0.0.1",
+            "HostPort": 38081,
+            "ContainerPort": 8081,
+            "Protocol": "udp"
+          }
+        ],
+        "Mounts": null,
+        "Limits": {
+          "MemoryBytes": 536870912,
+          "MemorySwapBytes": 536870912,
+          "CPUQuotaMicros": 0,
+          "CPUPeriodMicros": 100000,
+          "CPUShares": 0,
+          "PidsLimit": 512
+        },
+        "CgroupParent": "scagent.slice",
+        "User": "",
+        "WorkingDir": "",
+        "Hostname": "",
+        "Init": true,
+        "ReadOnlyRootFS": false,
+        "NoNewPrivileges": true,
+        "CapDrop": [
+          "ALL"
+        ],
+        "CapAdd": [
+          "CHOWN",
+          "DAC_OVERRIDE",
+          "FOWNER",
+          "NET_BIND_SERVICE",
+          "SETGID",
+          "SETUID"
+        ],
+        "IDMap": {
+          "HostBase": 1000000,
+          "Size": 65536
+        },
+        "Health": null,
+        "RestartPolicy": "no",
+        "RestartRetries": 0,
+        "StopTimeoutSec": 10,
+        "StopSignal": "",
+        "Log": {
+          "Driver": "json-file",
+          "MaxSizeBytes": 52428800,
+          "MaxFiles": 3
+        },
+        "StorageOpts": null,
+        "Sysctls": null
+      },
+      "Service": "game",
+      "WaitFor": null,
+      "Hook": null
+    }
+  ]
+}
