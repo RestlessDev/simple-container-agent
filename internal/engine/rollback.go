@@ -57,6 +57,11 @@ func (e *Engine) rollback(ctx context.Context, r *run) error {
 	if err := e.deps.Quota.Release(ctx, r.depID); err != nil {
 		errs = append(errs, fmt.Errorf("rollback: release quota: %w", err))
 	}
+	// A rolled-back create leaves no hook_runs rows: the retry must run
+	// the hooks again.
+	if err := e.deps.Store.DeleteHookRuns(ctx, r.depID); err != nil {
+		errs = append(errs, fmt.Errorf("rollback: delete hook runs: %w", err))
+	}
 	return errorsJoin(errs)
 }
 

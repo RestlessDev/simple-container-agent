@@ -73,7 +73,8 @@ type run struct {
 	resolvedImages map[string]string // service -> digest-pinned ref
 	containerIDs   map[string]string // service -> container id
 	imageBytes     int64
-	result         apitypes.Deployment
+	hookResults    []HookResult
+	result         any
 }
 
 // runCreate executes the pipeline on a detached context and records the

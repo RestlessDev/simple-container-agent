@@ -23,9 +23,10 @@ const DefaultRetention = 48 * time.Hour
 // MaxWait caps the ?wait=true duration (guide §9.3).
 const MaxWait = 120 * time.Second
 
-// resultCap bounds the stored result JSON so post-deploy output stays
-// under 64 KiB per stream.
-const resultCap = 64 << 10
+// resultCap bounds the stored result JSON. Post-deploy output is
+// capped at 64 KiB per stream (guide §11.2), so the result must be
+// able to carry both streams plus the deployment object.
+const resultCap = 256 << 10
 
 // Service wraps the state store's operations table.
 type Service struct {

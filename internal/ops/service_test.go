@@ -197,7 +197,7 @@ func TestOps_ResultOutputCapped64KiB(t *testing.T) {
 		t.Fatalf("Start: %v", err)
 	}
 	ctx := context.Background()
-	big := map[string]any{"blob": strings.Repeat("x", 200<<10)}
+	big := map[string]any{"blob": strings.Repeat("x", 1<<20)}
 	if err := svc.Succeed(ctx, op.ID, big); err != nil {
 		t.Fatalf("Succeed: %v", err)
 	}

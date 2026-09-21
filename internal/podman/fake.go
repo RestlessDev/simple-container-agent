@@ -46,6 +46,8 @@ type Fake struct {
 	logSubs    map[string][]*sub[LogLine]
 	stats      map[string]ContainerStats
 	execRes    map[string]ExecResult
+	execCalls  []execCall
+	blockExec  map[string]chan struct{}
 	health     map[string]string
 	events     []Event
 	eventSubs  []*sub[Event]
@@ -124,6 +126,7 @@ func NewFake(clk sys.Clock) *Fake {
 		logSubs:    make(map[string][]*sub[LogLine]),
 		stats:      make(map[string]ContainerStats),
 		execRes:    make(map[string]ExecResult),
+		blockExec:  make(map[string]chan struct{}),
 		health:     make(map[string]string),
 	}
 }
@@ -132,6 +135,12 @@ func NewFake(clk sys.Clock) *Fake {
 type failNth struct {
 	n   int
 	err error
+}
+
+// execCall is one recorded exec invocation.
+type execCall struct {
+	ID   string
+	Argv []string
 }
 
 // fail returns the injected failure for method, consuming one-shot
@@ -787,18 +796,58 @@ func (f *Fake) Exec(ctx context.Context, id string, s ExecSpec) (ExecResult, err
 		return ExecResult{}, err
 	}
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	c, ok := f.containers[id]
 	if !ok {
+		f.mu.Unlock()
 		return ExecResult{}, f.notFound("container not found: " + id)
 	}
 	if c.state != "running" {
+		f.mu.Unlock()
 		return ExecResult{}, f.conflict("container not running: " + id)
 	}
+	f.execCalls = append(f.execCalls, execCall{ID: id, Argv: append([]string(nil), s.Cmd...)})
+	f.recordLocked("Exec", id)
+	block, blocked := f.blockExec[id]
+	f.mu.Unlock()
+	if blocked {
+		<-block
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if r, ok := f.execRes[id]; ok {
 		return r, nil
 	}
 	return ExecResult{ExitCode: 0}, nil
+}
+
+// ExecCalls returns the recorded exec invocations in call order.
+func (f *Fake) ExecCalls() []execCall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]execCall, 0, len(f.execCalls))
+	for _, c := range f.execCalls {
+		out = append(out, execCall{ID: c.ID, Argv: append([]string(nil), c.Argv...)})
+	}
+	return out
+}
+
+// BlockExec makes the next Exec on id block until ReleaseExec.
+func (f *Fake) BlockExec(id string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.blockExec[id]; !ok {
+		f.blockExec[id] = make(chan struct{})
+	}
+}
+
+// ReleaseExec unblocks a blocked Exec on id.
+func (f *Fake) ReleaseExec(id string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if ch, ok := f.blockExec[id]; ok {
+		close(ch)
+		delete(f.blockExec, id)
+	}
 }
 
 // Events returns stored events with Time >= since, then streams new

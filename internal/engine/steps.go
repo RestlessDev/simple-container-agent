@@ -54,6 +54,9 @@ func (e *Engine) stepValidate(ctx context.Context, r *run) error {
 	if err := e.openRegistryAuth(r); err != nil {
 		return err
 	}
+	if err := validateRequest(r.req); err != nil {
+		return err
+	}
 	project, err := compose.Parse(ctx, []byte(r.req.Compose), vars, r.depID)
 	if err != nil {
 		return e.interpolationError(err, r.req.Compose)
@@ -61,9 +64,40 @@ func (e *Engine) stepValidate(ctx context.Context, r *run) error {
 	if vs := compose.Check(project, e.deps.Cfg.Policy()); len(vs) > 0 {
 		return compose.ToAPIError(vs)
 	}
+	for i, h := range r.req.PostDeploy {
+		if !projectHasService(project, h.Service) {
+			return apierr.NewCode(apierr.InvalidRequest,
+				"unknown post_deploy service").
+				WithDetails("parameter", fmt.Sprintf("post_deploy[%d].service", i))
+		}
+	}
 	r.project = project
 	r.envVars = vars
 	return nil
+}
+
+// validateRequest runs the apitypes request validation and converts the
+// first problem to a canonical invalid_request with details.parameter.
+func validateRequest(req apitypes.DeploymentRequest) error {
+	if err := req.Validate(); err != nil {
+		var ve *apitypes.ValidationError
+		if errors.As(err, &ve) && len(ve.Fields) > 0 {
+			return apierr.NewCode(apierr.InvalidRequest, ve.Fields[0].Msg).
+				WithDetails("parameter", ve.Fields[0].Path)
+		}
+		return err
+	}
+	return nil
+}
+
+// projectHasService reports whether the parsed project has the service.
+func projectHasService(p *compose.Project, name string) bool {
+	for _, s := range p.Services {
+		if s.Name == name {
+			return true
+		}
+	}
+	return false
 }
 
 // interpolationError adds details.line to an invalid_compose error for
@@ -268,19 +302,39 @@ func (e *Engine) stepStart(ctx context.Context, r *run) error {
 	return nil
 }
 
-// stepHooks runs post-deploy hooks; implemented by task 22.
+// stepHooks runs the post-deploy scripts (guide §11.2) after the stack
+// is started, before the operation is marked succeeded. start:false
+// creates without starting, so no hooks run.
 func (e *Engine) stepHooks(ctx context.Context, r *run) error {
+	if !r.willRun {
+		return nil
+	}
+	results, err := e.runHooks(ctx, r, r.req.PostDeploy, TriggerCreate)
+	if err != nil {
+		return err
+	}
+	r.hookResults = results
+	var lines []string
+	for _, res := range results {
+		lines = append(lines, hookDetail(res))
+	}
+	if len(lines) > 0 {
+		_ = e.deps.Ops.Step(ctx, r.opID, stepHooks, apitypes.OpRunning, strings.Join(lines, "; "))
+	}
 	return nil
 }
 
 // stepFinalize marks the deployment running (or stopped for
-// start:false) and builds the result deployment object.
+// start:false) and builds the result deployment object. Hook runs are
+// recorded by runHooks as they succeed; a rolled-back create deletes
+// them again.
 func (e *Engine) stepFinalize(ctx context.Context, r *run) error {
 	final := apitypes.StateRunning
 	if !r.willRun {
 		final = apitypes.StateStopped
 	}
-	r.result = e.buildResult(r, final)
+	d := e.buildResult(r, final)
+	r.result = resultWithHooks(d, r.hookResults)
 	return e.deps.Store.UpdateDeployment(ctx, r.depID, func(d *state.Deployment) {
 		d.State = final
 		d.Desired = final
@@ -532,6 +586,11 @@ func (e *Engine) buildResult(r *run, state string) apitypes.Deployment {
 		env[k] = "***"
 	}
 
+	var postDeploy []apitypes.PostDeployResult
+	for _, res := range r.hookResults {
+		postDeploy = append(postDeploy, res.ToAPI())
+	}
+
 	return apitypes.Deployment{
 		DeploymentID: r.depID,
 		State:        state,
@@ -540,6 +599,7 @@ func (e *Engine) buildResult(r *run, state string) apitypes.Deployment {
 		Ports:        e.resultPorts(r),
 		Hostnames:    r.req.Hostnames,
 		Resources:    r.req.Resources,
+		PostDeploy:   postDeploy,
 		Env:          env,
 		Labels:       r.req.Labels,
 		LastError:    nil,
