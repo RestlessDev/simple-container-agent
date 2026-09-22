@@ -1,0 +1,14 @@
+[Interface]
+PrivateKey = aGVsbG8td29ybGQtcHJpdmF0ZS1rZXk=
+ListenPort = 51820
+
+[Peer]
+PublicKey = Zm9vYmFyYmF6cXV4MTIzNDU2Nzg5MGFiY2RlZjAxMjM0NTY=
+AllowedIPs = 10.77.1.5/32
+PersistentKeepalive = 25
+Endpoint = 198.51.100.10:51820
+
+[Peer]
+PublicKey = YmFyYmF6cXV4MTIzNDU2Nzg5MGFiY2RlZjAxMjM0NTY3ODkw
+AllowedIPs = 10.77.1.6/32
+PersistentKeepalive = 25

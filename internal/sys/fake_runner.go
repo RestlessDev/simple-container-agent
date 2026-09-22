@@ -70,6 +70,14 @@ func (f *FakeRunner) Reset() {
 	f.rules = nil
 }
 
+// CallsSnapshot returns a copy of the recorded calls, safe to read
+// while the runner is used from another goroutine.
+func (f *FakeRunner) CallsSnapshot() []Cmd {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]Cmd(nil), f.Calls...)
+}
+
 // Run records the call, matches a rule, and returns its scripted result.
 func (f *FakeRunner) Run(_ context.Context, c Cmd) (Result, error) {
 	f.mu.Lock()
