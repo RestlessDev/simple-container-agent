@@ -106,6 +106,14 @@ func (f *fakeQuota) Release(ctx context.Context, projectKey string) error {
 	return f.err
 }
 
+func (f *fakeQuota) Supported(context.Context) (bool, string) { return true, "" }
+
+func (f *fakeQuota) Apply(context.Context, string, []string, int64) error { return nil }
+
+func (f *fakeQuota) Usage(context.Context, string) (int64, error) { return 0, nil }
+
+func (f *fakeQuota) Remove(context.Context, string) error { return nil }
+
 func (f *fakeQuota) Calls() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()

@@ -152,6 +152,7 @@ type Config struct {
 	Logs      LogsConfig      `yaml:"logs"`
 	Features  FeaturesConfig  `yaml:"features"`
 	Disk      DiskConfig      `yaml:"disk"`
+	Quota     QuotaConfig     `yaml:"quota"`
 	Firewall  FirewallConfig  `yaml:"firewall"`
 	Wireguard WireguardConfig `yaml:"wireguard"`
 	Metrics   MetricsConfig   `yaml:"metrics"`
@@ -263,6 +264,13 @@ type DiskConfig struct {
 	LowFreePercent      int    `yaml:"low_free_percent"`
 	CriticalFreePercent int    `yaml:"critical_free_percent"`
 	PressurePolicy      string `yaml:"pressure_policy"`
+}
+
+// QuotaConfig is the disk-quota section (task 27).
+type QuotaConfig struct {
+	MountPoint    string `yaml:"mount_point"`
+	ProjectIDBase int    `yaml:"project_id_base"`
+	Required      bool   `yaml:"required"`
 }
 
 // FirewallConfig is the firewall section.

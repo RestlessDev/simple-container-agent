@@ -37,6 +37,12 @@ func (c *Config) Validate() error {
 	if c.Disk.LowFreePercent <= c.Disk.CriticalFreePercent {
 		errs = append(errs, fmt.Errorf("disk.low_free_percent (%d) must be > disk.critical_free_percent (%d)", c.Disk.LowFreePercent, c.Disk.CriticalFreePercent))
 	}
+	if c.Quota.ProjectIDBase < 1 {
+		errs = append(errs, fmt.Errorf("quota.project_id_base (%d) must be >= 1", c.Quota.ProjectIDBase))
+	}
+	if !strings.HasPrefix(c.Quota.MountPoint, "/") {
+		errs = append(errs, fmt.Errorf("quota.mount_point %q must be an absolute path", c.Quota.MountPoint))
+	}
 	if c.Firewall.MinPrefixV4 < 8 || c.Firewall.MinPrefixV4 > 32 {
 		errs = append(errs, fmt.Errorf("firewall.min_prefix_v4 (%d) must be within 8..32", c.Firewall.MinPrefixV4))
 	}

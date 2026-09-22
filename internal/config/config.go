@@ -53,6 +53,11 @@ func Default() Config {
 			CriticalFreePercent: 3,
 			PressurePolicy:      "refuse",
 		},
+		Quota: QuotaConfig{
+			MountPoint:    "/var/lib/scagent",
+			ProjectIDBase: 10000,
+			Required:      false,
+		},
 		Firewall: FirewallConfig{
 			AllowBroadCIDRs: false,
 			MinPrefixV4:     16,

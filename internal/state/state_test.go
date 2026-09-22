@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -308,6 +309,58 @@ func TestPort_HostPortUnique(t *testing.T) {
 	p3 := PortRow{DeploymentID: "dep-1", Service: "web", ContainerPort: 81, Protocol: "tcp", HostPort: 20000, Kind: "public"}
 	if err := s.UpsertPort(ctx, p3); !errors.Is(err, ErrConflict) {
 		t.Fatalf("host port reuse across rows = %v, want ErrConflict", err)
+	}
+}
+
+func TestQuotaProject_AllocateListDelete(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	if err := s.AllocateQuotaProject(ctx, 10000, "dep-1", "/var/lib/scagent/volumes/scagent-dep-1-data/_data"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AllocateQuotaProject(ctx, 10001, "dep-1", "/var/lib/scagent/volumes/scagent-dep-1-logs/_data"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AllocateQuotaProject(ctx, 10002, "dep-2", "/var/lib/scagent/volumes/scagent-dep-2-data/_data"); err != nil {
+		t.Fatal(err)
+	}
+	// Reusing a project id conflicts.
+	if err := s.AllocateQuotaProject(ctx, 10000, "dep-3", "/x"); !errors.Is(err, ErrConflict) {
+		t.Fatalf("reused project id = %v, want ErrConflict", err)
+	}
+	// Reusing the (deployment, resource) key conflicts too.
+	if err := s.AllocateQuotaProject(ctx, 10003, "dep-1", "/var/lib/scagent/volumes/scagent-dep-1-data/_data"); !errors.Is(err, ErrConflict) {
+		t.Fatalf("reused resource key = %v, want ErrConflict", err)
+	}
+	ids, err := s.ListQuotaProjectIDs(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []int{10000, 10001, 10002}; !slices.Equal(ids, want) {
+		t.Fatalf("ListQuotaProjectIDs = %v, want %v", ids, want)
+	}
+	projects, err := s.ListQuotaProjectsForDeployment(ctx, "dep-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(projects) != 2 || projects[0].ProjectID != 10000 || projects[1].ProjectID != 10001 {
+		t.Fatalf("ListQuotaProjectsForDeployment = %+v, want dep-1's two projects", projects)
+	}
+	if id, found, err := s.GetQuotaProject(ctx, "dep-1", "/var/lib/scagent/volumes/scagent-dep-1-data/_data"); err != nil || !found || id != 10000 {
+		t.Fatalf("GetQuotaProject = %d, %v, %v; want 10000, true, nil", id, found, err)
+	}
+	if _, found, err := s.GetQuotaProject(ctx, "dep-9", "/x"); err != nil || found {
+		t.Fatalf("GetQuotaProject(missing) = %v, %v; want false, nil", found, err)
+	}
+	if err := s.DeleteQuotaProjectsForDeployment(ctx, "dep-1"); err != nil {
+		t.Fatal(err)
+	}
+	ids, err = s.ListQuotaProjectIDs(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []int{10002}; !slices.Equal(ids, want) {
+		t.Fatalf("after delete ListQuotaProjectIDs = %v, want %v", ids, want)
 	}
 }
 
