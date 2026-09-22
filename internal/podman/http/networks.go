@@ -20,9 +20,10 @@ var networkNamePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
 // networkRaw is the subset of libpod network JSON the agent reads.
 // Networks use lower-case keys (unlike volumes).
 type networkRaw struct {
-	ID               string `json:"id"`
-	Name             string `json:"name"`
-	NetworkInterface string `json:"network_interface"`
+	ID               string            `json:"id"`
+	Name             string            `json:"name"`
+	NetworkInterface string            `json:"network_interface"`
+	Labels           map[string]string `json:"labels"`
 	Subnets          []struct {
 		Subnet  string `json:"subnet"`
 		Gateway string `json:"gateway"`
@@ -77,11 +78,24 @@ func (c *Client) RemoveNetwork(ctx context.Context, name string) error {
 	return c.do(ctx, http.MethodDelete, c.libpodPath("networks/"+name), q, nil, nil)
 }
 
+// ListNetworks returns every network (libpod GET /networks/json).
+func (c *Client) ListNetworks(ctx context.Context) ([]podman.NetworkInfo, error) {
+	var raws []networkRaw
+	if err := c.do(ctx, http.MethodGet, c.libpodPath("networks/json"), nil, nil, &raws); err != nil {
+		return nil, err
+	}
+	out := make([]podman.NetworkInfo, 0, len(raws))
+	for _, r := range raws {
+		out = append(out, networkInfoFromRaw(r.Name, r))
+	}
+	return out, nil
+}
+
 // networkInfoFromRaw maps the libpod network JSON. The bridge interface
 // name may be absent in some Podman versions; task 28's firewall model
 // matches on subnet instead when it is empty.
 func networkInfoFromRaw(name string, raw networkRaw) podman.NetworkInfo {
-	info := podman.NetworkInfo{Name: name, ID: raw.ID, Interface: raw.NetworkInterface}
+	info := podman.NetworkInfo{Name: name, ID: raw.ID, Interface: raw.NetworkInterface, Labels: raw.Labels}
 	for _, s := range raw.Subnets {
 		info.Subnets = append(info.Subnets, s.Subnet)
 		if info.Gateway == "" {

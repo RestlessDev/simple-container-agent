@@ -84,3 +84,16 @@ func (tx *Tx) DeleteService(ctx context.Context, depID, name string) error {
 	_, err := tx.tx.ExecContext(ctx, `DELETE FROM services WHERE deployment_id = ? AND name = ?`, depID, name)
 	return err
 }
+
+// UpdateServiceState updates the cached observed state of one service
+// (the reconciler's last-observed cache, task 31).
+func (s *Store) UpdateServiceState(ctx context.Context, depID, name, state string) error {
+	return s.WithTx(ctx, func(tx *Tx) error { return tx.UpdateServiceState(ctx, depID, name, state) })
+}
+
+// UpdateServiceState updates the cached observed state of one service.
+func (tx *Tx) UpdateServiceState(ctx context.Context, depID, name, state string) error {
+	_, err := tx.tx.ExecContext(ctx, `UPDATE services SET state = ? WHERE deployment_id = ? AND name = ?`,
+		state, depID, name)
+	return err
+}

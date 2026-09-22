@@ -104,3 +104,25 @@ func TestRemoveVolume_NotFound(t *testing.T) {
 		t.Fatalf("got %v, want ErrNotFound", err)
 	}
 }
+
+func TestListVolumes_ReturnsAll(t *testing.T) {
+	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v5.0.0/libpod/volumes/json" {
+			t.Fatalf("path: got %q", r.URL.Path)
+		}
+		_, _ = w.Write([]byte(`[
+			{"Name":"scagent-app-1-data","Mountpoint":"/var/lib/containers/storage/volumes/scagent-app-1-data/_data","Labels":{"scagent.managed":"true","scagent.deployment":"app-1"}},
+			{"Name":"other","Mountpoint":"/var/lib/containers/storage/volumes/other/_data","Labels":{}}
+		]`))
+	}))
+	vs, err := c.ListVolumes(context.Background())
+	if err != nil {
+		t.Fatalf("ListVolumes: %v", err)
+	}
+	if len(vs) != 2 {
+		t.Fatalf("got %d volumes, want 2", len(vs))
+	}
+	if vs[0].Name != "scagent-app-1-data" || vs[0].Labels["scagent.managed"] != "true" {
+		t.Fatalf("volume 0: %+v", vs[0])
+	}
+}

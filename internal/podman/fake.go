@@ -402,6 +402,24 @@ func (f *Fake) RemoveNetwork(ctx context.Context, name string) error {
 	return nil
 }
 
+// ListNetworks returns every network.
+func (f *Fake) ListNetworks(ctx context.Context) ([]NetworkInfo, error) {
+	if err := f.fail("ListNetworks"); err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]NetworkInfo, 0, len(f.networks))
+	for _, n := range f.networks {
+		out = append(out, NetworkInfo{
+			Name:   n.spec.Name,
+			ID:     n.id,
+			Labels: n.spec.Labels,
+		})
+	}
+	return out, nil
+}
+
 // CreateVolume creates a volume; duplicate names are ErrConflict.
 // SetVolumeMarker writes a marker into a volume (update tests assert
 // volume data survives a spec change).
@@ -468,6 +486,24 @@ func (f *Fake) RemoveVolume(ctx context.Context, name string, force bool) error 
 	return nil
 }
 
+// ListVolumes returns every volume.
+func (f *Fake) ListVolumes(ctx context.Context) ([]VolumeInfo, error) {
+	if err := f.fail("ListVolumes"); err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]VolumeInfo, 0, len(f.volumes))
+	for _, v := range f.volumes {
+		out = append(out, VolumeInfo{
+			Name:       v.spec.Name,
+			Mountpoint: v.mountpoint,
+			Labels:     v.spec.Labels,
+		})
+	}
+	return out, nil
+}
+
 // CreateSecret stores a secret; duplicate names are ErrConflict.
 func (f *Fake) CreateSecret(ctx context.Context, name string, data []byte) error {
 	if err := f.fail("CreateSecret"); err != nil {
@@ -496,6 +532,20 @@ func (f *Fake) RemoveSecret(ctx context.Context, name string) error {
 	delete(f.secrets, name)
 	f.recordLocked("RemoveSecret", name)
 	return nil
+}
+
+// ListSecrets returns every secret.
+func (f *Fake) ListSecrets(ctx context.Context) ([]SecretInfo, error) {
+	if err := f.fail("ListSecrets"); err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]SecretInfo, 0, len(f.secrets))
+	for name := range f.secrets {
+		out = append(out, SecretInfo{Name: name})
+	}
+	return out, nil
 }
 
 // CreateContainer validates the spec against the fake's state and

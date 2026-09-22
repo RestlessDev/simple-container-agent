@@ -156,3 +156,25 @@ func TestSecret_NeverLogged(t *testing.T) {
 		t.Fatalf("payload leaked into logs:\n%s", cap.String())
 	}
 }
+
+func TestListSecrets_ReturnsAll(t *testing.T) {
+	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v5.0.0/libpod/secrets/json" {
+			t.Fatalf("path: got %q", r.URL.Path)
+		}
+		_, _ = w.Write([]byte(`[
+			{"ID":"s1","Name":"scagent-app-1-dbpass","CreatedAt":"2026-09-20T15:03:58Z"},
+			{"ID":"s2","Name":"other","CreatedAt":"2026-09-20T15:03:58Z"}
+		]`))
+	}))
+	ss, err := c.ListSecrets(context.Background())
+	if err != nil {
+		t.Fatalf("ListSecrets: %v", err)
+	}
+	if len(ss) != 2 {
+		t.Fatalf("got %d secrets, want 2", len(ss))
+	}
+	if ss[0].Name != "scagent-app-1-dbpass" || ss[0].ID != "s1" {
+		t.Fatalf("secret 0: %+v", ss[0])
+	}
+}

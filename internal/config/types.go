@@ -155,6 +155,7 @@ type Config struct {
 	Quota     QuotaConfig     `yaml:"quota"`
 	Firewall  FirewallConfig  `yaml:"firewall"`
 	Wireguard WireguardConfig `yaml:"wireguard"`
+	Reconcile ReconcileConfig `yaml:"reconcile"`
 	Metrics   MetricsConfig   `yaml:"metrics"`
 	LogLevel  string          `yaml:"-"` // SCA_LOG_LEVEL env only
 }
@@ -271,6 +272,11 @@ type QuotaConfig struct {
 	MountPoint    string `yaml:"mount_point"`
 	ProjectIDBase int    `yaml:"project_id_base"`
 	Required      bool   `yaml:"required"`
+}
+
+// ReconcileConfig is the reconciler loop section (task 31).
+type ReconcileConfig struct {
+	Interval Duration `yaml:"interval"`
 }
 
 // FirewallConfig is the firewall section.

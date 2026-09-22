@@ -1,0 +1,389 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package reconcile
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/RestlessDev/simple-container-agent/code/internal/compose/translate"
+	"github.com/RestlessDev/simple-container-agent/code/internal/config"
+	"github.com/RestlessDev/simple-container-agent/code/internal/engine"
+	"github.com/RestlessDev/simple-container-agent/code/internal/firewall"
+	"github.com/RestlessDev/simple-container-agent/code/internal/podman"
+	"github.com/RestlessDev/simple-container-agent/code/internal/quota"
+	"github.com/RestlessDev/simple-container-agent/code/internal/state"
+	"github.com/RestlessDev/simple-container-agent/code/internal/sys"
+)
+
+// Deps is everything the reconciler needs.
+type Deps struct {
+	Store    *state.Store
+	Podman   podman.Client
+	Engine   *engine.Engine
+	Quota    quota.Manager
+	Firewall FirewallSync
+	Clock    sys.Clock
+	Cfg      config.Config
+	Log      *slog.Logger
+}
+
+// FirewallSync is the subset of the firewall applier the reconciler
+// uses; *firewall.Applier satisfies it.
+type FirewallSync interface {
+	Apply(ctx context.Context) error
+}
+
+// Reconciler makes reality match the desired state in SQLite.
+type Reconciler struct {
+	deps Deps
+	mu   sync.Mutex
+	kick chan struct{}
+	hist History
+}
+
+// New returns a Reconciler. Log may be nil.
+func New(d Deps) *Reconciler {
+	if d.Log == nil {
+		d.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	return &Reconciler{
+		deps: d,
+		kick: make(chan struct{}, 1),
+		hist: History{
+			Restarts:     map[string][]time.Time{},
+			Crashlooping: map[string]bool{},
+			Orphans:      map[string]time.Time{},
+			OOMEmitted:   map[string]bool{},
+		},
+	}
+}
+
+// Run runs the loop: a startup pass, then one pass per interval or on
+// Kick. Podman events are a hint only (a die/start/stop of a managed
+// container kicks a pass early).
+func (r *Reconciler) Run(ctx context.Context) {
+	// Subscribe to events before the startup pass so a test that waits
+	// for the pass to finish knows the subscription is live.
+	events, err := r.deps.Podman.Events(ctx, time.Now())
+	if err == nil {
+		go r.watchEvents(ctx, events)
+	} else {
+		r.deps.Log.Warn("reconcile: events subscription unavailable", "err", err)
+	}
+	if _, err := r.Pass(ctx); err != nil {
+		r.deps.Log.Error("reconcile: startup pass", "err", err)
+	}
+	interval := time.Duration(r.deps.Cfg.Reconcile.Interval)
+	if interval <= 0 {
+		interval = 30 * time.Second
+	}
+	ticker := r.deps.Clock.NewTicker(interval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C():
+			if _, err := r.Pass(ctx); err != nil {
+				r.deps.Log.Error("reconcile: pass", "err", err)
+			}
+		case <-r.kick:
+			r.drainKicks() // absorb a burst of kicks into this pass
+			if _, err := r.Pass(ctx); err != nil {
+				r.deps.Log.Error("reconcile: pass (kick)", "err", err)
+			}
+			r.drainKicks() // absorb kicks that arrived during the pass
+		}
+	}
+}
+
+// drainKicks drops every pending kick: they all mean the same thing
+// ("reconcile soon"), so a burst collapses into the pass just run.
+func (r *Reconciler) drainKicks() {
+	for {
+		select {
+		case <-r.kick:
+		default:
+			return
+		}
+	}
+}
+
+// watchEvents kicks a pass when a managed container changes state.
+func (r *Reconciler) watchEvents(ctx context.Context, events <-chan podman.Event) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case ev, ok := <-events:
+			if !ok {
+				return
+			}
+			if ev.Labels[engineManagedLabel] == "true" {
+				r.Kick(ev.Labels[engineDeploymentLabel])
+			}
+		}
+	}
+}
+
+// Kick requests a pass soon. It is non-blocking and coalescing: any
+// number of kicks while a pass is pending collapse into one.
+func (r *Reconciler) Kick(depID string) {
+	select {
+	case r.kick <- struct{}{}:
+	default:
+	}
+}
+
+// PassReport is the outcome of one pass.
+type PassReport struct {
+	Actions []Action
+	Errors  []error
+}
+
+// Pass runs one observe-decide-execute cycle.
+func (r *Reconciler) Pass(ctx context.Context) (PassReport, error) {
+	desired, observed, err := r.observe(ctx)
+	if err != nil {
+		return PassReport{}, err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	// Load persisted crashlooping marks and clear the ones the CP acted
+	// on (the deployment was updated after the mark).
+	for _, d := range desired.Deployments {
+		at, ok, err := r.deps.Store.CrashloopingAt(ctx, d.ID)
+		if err != nil {
+			r.deps.Log.Warn("reconcile: crashlooping mark", "deployment", d.ID, "err", err)
+			continue
+		}
+		if ok && d.UpdatedAt.After(at) {
+			if err := r.deps.Store.ClearCrashlooping(ctx, d.ID); err != nil {
+				r.deps.Log.Warn("reconcile: clear crashlooping", "deployment", d.ID, "err", err)
+			}
+			delete(r.hist.Crashlooping, d.ID)
+		} else if ok {
+			r.hist.Crashlooping[d.ID] = true
+		}
+	}
+
+	now := r.deps.Clock.Now()
+	actions := decide(desired, observed, now, &r.hist)
+	report := r.execute(ctx, desired, observed, actions, now, &r.hist)
+
+	// Re-apply firewall and quotas every pass: both are idempotent and
+	// cheap when nothing changed.
+	if err := r.deps.Firewall.Apply(ctx); err != nil {
+		report.Errors = append(report.Errors, err)
+	}
+	if err := r.reapplyQuotas(ctx, desired, observed); err != nil {
+		report.Errors = append(report.Errors, err)
+	}
+	if err := r.persistObserved(ctx, desired, observed); err != nil {
+		report.Errors = append(report.Errors, err)
+	}
+	return report, nil
+}
+
+// persistObserved caches the observed container states in the services
+// table (the last-observed state GET /deployments serves). A container
+// that is missing maps to "" (the engine's convention for unknown).
+func (r *Reconciler) persistObserved(ctx context.Context, desired DesiredState, observed Observed) error {
+	for _, d := range desired.Deployments {
+		for _, svc := range d.Services {
+			state := ""
+			for _, c := range observed.Containers {
+				if c.Labels[translate.LabelDeployment] == d.ID && c.Labels[translate.LabelService] == svc.Name {
+					state = c.State
+					break
+				}
+			}
+			if err := r.deps.Store.UpdateServiceState(ctx, d.ID, svc.Name, state); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// execute applies the actions and updates the history.
+func (r *Reconciler) execute(ctx context.Context, desired DesiredState, observed Observed, actions []Action, now time.Time, hist *History) PassReport {
+	report := PassReport{}
+	for _, a := range actions {
+		switch a.Kind {
+		case ActionStart, ActionRecreate:
+			if _, err := r.deps.Engine.Start(ctx, a.Deployment, a.Service); err != nil {
+				report.Errors = append(report.Errors, err)
+				continue
+			}
+			key := serviceKey(a.Deployment, a.Service)
+			hist.Restarts[key] = append(hist.Restarts[key], now)
+			report.Actions = append(report.Actions, a)
+		case ActionStop:
+			if _, err := r.deps.Engine.Stop(ctx, a.Deployment, a.Service, 0); err != nil {
+				report.Errors = append(report.Errors, err)
+				continue
+			}
+			report.Actions = append(report.Actions, a)
+		case ActionFinishDelete:
+			if _, err := r.deps.Engine.Delete(ctx, a.Deployment, engine.DefaultDeleteOptions()); err != nil {
+				report.Errors = append(report.Errors, err)
+				continue
+			}
+			report.Actions = append(report.Actions, a)
+		case ActionMarkFailed:
+			if err := r.deps.Engine.AbandonCreate(ctx, a.Deployment, errors.New(a.Reason)); err != nil {
+				report.Errors = append(report.Errors, err)
+				continue
+			}
+			report.Actions = append(report.Actions, a)
+		case ActionRemoveOrphan:
+			if err := r.removeOrphan(ctx, a); err != nil {
+				report.Errors = append(report.Errors, err)
+				continue
+			}
+			delete(hist.Orphans, a.Resource)
+			report.Actions = append(report.Actions, a)
+		case ActionEmitOOM:
+			if _, err := r.deps.Store.AppendEvent(ctx, state.Event{
+				TS:           now,
+				Type:         "service.oom",
+				DeploymentID: a.Deployment,
+				DataJSON:     mustJSON(map[string]string{"service": a.Service, "container_id": a.Resource}),
+			}); err != nil {
+				report.Errors = append(report.Errors, err)
+				continue
+			}
+			hist.OOMEmitted[a.Resource] = true
+			report.Actions = append(report.Actions, a)
+		case ActionMarkCrashlooping:
+			if err := r.deps.Store.MarkCrashlooping(ctx, a.Deployment, now); err != nil {
+				report.Errors = append(report.Errors, err)
+				continue
+			}
+			hist.Crashlooping[a.Deployment] = true
+			_, _ = r.deps.Store.AppendEvent(ctx, state.Event{
+				TS:           now,
+				Type:         "service.crashloop",
+				DeploymentID: a.Deployment,
+				DataJSON:     mustJSON(map[string]string{"service": a.Service}),
+			})
+			report.Actions = append(report.Actions, a)
+		case ActionResetBackoff:
+			delete(hist.Restarts, serviceKey(a.Deployment, a.Service))
+			report.Actions = append(report.Actions, a)
+		}
+	}
+
+	// Record first-sight orphans so the next pass removes them.
+	for _, res := range observed.Networks {
+		noteOrphan(res, desired, hist, now)
+	}
+	for _, res := range observed.Volumes {
+		noteOrphan(res, desired, hist, now)
+	}
+	for _, res := range observed.Secrets {
+		noteOrphan(res, desired, hist, now)
+	}
+	for _, c := range observed.Containers {
+		depID := c.Labels[engineDeploymentLabel]
+		if depID == "" {
+			continue
+		}
+		if !hasDeployment(desired, depID) {
+			if _, seen := hist.Orphans[c.ID]; !seen {
+				hist.Orphans[c.ID] = now
+			}
+		}
+	}
+	return report
+}
+
+// noteOrphan records the first sight of a managed resource whose
+// deployment no longer exists.
+func noteOrphan(res ObservedResource, desired DesiredState, hist *History, now time.Time) {
+	if res.Labels[engineManagedLabel] != "true" {
+		return
+	}
+	depID := res.Labels[engineDeploymentLabel]
+	if depID == "" {
+		return
+	}
+	if hasDeployment(desired, depID) {
+		return
+	}
+	if _, seen := hist.Orphans[res.Name]; !seen {
+		hist.Orphans[res.Name] = now
+	}
+}
+
+// hasDeployment reports whether the desired state contains depID.
+func hasDeployment(desired DesiredState, depID string) bool {
+	for _, d := range desired.Deployments {
+		if d.ID == depID {
+			return true
+		}
+	}
+	return false
+}
+
+// removeOrphan removes one orphaned resource.
+func (r *Reconciler) removeOrphan(ctx context.Context, a Action) error {
+	switch a.ResourceType {
+	case "container":
+		return r.deps.Podman.RemoveContainer(ctx, a.Resource, true)
+	case "network":
+		return r.deps.Podman.RemoveNetwork(ctx, a.Resource)
+	case "volume":
+		return r.deps.Podman.RemoveVolume(ctx, a.Resource, true)
+	case "secret":
+		return r.deps.Podman.RemoveSecret(ctx, a.Resource)
+	}
+	return nil
+}
+
+// reapplyQuotas re-applies the per-volume quotas of deployments that
+// have them (idempotent; the XFS backend is the enforcement point).
+func (r *Reconciler) reapplyQuotas(ctx context.Context, desired DesiredState, observed Observed) error {
+	for _, d := range desired.Deployments {
+		vols, err := r.deps.Store.ListVolumes(ctx, d.ID)
+		if err != nil {
+			return err
+		}
+		for _, v := range vols {
+			if v.QuotaBytes <= 0 {
+				continue
+			}
+			if err := r.deps.Quota.EnsureVolumeQuota(ctx, d.ID, v.Name, v.QuotaBytes); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// mustJSON marshals v, panicking on failure (values are static).
+func mustJSON(v any) []byte {
+	b, err := json.Marshal(v)
+	if err != nil {
+		panic(err)
+	}
+	return b
+}
+
+// engineManagedLabel and engineDeploymentLabel are the resource labels
+// (spec §12.1); aliased here to avoid importing the engine.
+const (
+	engineManagedLabel    = "scagent.managed"
+	engineDeploymentLabel = "scagent.deployment"
+)
+
+var _ FirewallSync = (*firewall.Applier)(nil)

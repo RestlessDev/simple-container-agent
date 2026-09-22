@@ -76,6 +76,10 @@ func New(d Deps) *Engine {
 // shutdown).
 func (e *Engine) Wait() { e.wg.Wait() }
 
+// Locked reports whether a per-deployment operation is in flight for id
+// (the reconciler skips locked deployments, task 31).
+func (e *Engine) Locked(id string) bool { return e.locks.Locked(id) }
+
 // Shutdown cancels the base context and waits for running operations.
 func (e *Engine) Shutdown(ctx context.Context) {
 	e.cancel()

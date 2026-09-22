@@ -21,10 +21,13 @@ type Client interface {
 	CreateNetwork(ctx context.Context, s NetworkSpec) (NetworkInfo, error)
 	InspectNetwork(ctx context.Context, name string) (NetworkInfo, error)
 	RemoveNetwork(ctx context.Context, name string) error
+	ListNetworks(ctx context.Context) ([]NetworkInfo, error)
 	CreateVolume(ctx context.Context, s VolumeSpec) (VolumeInfo, error)
 	RemoveVolume(ctx context.Context, name string, force bool) error
+	ListVolumes(ctx context.Context) ([]VolumeInfo, error)
 	CreateSecret(ctx context.Context, name string, data []byte) error
 	RemoveSecret(ctx context.Context, name string) error
+	ListSecrets(ctx context.Context) ([]SecretInfo, error)
 	CreateContainer(ctx context.Context, s ContainerSpec) (id string, err error)
 	StartContainer(ctx context.Context, id string) error
 	StopContainer(ctx context.Context, id string, timeoutSec int) error

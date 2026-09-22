@@ -336,10 +336,38 @@ func (e *Engine) stepFinalize(ctx context.Context, r *run) error {
 	}
 	d := e.buildResult(r, final)
 	r.result = resultWithHooks(d, r.hookResults)
+	if err := e.persistServices(ctx, r); err != nil {
+		return err
+	}
 	return e.deps.Store.UpdateDeployment(ctx, r.depID, func(d *state.Deployment) {
 		d.State = final
 		d.Desired = final
 	})
+}
+
+// persistServices writes the services table from the plan (the cached
+// last-observed state the reconciler and GET /deployments serve).
+func (e *Engine) persistServices(ctx context.Context, r *run) error {
+	for _, cp := range r.plan.Containers {
+		info, err := e.deps.Podman.InspectContainer(ctx, r.containerIDs[cp.Service])
+		if err != nil {
+			info = podman.ContainerInfo{}
+		}
+		svc := state.Service{
+			DeploymentID: r.depID,
+			Name:         cp.Service,
+			ContainerID:  r.containerIDs[cp.Service],
+			ImageRef:     originalImage(r, cp.Service),
+			ImageDigest:  digestOf(r.resolvedImages[cp.Service]),
+			SpecHash:     cp.Spec.Labels[translate.LabelSpecHash],
+			State:        info.State,
+			RestartCount: info.RestartCount,
+		}
+		if err := e.deps.Store.UpsertService(ctx, svc); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // normalizeProject applies the CP overlay to the parsed project: the

@@ -172,3 +172,25 @@ func TestRemoveNetwork_NotFound(t *testing.T) {
 		t.Fatalf("got %v, want ErrNotFound", err)
 	}
 }
+
+func TestListNetworks_ReturnsAll(t *testing.T) {
+	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v5.0.0/libpod/networks/json" {
+			t.Fatalf("path: got %q", r.URL.Path)
+		}
+		_, _ = w.Write([]byte(`[
+			{"name":"scagent-app-1-net","id":"n1","network_interface":"podman3","labels":{"scagent.managed":"true","scagent.deployment":"app-1"}},
+			{"name":"podman","id":"n0","network_interface":"podman1","labels":{}}
+		]`))
+	}))
+	ns, err := c.ListNetworks(context.Background())
+	if err != nil {
+		t.Fatalf("ListNetworks: %v", err)
+	}
+	if len(ns) != 2 {
+		t.Fatalf("got %d networks, want 2", len(ns))
+	}
+	if ns[0].Name != "scagent-app-1-net" || ns[0].Labels["scagent.managed"] != "true" {
+		t.Fatalf("network 0: %+v", ns[0])
+	}
+}

@@ -58,6 +58,9 @@ func Default() Config {
 			ProjectIDBase: 10000,
 			Required:      false,
 		},
+		Reconcile: ReconcileConfig{
+			Interval: Duration(30 * time.Second),
+		},
 		Firewall: FirewallConfig{
 			AllowBroadCIDRs: false,
 			MinPrefixV4:     16,

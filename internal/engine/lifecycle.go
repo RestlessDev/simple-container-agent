@@ -99,6 +99,22 @@ func (k *keyedMutex) Unlock(id string) {
 	lm.mu.Unlock()
 }
 
+// Locked reports whether id's mutex is currently held (the reconciler
+// skips deployments with an in-flight operation, task 31).
+func (k *keyedMutex) Locked(id string) bool {
+	k.mu.Lock()
+	lm, ok := k.locks[id]
+	k.mu.Unlock()
+	if !ok {
+		return false
+	}
+	if lm.mu.TryLock() {
+		lm.mu.Unlock()
+		return false
+	}
+	return true
+}
+
 // Start starts a stopped deployment (or one service of it). It is
 // idempotent: an already-running target is a no-op that returns the
 // operation already succeeded. Capacity is re-checked because other

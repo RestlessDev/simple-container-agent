@@ -155,6 +155,34 @@ func (e *Engine) pipeline(ctx context.Context, r *run) error {
 	return nil
 }
 
+// AbandonCreate marks a stale creating deployment failed and rolls back
+// everything it created (reconciler crash recovery, task 31). It is
+// safe to call when no operation is in flight; the reconciler checks
+// Locked first.
+func (e *Engine) AbandonCreate(ctx context.Context, depID string, cause error) error {
+	r := &run{e: e, ctx: ctx, depID: depID}
+	req, err := e.loadSpec(ctx, depID)
+	if err != nil {
+		return fmt.Errorf("engine: abandon create %s: %w", depID, err)
+	}
+	r.req = req
+	project, err := compose.Parse(ctx, []byte(req.Compose), req.Env, depID)
+	if err != nil {
+		e.deps.Log.Warn("abandon create: compose parse", "deployment", depID, "err", err)
+	} else {
+		r.project = project
+		if plan, err := e.demandPlan(r); err == nil {
+			r.plan = plan
+		} else {
+			e.deps.Log.Warn("abandon create: plan", "deployment", depID, "err", err)
+		}
+	}
+	if err := e.rollback(ctx, r); err != nil {
+		e.deps.Log.Error("abandon create: rollback", "deployment", depID, "err", err)
+	}
+	return e.markFailed(ctx, r, cause)
+}
+
 // specHash is the sha256 of the canonical JSON of the request with its
 // sealed values as received (before at-rest encryption, which is
 // non-deterministic). It is what the deployments table stores and what

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+
+	"github.com/RestlessDev/simple-container-agent/code/internal/podman"
 )
 
 // maxSecretNameLen is the libpod secret name limit; task 18 generates
@@ -29,4 +31,24 @@ func (c *Client) CreateSecret(ctx context.Context, name string, data []byte) err
 // RemoveSecret deletes the secret; 404 -> ErrNotFound.
 func (c *Client) RemoveSecret(ctx context.Context, name string) error {
 	return c.do(ctx, http.MethodDelete, c.libpodPath("secrets/"+name), nil, nil, nil)
+}
+
+// secretRaw is the subset of libpod secret JSON the agent reads.
+type secretRaw struct {
+	ID        string `json:"ID"`
+	Name      string `json:"Name"`
+	CreatedAt string `json:"CreatedAt"`
+}
+
+// ListSecrets returns every secret (libpod GET /secrets/json).
+func (c *Client) ListSecrets(ctx context.Context) ([]podman.SecretInfo, error) {
+	var raws []secretRaw
+	if err := c.do(ctx, http.MethodGet, c.libpodPath("secrets/json"), nil, nil, &raws); err != nil {
+		return nil, err
+	}
+	out := make([]podman.SecretInfo, 0, len(raws))
+	for _, r := range raws {
+		out = append(out, podman.SecretInfo{ID: r.ID, Name: r.Name})
+	}
+	return out, nil
 }

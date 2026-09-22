@@ -148,6 +148,7 @@ type NetworkInfo struct {
 	Subnets   []string
 	Gateway   string
 	Interface string // bridge device, e.g. podman3
+	Labels    map[string]string
 }
 
 // VolumeSpec describes a volume to create.
@@ -162,6 +163,13 @@ type VolumeInfo struct {
 	Name       string
 	Mountpoint string
 	Labels     map[string]string
+}
+
+// SecretInfo describes one secret.
+type SecretInfo struct {
+	ID        string
+	Name      string
+	CreatedAt time.Time
 }
 
 // LogOptions selects which log lines to return.

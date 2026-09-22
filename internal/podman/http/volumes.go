@@ -50,3 +50,16 @@ func (c *Client) RemoveVolume(ctx context.Context, name string, force bool) erro
 	q := url.Values{"force": {strconv.FormatBool(force)}}
 	return c.do(ctx, http.MethodDelete, c.libpodPath("volumes/"+name), q, nil, nil)
 }
+
+// ListVolumes returns every volume (libpod GET /volumes/json).
+func (c *Client) ListVolumes(ctx context.Context) ([]podman.VolumeInfo, error) {
+	var raws []volumeRaw
+	if err := c.do(ctx, http.MethodGet, c.libpodPath("volumes/json"), nil, nil, &raws); err != nil {
+		return nil, err
+	}
+	out := make([]podman.VolumeInfo, 0, len(raws))
+	for _, r := range raws {
+		out = append(out, podman.VolumeInfo{Name: r.Name, Mountpoint: r.Mountpoint, Labels: r.Labels})
+	}
+	return out, nil
+}
