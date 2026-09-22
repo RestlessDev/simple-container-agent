@@ -1,0 +1,91 @@
+{
+  "deployment_id": "app-7f3a9c",
+  "state": "running",
+  "revision": 1,
+  "services": {
+    "db": {
+      "state": "running",
+      "container_id": "9c0abe51c6e6655d81de2d044d4fb194931f058c0426c67c7285d8f5657ed64a",
+      "image": "docker.io/library/postgres:16",
+      "image_digest": "sha256:26c2bbb3f3c6dcb4fa57bac179f9c022b5b1e6c45e589fea8b04c963c25591ad",
+      "health": "healthy",
+      "restart_count": 0,
+      "exit_code": null,
+      "oom_killed": false,
+      "started_at": "2026-09-20T15:04:12Z"
+    },
+    "web": {
+      "state": "running",
+      "container_id": "d0f631ca1ddba8db3bcfcb9e057cdc98d0379f1bee00e75a545147a27dadd982",
+      "image": "ghcr.io/acme/web:1.4",
+      "image_digest": "sha256:a43c9bd24f792152f6ffdb375910e128c823cffed4a3762337fb6920d442f404",
+      "health": "healthy",
+      "restart_count": 0,
+      "exit_code": null,
+      "oom_killed": false,
+      "started_at": "2026-09-20T15:04:20Z"
+    }
+  },
+  "ports": [
+    {
+      "service": "web",
+      "container_port": 8080,
+      "protocol": "tcp",
+      "kind": "http",
+      "host_ip": "10.77.0.7",
+      "host_port": 20417,
+      "hostnames": [
+        "blog-7f3a.hosts.example.com",
+        "blog.customer.com"
+      ],
+      "groups": [
+        "default"
+      ]
+    },
+    {
+      "service": "web",
+      "container_port": 9000,
+      "protocol": "udp",
+      "kind": "udp",
+      "host_ip": "10.77.0.7",
+      "host_port": 20418,
+      "groups": [
+        "default"
+      ]
+    }
+  ],
+  "hostnames": [
+    "blog.customer.com",
+    "www.customer.com"
+  ],
+  "resources": {
+    "memory_bytes": 2147483648,
+    "cpu_millicores": 1500,
+    "disk_quota_bytes": 10737418240
+  },
+  "disk": {
+    "used_bytes": 734003200,
+    "quota_bytes": 10737418240
+  },
+  "post_deploy": [
+    {
+      "service": "web",
+      "status": "succeeded",
+      "exit_code": 0
+    }
+  ],
+  "env": {
+    "APP_ENV": "***"
+  },
+  "labels": {
+    "tenant": "acme"
+  },
+  "backup": {
+    "target": "b2-main",
+    "schedule": "0 3 * * *",
+    "last_backup_at": null
+  },
+  "last_error": null,
+  "created_at": "2026-09-20T15:04:05Z",
+  "updated_at": "2026-09-20T15:04:31Z"
+}

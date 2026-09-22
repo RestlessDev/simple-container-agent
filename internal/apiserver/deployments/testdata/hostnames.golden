@@ -1,0 +1,14 @@
+{
+  "items": [
+    {
+      "hostname": "blog.customer.com",
+      "deployment_id": "app-7f3a9c",
+      "service": "web",
+      "container_port": 8080,
+      "protocol": "tcp",
+      "host_ip": "10.77.0.7",
+      "host_port": 20417
+    }
+  ],
+  "next": null
+}

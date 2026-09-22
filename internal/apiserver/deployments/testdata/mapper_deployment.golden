@@ -1,0 +1,47 @@
+{
+  "deployment_id": "hello-1",
+  "state": "running",
+  "revision": 1,
+  "services": {
+    "web": {
+      "state": "running",
+      "container_id": "d0f631ca1ddba8db3bcfcb9e057cdc98d0379f1bee00e75a545147a27dadd982",
+      "image": "docker.io/library/nginx:alpine",
+      "image_digest": "sha256:a43c9bd24f792152f6ffdb375910e128c823cffed4a3762337fb6920d442f404",
+      "restart_count": 0,
+      "exit_code": null,
+      "oom_killed": false
+    }
+  },
+  "ports": [
+    {
+      "service": "web",
+      "container_port": 80,
+      "protocol": "tcp",
+      "kind": "http",
+      "host_ip": "10.77.0.7",
+      "host_port": 20417,
+      "hostnames": [
+        "hello-1.hosts.example.com"
+      ],
+      "groups": [
+        "default"
+      ]
+    }
+  ],
+  "hostnames": [
+    "hello-1.hosts.example.com"
+  ],
+  "resources": {
+    "memory_bytes": 268435456,
+    "cpu_millicores": 250,
+    "disk_quota_bytes": 1073741824
+  },
+  "disk": {
+    "used_bytes": 0,
+    "quota_bytes": 1073741824
+  },
+  "last_error": null,
+  "created_at": "2026-09-20T15:04:05Z",
+  "updated_at": "2026-09-20T15:04:31Z"
+}
