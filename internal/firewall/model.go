@@ -85,7 +85,9 @@ func (m Model) validate() error {
 		if !validName(d.DeploymentID) {
 			return fmt.Errorf("firewall: deployment id %q is not a valid name", d.DeploymentID)
 		}
-		if !validIface(d.Bridge) {
+		// An empty Bridge is allowed: the builder falls back to subnet
+		// matching when the network's bridge interface is unknown.
+		if d.Bridge != "" && !validIface(d.Bridge) {
 			return fmt.Errorf("firewall: bridge %q is not a valid interface name", d.Bridge)
 		}
 		for _, s := range d.Subnets {

@@ -140,8 +140,12 @@ func writeInputChain(b *strings.Builder, m Model, deployments []Deployment) {
 	}
 	// Containers cannot reach the host's services: only DNS and
 	// established/related (already accepted above) are allowed from a
-	// deployment bridge.
+	// deployment bridge. An empty Bridge (unknown interface) skips these
+	// rules; the builder falls back to subnet matching.
 	for _, d := range deployments {
+		if d.Bridge == "" {
+			continue
+		}
 		fmt.Fprintf(b, "    iifname %q udp dport 53 accept\n", d.Bridge)
 		fmt.Fprintf(b, "    iifname %q tcp dport 53 accept\n", d.Bridge)
 		fmt.Fprintf(b, "    iifname %q counter drop\n", d.Bridge)
@@ -158,7 +162,9 @@ func writeForwardChain(b *strings.Builder, m Model, deployments []Deployment, sa
 	b.WriteString("    type filter hook forward priority -5; policy accept;\n")
 	b.WriteString("    ct state established,related accept\n")
 	for _, d := range deployments {
-		fmt.Fprintf(b, "    iifname %q jump dep_%s\n", d.Bridge, san[d.DeploymentID])
+		if d.Bridge != "" {
+			fmt.Fprintf(b, "    iifname %q jump dep_%s\n", d.Bridge, san[d.DeploymentID])
+		}
 		for _, s := range d.Subnets {
 			if s.Addr().Is4() {
 				fmt.Fprintf(b, "    ip daddr %s jump dep_%s\n", s, san[d.DeploymentID])

@@ -14,7 +14,7 @@ import (
 	"testing"
 )
 
-var update = flag.Bool("update", false, "update golden files")
+var update = flag.Bool("fw-update", false, "update firewall golden files")
 
 // golden compares Render output against testdata/<name>.golden.nft, or
 // writes it when -update is given. Golden files must be human-reviewed:
