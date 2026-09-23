@@ -13,6 +13,7 @@ type Event struct {
 	TS           time.Time
 	Type         string
 	DeploymentID string
+	Service      string
 	DataJSON     []byte
 }
 
@@ -32,9 +33,13 @@ func (s *Store) AppendEvent(ctx context.Context, e Event) (int64, error) {
 
 // AppendEvent inserts an event and returns its sequence number.
 func (tx *Tx) AppendEvent(ctx context.Context, e Event) (int64, error) {
-	res, err := tx.tx.ExecContext(ctx, `INSERT INTO events (ts, type, deployment_id, data_json)
-		VALUES (?, ?, ?, ?)`,
-		tx.now(), e.Type, e.DeploymentID, jsonOr(e.DataJSON, "{}"))
+	ts := tx.now()
+	if !e.TS.IsZero() {
+		ts = e.TS.UTC().Format(timeRFC3339Nano)
+	}
+	res, err := tx.tx.ExecContext(ctx, `INSERT INTO events (ts, type, deployment_id, service, data_json)
+		VALUES (?, ?, ?, ?, ?)`,
+		ts, e.Type, e.DeploymentID, e.Service, jsonOr(e.DataJSON, "{}"))
 	if err != nil {
 		return 0, err
 	}
@@ -57,7 +62,7 @@ func (s *Store) EventsSince(ctx context.Context, after int64, limit int) ([]Even
 
 // EventsSince returns up to limit events with seq > after, oldest first.
 func (tx *Tx) EventsSince(ctx context.Context, after int64, limit int) ([]Event, error) {
-	rows, err := tx.tx.QueryContext(ctx, `SELECT seq, ts, type, deployment_id, data_json
+	rows, err := tx.tx.QueryContext(ctx, `SELECT seq, ts, type, deployment_id, service, data_json
 		FROM events WHERE seq > ? ORDER BY seq LIMIT ?`, after, limit)
 	if err != nil {
 		return nil, err
@@ -66,7 +71,7 @@ func (tx *Tx) EventsSince(ctx context.Context, after int64, limit int) ([]Event,
 	for rows.Next() {
 		var e Event
 		var ts string
-		if err := rows.Scan(&e.Seq, &ts, &e.Type, &e.DeploymentID, &e.DataJSON); err != nil {
+		if err := rows.Scan(&e.Seq, &ts, &e.Type, &e.DeploymentID, &e.Service, &e.DataJSON); err != nil {
 			_ = rows.Close()
 			return nil, err
 		}
@@ -88,5 +93,18 @@ func (s *Store) PruneEvents(ctx context.Context, keep int) error {
 func (tx *Tx) PruneEvents(ctx context.Context, keep int) error {
 	_, err := tx.tx.ExecContext(ctx, `DELETE FROM events WHERE seq <=
 		(SELECT MAX(seq) FROM events) - ?`, keep)
+	return err
+}
+
+// PruneEventsOlderThan deletes events with ts < cutoff (the age half of
+// the events retention, task 34).
+func (s *Store) PruneEventsOlderThan(ctx context.Context, cutoff time.Time) error {
+	return s.WithTx(ctx, func(tx *Tx) error { return tx.PruneEventsOlderThan(ctx, cutoff) })
+}
+
+// PruneEventsOlderThan deletes events with ts < cutoff.
+func (tx *Tx) PruneEventsOlderThan(ctx context.Context, cutoff time.Time) error {
+	_, err := tx.tx.ExecContext(ctx, `DELETE FROM events WHERE ts < ?`,
+		cutoff.UTC().Format(timeRFC3339Nano))
 	return err
 }

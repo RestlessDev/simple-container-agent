@@ -869,13 +869,15 @@ func filterLogs(lines []LogLine, o LogOptions) []LogLine {
 		if !o.Until.IsZero() && l.Time.After(o.Until) {
 			continue
 		}
-		if o.Stdout && l.Stream != "stdout" {
-			continue
+		// Both flags false means "all streams" (the real client always
+		// requests both); otherwise include only requested streams.
+		if o.Stdout || o.Stderr {
+			if (o.Stdout && l.Stream == "stdout") || (o.Stderr && l.Stream == "stderr") {
+				out = append(out, l)
+			}
+		} else {
+			out = append(out, l)
 		}
-		if o.Stderr && l.Stream != "stderr" {
-			continue
-		}
-		out = append(out, l)
 	}
 	switch {
 	case o.Tail < 0:
@@ -1064,6 +1066,17 @@ func (f *Fake) SetLogs(id string, lines []LogLine) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.logLines[id] = append([]LogLine(nil), lines...)
+}
+
+// AppendLog appends one line and pushes it to open Follow subscribers.
+func (f *Fake) AppendLog(id string, line LogLine) {
+	f.mu.Lock()
+	f.logLines[id] = append(f.logLines[id], line)
+	subs := append([]*sub[LogLine](nil), f.logSubs[id]...)
+	f.mu.Unlock()
+	for _, s := range subs {
+		s.send(line)
+	}
 }
 
 // CloseLogs closes every open Follow log channel for id.
