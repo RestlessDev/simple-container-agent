@@ -19,6 +19,8 @@ func main() {
 	switch os.Args[1] {
 	case "version":
 		fmt.Printf("scagent %s\n", version.String())
+	case "register":
+		os.Exit(registerCmd(os.Args[2:]))
 	default:
 		usage()
 	}
