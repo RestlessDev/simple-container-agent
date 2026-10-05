@@ -102,3 +102,12 @@ type DeploymentSampleDisk struct {
 	UsedBytes  int64 `json:"used_bytes"`
 	QuotaBytes int64 `json:"quota_bytes"`
 }
+
+// MetricsPushBody is the agent→CP metrics push batch (guide §15.2,
+// task 33): one compact batch of host and deployment samples, signed
+// like a heartbeat. At most 1 000 samples per POST.
+type MetricsPushBody struct {
+	AgentID     string             `json:"agent_id"`
+	Host        []HostSample       `json:"host"`
+	Deployments []DeploymentSample `json:"deployments"`
+}

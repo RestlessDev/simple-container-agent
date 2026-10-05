@@ -1047,6 +1047,15 @@ func (f *Fake) SetHealth(id, status string) {
 	f.health[id] = status
 }
 
+// SetOOMKilled sets the OOMKilled flag InspectContainer reports.
+func (f *Fake) SetOOMKilled(id string, v bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if c, ok := f.containers[id]; ok {
+		c.oomKilled = v
+	}
+}
+
 // SetStats sets the stats Stats returns for id.
 func (f *Fake) SetStats(id string, st ContainerStats) {
 	f.mu.Lock()

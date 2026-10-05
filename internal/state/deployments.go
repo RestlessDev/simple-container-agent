@@ -185,7 +185,10 @@ func (tx *Tx) DeleteDeployment(ctx context.Context, id string) error {
 	if _, err := tx.tx.ExecContext(ctx, `INSERT INTO tombstones (id, deleted_at) VALUES (?, ?)`, id, tx.now()); err != nil {
 		return err
 	}
-	_, err = tx.tx.ExecContext(ctx, `DELETE FROM deployments WHERE id = ?`, id)
+	if _, err := tx.tx.ExecContext(ctx, `DELETE FROM deployments WHERE id = ?`, id); err != nil {
+		return err
+	}
+	_, err = tx.tx.ExecContext(ctx, `DELETE FROM deployment_metrics WHERE deployment_id = ?`, id)
 	return err
 }
 

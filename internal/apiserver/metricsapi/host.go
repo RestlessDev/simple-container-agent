@@ -24,12 +24,21 @@ import (
 
 // Deps is what the handlers need. Latest returns the collector's most
 // recent sample; Range reads the stored history (resolution 5 s or
-// 60 s, after is the exclusive cursor, -1 for the first page).
+// 60 s, after is the exclusive cursor, -1 for the first page). The
+// deployment fields (task 33) serve the per-deployment, Prometheus and
+// stream endpoints.
 type Deps struct {
 	Latest func() apitypes.HostSample
 	Range  func(ctx context.Context, from, to time.Time, res time.Duration, limit int, after int64) ([]apitypes.HostSample, int64, error)
 	Clock  sys.Clock
 	Log    *slog.Logger
+
+	DeploymentLatest    DeploymentLatest
+	DeploymentLatestOne DeploymentLatestOne
+	DeploymentRange     DeploymentRange
+	DeploymentExists    DeploymentExists
+	Subscribe           func() chan apitypes.DeploymentSample
+	Unsubscribe         func(ch chan apitypes.DeploymentSample)
 }
 
 // Register wires the metrics endpoints onto the server.
@@ -37,6 +46,16 @@ func Register(s *apiserver.Server, d Deps) {
 	h := &handlers{d: d}
 	s.HandleFunc("GET /v1/metrics/host", h.host)
 	s.HandleFunc("GET /v1/metrics/host/history", h.history)
+	s.HandleFunc("GET /v1/metrics/prometheus", h.prometheus)
+	s.HandleFunc("GET /v1/metrics/stream", h.stream, apiserver.Streaming())
+	dh := &deploymentHandlers{
+		d:         d,
+		latest:    d.DeploymentLatest,
+		latestOne: d.DeploymentLatestOne,
+		rangeFn:   d.DeploymentRange,
+		exists:    d.DeploymentExists,
+	}
+	registerDeploymentMetrics(s, d, dh)
 }
 
 type handlers struct{ d Deps }
