@@ -1,0 +1,328 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/base64"
+	"encoding/pem"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"math/big"
+	"net"
+	"net/http"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/RestlessDev/simple-container-agent/pkg/apitypes"
+	"github.com/RestlessDev/simple-container-agent/pkg/cpkit"
+)
+
+// cpKeys holds the control plane's own identity: its signing key and the
+// TLS client certificate it presents to agents.
+type cpKeys struct {
+	signPriv ed25519.PrivateKey
+	signPub  ed25519.PublicKey
+	keyID    string
+	cert     tls.Certificate
+	spki     string
+}
+
+// loadOrCreateCPKeys loads the CP's signing key and client cert from dir,
+// creating them if absent (idempotent).
+func loadOrCreateCPKeys(dir string) (*cpKeys, error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	signPath := filepath.Join(dir, "cp-sign.key")
+	certPath := filepath.Join(dir, "cp-client.crt")
+	keyPath := filepath.Join(dir, "cp-client.key")
+
+	var signPriv ed25519.PrivateKey
+	if b, err := os.ReadFile(signPath); err == nil {
+		block, _ := pem.Decode(b)
+		if block == nil {
+			return nil, errors.New("cp-sign.key: not a PEM private key")
+		}
+		k, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+		if err != nil {
+			return nil, err
+		}
+		var ok bool
+		signPriv, ok = k.(ed25519.PrivateKey)
+		if !ok {
+			return nil, errors.New("cp-sign.key: not an Ed25519 key")
+		}
+	} else {
+		pub, priv, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			return nil, err
+		}
+		signPriv = priv
+		der, err := x509.MarshalPKCS8PrivateKey(priv)
+		if err != nil {
+			return nil, err
+		}
+		if err := writeFile0600(signPath, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})); err != nil {
+			return nil, err
+		}
+		_ = pub
+	}
+
+	var cert tls.Certificate
+	if _, err := os.Stat(certPath); err == nil {
+		cert, err = tls.LoadX509KeyPair(certPath, keyPath)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		// Self-signed client cert; agents pin the SPKI, not the chain.
+		serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
+		if err != nil {
+			return nil, err
+		}
+		tmpl := &x509.Certificate{
+			SerialNumber: serial,
+			Subject:      pkix.Name{CommonName: "fakecp"},
+			NotBefore:    time.Now().Add(-time.Hour),
+			NotAfter:     time.Now().Add(10 * 365 * 24 * time.Hour),
+			KeyUsage:     x509.KeyUsageDigitalSignature,
+			ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+		}
+		certPub, certPriv, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			return nil, err
+		}
+		der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, certPub, certPriv)
+		if err != nil {
+			return nil, err
+		}
+		keyDER, err := x509.MarshalPKCS8PrivateKey(certPriv)
+		if err != nil {
+			return nil, err
+		}
+		if err := writeFile0600(certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})); err != nil {
+			return nil, err
+		}
+		if err := writeFile0600(keyPath, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})); err != nil {
+			return nil, err
+		}
+		cert = tls.Certificate{Certificate: [][]byte{der}, PrivateKey: certPriv}
+	}
+
+	// SPKI pin of the client cert (guide §7.1).
+	leaf, err := x509.ParseCertificate(cert.Certificate[0])
+	if err != nil {
+		return nil, err
+	}
+	spki, err := x509.MarshalPKIXPublicKey(leaf.PublicKey)
+	if err != nil {
+		return nil, err
+	}
+	sum := sha256Sum(spki)
+	return &cpKeys{
+		signPriv: signPriv,
+		signPub:  signPriv.Public().(ed25519.PublicKey),
+		keyID:    base64.RawURLEncoding.EncodeToString(signPriv.Public().(ed25519.PublicKey)),
+		cert:     cert,
+		spki:     "sha256:" + base64.StdEncoding.EncodeToString(sum),
+	}, nil
+}
+
+// cpIdentity returns the CPIdentity handed to agents at registration.
+func (k *cpKeys) cpIdentity() cpkit.CPIdentity {
+	return cpkit.CPIdentity{
+		Keys: []apitypes.CPKey{{
+			ID:      k.keyID,
+			Ed25519: base64.StdEncoding.EncodeToString(k.signPub),
+			Role:    "admin",
+		}},
+		TLSClientSPKI: []string{k.spki},
+	}
+}
+
+// server is the running fake control plane.
+type server struct {
+	store *memStore
+	keys  *cpKeys
+	codes cpkit.SetupCodes
+	reg   *cpkit.Registrar
+	ver   cpkit.AgentVerifier
+	nonce *cpkit.NonceCache
+	// webhookURL is the agent-facing webhook endpoint (guide §15.3).
+	webhookURL string
+	// events records delivered webhook events per agent.
+	events map[string][]apitypes.Event
+	// muEvents guards events.
+	muEvents sync.Mutex
+	// proxyGroups is the current proxy-groups bundle pushed to agents.
+	proxyGroups apitypes.SignedBundle
+	// signer signs fleet-config bundles.
+	signer *fleetSigner
+}
+
+// fleetSigner signs fleet-config bundles with the CP's signing key.
+type fleetSigner struct {
+	keyID string
+	priv  ed25519.PrivateKey
+}
+
+func (s *fleetSigner) sign(b apitypes.FleetConfig) (apitypes.SignedBundle, error) {
+	return cpkit.SignFleetConfig(b, s.keyID, s.priv)
+}
+
+// newServer wires the fake control plane.
+func newServer(store *memStore, keys *cpKeys, codes cpkit.SetupCodes, overlayCIDR string) *server {
+	nonce := cpkit.NewNonceCache(time.Now, 5*time.Minute, 4096)
+	ver := cpkit.NewAgentVerifier(
+		func(agentID string) (ed25519.PublicKey, bool) {
+			rec, ok, _ := store.Get(context.Background(), agentID)
+			if !ok {
+				return nil, false
+			}
+			return rec.SignKey, true
+		},
+		nonce, time.Now,
+	)
+	s := &server{
+		store:  store,
+		keys:   keys,
+		codes:  codes,
+		ver:    ver,
+		nonce:  nonce,
+		events: make(map[string][]apitypes.Event),
+		signer: &fleetSigner{keyID: keys.keyID, priv: keys.signPriv},
+	}
+	alloc := newAllocStore()
+	overlayCIDRPrefix, err := netip.ParsePrefix(overlayCIDR)
+	if err != nil {
+		overlayCIDRPrefix = netip.MustParsePrefix("10.77.0.0/16")
+	}
+	s.reg = &cpkit.Registrar{
+		Codes: codes,
+		ID:    keys.cpIdentity(),
+		Alloc: cpkit.NewOverlayAllocator(overlayCIDRPrefix, nil, alloc),
+		Peers: &noopPeerWriter{},
+		Store: store,
+		Config: cpkit.RegistrationConfig{
+			CPKeys:             keys.cpIdentity().Keys,
+			TLSClientSPKI:      keys.cpIdentity().TLSClientSPKI,
+			OverlayCIDR:        overlayCIDR,
+			TunnelMode:         "wireguard",
+			HeartbeatIntervalS: 30,
+			WebhookURL:         s.webhookURL,
+			MinAgentVersion:    "",
+			InitialConfig: func(agentID string) apitypes.SignedBundle {
+				return s.initialConfig(agentID)
+			},
+		},
+		Now:  time.Now,
+		Rand: rand.Reader,
+	}
+	return s
+}
+
+// initialConfig builds the initial signed fleet-config bundle for a new
+// agent and persists it so the config endpoint can serve it.
+func (s *server) initialConfig(agentID string) apitypes.SignedBundle {
+	b, err := s.signer.sign(apitypes.FleetConfig{
+		Generation: 1,
+		Overlay:    apitypes.Overlay{CIDR: "10.77.0.0/16", ListenPort: 51820},
+	})
+	if err != nil {
+		return apitypes.SignedBundle{}
+	}
+	s.store.setConfig(agentID, b)
+	return b
+}
+
+// noopPeerWriter discards peer files (the fake CP has no WireGuard).
+type noopPeerWriter struct{}
+
+func (n *noopPeerWriter) Write(agentID, addr string, pub string) error { return nil }
+func (n *noopPeerWriter) Remove(agentID string) error                  { return nil }
+
+// serveCmd implements `fakecp serve --listen :8443 --data-dir DIR
+// [--overlay-cidr 10.77.0.0/16]`.
+func serveCmd(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	listen := fs.String("listen", ":8443", "listen address")
+	dataDir := fs.String("data-dir", "./fakecp-data", "data directory")
+	overlayCIDR := fs.String("overlay-cidr", "10.77.0.0/16", "overlay CIDR")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	keys, err := loadOrCreateCPKeys(filepath.Join(*dataDir, "keys"))
+	if err != nil {
+		fmt.Fprintf(stderr, "serve: keys: %v\n", err)
+		return 1
+	}
+	store := newMemStore()
+	codes, err := newFileSetupCodes(filepath.Join(*dataDir, "codes.json"), time.Now)
+	if err != nil {
+		fmt.Fprintf(stderr, "serve: codes: %v\n", err)
+		return 1
+	}
+	s := newServer(store, keys, codes, *overlayCIDR)
+	s.webhookURL = "https://" + hostPort(*listen) + "/api/agents/webhook"
+
+	mux := http.NewServeMux()
+	mux.Handle(cpkit.RegisterPath, s.reg.Handler())
+	mux.Handle("/api/agents/heartbeat", cpkit.HeartbeatHandler(store, s.latestGeneration, s.ver))
+	mux.Handle("/api/agents/config", cpkit.ConfigHandler(store, s.ver))
+	mux.Handle("/api/agents/webhook", s.webhookHandler())
+	mux.Handle("/admin/", s.adminHandler())
+
+	// Self-signed server cert for the agent-facing HTTPS listener.
+	serverCert, err := selfSignedServerCert(filepath.Join(*dataDir, "keys"))
+	if err != nil {
+		fmt.Fprintf(stderr, "serve: server cert: %v\n", err)
+		return 1
+	}
+	hs := &http.Server{
+		Addr:      *listen,
+		Handler:   mux,
+		TLSConfig: &tls.Config{Certificates: []tls.Certificate{serverCert}, MinVersion: tls.VersionTLS13},
+	}
+	log := slog.New(slog.NewTextHandler(stderr, nil))
+	log.Info("fakecp listening", "addr", *listen, "overlay", *overlayCIDR)
+	if err := hs.ListenAndServeTLS("", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		fmt.Fprintf(stderr, "serve: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+// latestGeneration returns the current config generation for an agent.
+func (s *server) latestGeneration(_ context.Context, agentID string) int64 {
+	b, ok, _ := s.store.Config(context.Background(), agentID)
+	if !ok {
+		return 0
+	}
+	return b.Generation
+}
+
+// hostPort returns the host:port of a listen address, defaulting the host
+// to the machine's IP when the address is ":port".
+func hostPort(addr string) string {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return addr
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "127.0.0.1"
+	}
+	return net.JoinHostPort(host, port)
+}

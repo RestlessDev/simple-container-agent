@@ -4,3 +4,5 @@ dist/
 coverage.out
 /scagent-wg
 /scagent
+/scactl
+/fakecp
