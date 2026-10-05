@@ -11,13 +11,13 @@ import (
 
 // TestErrorCodes_MatchAPIContract parses the "Canonical error codes"
 // section of docs/sprints/00001-initial-implementation/API-CONTRACT.md and
-// checks ErrorCodes matches it exactly, in order. The contract lives in the
-// separate simple-container-agent-docs repo; the test skips when it is not
-// checked out at the expected relative path.
+// checks ErrorCodes matches it exactly, in order. The contract is the
+// finished copy kept in this repository's docs/ directory; the test skips
+// if it is not present.
 func TestErrorCodes_MatchAPIContract(t *testing.T) {
-	b, err := os.ReadFile("../../../docs/sprints/00001-initial-implementation/API-CONTRACT.md")
+	b, err := os.ReadFile("../../docs/sprints/00001-initial-implementation/API-CONTRACT.md")
 	if err != nil {
-		t.Skipf("API-CONTRACT.md not available (docs repo not checked out): %v", err)
+		t.Skipf("API-CONTRACT.md not available: %v", err)
 	}
 	var line string
 	for _, l := range strings.Split(string(b), "\n") {

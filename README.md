@@ -18,8 +18,8 @@ The daemon binary is `dist/scagent` (subcommands: `version`, `register`). VM-bas
 
 ## Repository layout
 
-- This repository (`simple-container-agent`) holds the agent implementation: `cmd/` (the daemon), `internal/` (implementation), `pkg/` (public packages, including the API types in `pkg/apitypes`).
-- The specification, API documentation and sprint notes live in the separate `simple-container-agent-docs` repository (`spec/simple-container-agent.md`, `spec/api-documentation.md`).
+- This repository (`simple-container-agent`) holds the agent implementation and the finished, public-facing documentation: `cmd/` (the daemon), `internal/` (implementation), `pkg/` (public packages, including the API types in `pkg/apitypes`), and `docs/` (the specification and API contract).
+- The working documentation — in-progress specs, sprint plans, ADRs — lives in the separate, private `simple-container-agent-docs` repository. Finished documents are copied from there into `docs/` as they stabilize.
 
 ## License
 
@@ -30,7 +30,7 @@ Apache-2.0. See [LICENSE](LICENSE).
 # API and Integration Guide
 
 **Audience:** developers building a control plane (CP) — a web app, platform, or service — that deploys and manages containers on VMs running `simple-container-agent`.
-**Applies to:** agent API `v1`, specification draft 0.5 (in the `simple-container-agent-docs` repository, `spec/simple-container-agent.md`). The specification explains *why*; this guide explains *how to integrate*. Where the two disagree, the specification is authoritative and this guide should be fixed.
+**Applies to:** agent API `v1`, specification draft 0.5 (`docs/spec/simple-container-agent.md`). The specification explains *why*; this guide explains *how to integrate*. Where the two disagree, the specification is authoritative and this guide should be fixed.
 **License:** Apache-2.0.
 
 ---
@@ -157,7 +157,7 @@ Do these in order. Each item links to the section that explains it.
 12. Publish **fleet config** and manage proxy groups — [§17](#17-fleet-configuration-and-proxy-groups).
 13. Configure **backups** and rehearse migration — [§16](#16-backups-restore-and-migration).
 
-**Language support.** A Go SDK (`pkg/client`) and a CP helper library (`pkg/cpkit`) implement everything in this guide. Any other language can integrate from this document, the OpenAPI 3.1 file (`api/openapi.yaml` in the `simple-container-agent-docs` repository), and the published test vectors (`spec/testvectors/` there) for signing and sealing. Implement the vectors first; almost every integration bug is a canonicalization or encoding mistake that the vectors catch.
+**Language support.** A Go SDK (`pkg/client`) and a CP helper library (`pkg/cpkit`) implement everything in this guide. Any other language can integrate from this document, the OpenAPI 3.1 file (`docs/api/openapi.yaml`), and the published test vectors (`docs/spec/testvectors/`) for signing and sealing. Implement the vectors first; almost every integration bug is a canonicalization or encoding mistake that the vectors catch.
 
 ---
 
@@ -694,7 +694,7 @@ Expected `X-SCA-Signature`:
 JpNB-aqKlYn_Ws_8Uo8Mfz8j2LS-siKCTk_5ZxDQ8AUFfUVkpGfC6lcV_cghM56B0LwQ1-DOQUnAc35Sl6j-AA
 ```
 
-(Ed25519 signatures are deterministic, so your implementation must reproduce this exactly. The full vector set, including multi-parameter queries and escaped paths, is in `spec/testvectors/` in the `simple-container-agent-docs` repository.)
+(Ed25519 signatures are deterministic, so your implementation must reproduce this exactly. The full vector set, including multi-parameter queries and escaped paths, is in `docs/spec/testvectors/`.)
 
 **Python reference signer** (`pip install cryptography requests`):
 
@@ -769,7 +769,7 @@ Sealed values are objects with three fields:
 - `enc` — the HPKE encapsulated key (32 bytes for X25519), base64url, no padding.
 - `ct` — the ciphertext including its authentication tag, base64url, no padding.
 
-Everywhere the API says `"sealed": "<...>"` in a field, it is this envelope (as a JSON object, or its compact JSON form encoded as a string; the reference schemas in `api/openapi.yaml` in the `simple-container-agent-docs` repository show the exact typing per field).
+Everywhere the API says `"sealed": "<...>"` in a field, it is this envelope (as a JSON object, or its compact JSON form encoded as a string; the reference schemas in `docs/api/openapi.yaml` show the exact typing per field).
 
 ### 8.2 Algorithm (HPKE, RFC 9180, base mode)
 
@@ -797,7 +797,7 @@ Any decryption failure yields the same opaque error (`invalid_sealed_value`); th
 
 ### 8.3 Libraries
 
-Use a maintained RFC 9180 implementation: Go — `pkg/client` (`seal.Seal`), or `github.com/cloudflare/circl/hpke`; Rust — `hpke`; Python — `pyhpke`; JavaScript — `hpke-js`; Java/Kotlin — Bouncy Castle. Validate against the **RFC 9180 Appendix A.2** vectors (DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, ChaCha20-Poly1305), and against the frozen envelope in `spec/testvectors/` (in the `simple-container-agent-docs` repository), which the agent must always be able to open.
+Use a maintained RFC 9180 implementation: Go — `pkg/client` (`seal.Seal`), or `github.com/cloudflare/circl/hpke`; Rust — `hpke`; Python — `pyhpke`; JavaScript — `hpke-js`; Java/Kotlin — Bouncy Castle. Validate against the **RFC 9180 Appendix A.2** vectors (DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, ChaCha20-Poly1305), and against the frozen envelope in `docs/spec/testvectors/`, which the agent must always be able to open.
 
 ### 8.4 Handling rules
 
@@ -1833,7 +1833,7 @@ A JSON document **signed by a CP key**:
 | `api_sources` | **Direct mode only:** who may reach the API port. In WireGuard mode the API is reachable only from peers marked `"api": true` (normally the core) and only on the tunnel interface. |
 | `feature_flags` | Toggles (for example `exec`); an operator's local settings can forbid what the CP enables, never the reverse. |
 
-**Signature:** Ed25519 over the **canonical JSON** of the bundle: object keys sorted lexicographically at every level, no insignificant whitespace, UTF-8, arrays in their given order, with the `signature` field removed. Publish the signing test vector from `spec/testvectors/` (in the `simple-container-agent-docs` repository) before your first rollout; canonicalization mismatches are the usual cause of `invalid_config`.
+**Signature:** Ed25519 over the **canonical JSON** of the bundle: object keys sorted lexicographically at every level, no insignificant whitespace, UTF-8, arrays in their given order, with the `signature` field removed. Publish the signing test vector from `docs/spec/testvectors/` before your first rollout; canonicalization mismatches are the usual cause of `invalid_config`.
 
 ### 17.2 Proxy groups
 
