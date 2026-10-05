@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package apitypes defines, in exactly one place, every JSON structure that
-// crosses a process boundary, mirroring docs/spec/api-documentation.md (the
+// crosses a process boundary, mirroring the API guide in the
+// simple-container-agent-docs repo (docs/spec/api-documentation.md, the
 // API guide) one-to-one: the agent's /v1 API, registration/heartbeat/fleet
 // config, events, sealed values, setup codes and backup manifests. The
 // agent, the SDK, scactl, pkg/cpkit and the fake CP all import this

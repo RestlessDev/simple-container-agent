@@ -1,6 +1,6 @@
 # Dev VM harness
 
-`vm-test.sh` builds a throwaway libvirt/KVM VM (Ubuntu 24.04 or Debian 12 cloud image, second virtio disk for the XFS data volume), snapshots it clean, then runs unit, integration, smoke and e2e layers against it. See `docs/sprints/00001-initial-implementation/README.md` for the workflow.
+`vm-test.sh` builds a throwaway libvirt/KVM VM (Ubuntu 24.04 or Debian 12 cloud image, second virtio disk for the XFS data volume), snapshots it clean, then runs unit, integration, smoke and e2e layers against it. See the `simple-container-agent-docs` repo for the sprint workflow docs.
 
     ./vm-test.sh preflight   # check host tools
     ./vm-test.sh test        # full repeatable pipeline
