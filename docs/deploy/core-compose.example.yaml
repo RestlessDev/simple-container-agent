@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: Apache-2.0
+
+# The core deployment (guide §4.3): the scagent-wg sidecar owns the wg0
+# interface inside its own network namespace, and the core container shares
+# that namespace via network_mode: "service:wg".
+#
+# The Docker host kernel needs WireGuard (built in since Linux 5.6; on
+# older kernels install the wireguard module). Alternatives exist
+# (network_mode: host, or host-level WireGuard) but need forwarding and
+# masquerading and are not recommended.
+#
+# Build the sidecar image first:
+#   docker build -t ghcr.io/restlessdev/scagent-wg:dev images/scagent-wg
+# Then:
+#   docker compose -f docs/deploy/core-compose.example.yaml up
+
+services:
+  wg:
+    image: ghcr.io/restlessdev/scagent-wg:dev
+    cap_add:
+      - NET_ADMIN
+    volumes:
+      - wgkeys:/var/lib/scagent-wg
+      - wgpeers:/etc/scagent-wg/peers.d
+    environment:
+      - SCA_WG_ADDRESS=10.77.1.5/16
+    ports:
+      - "80:80"
+      - "443:443"
+      - "51820:51820/udp"
+
+  core:
+    image: ghcr.io/restlessdev/scagent:dev
+    network_mode: "service:wg"
+    depends_on:
+      - wg
+    volumes:
+      - wgkeys:/var/lib/scagent-wg:ro
+      - wgpeers:/etc/scagent-wg/peers.d
+
+volumes:
+  wgkeys:
+  wgpeers:

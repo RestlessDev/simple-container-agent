@@ -2,3 +2,5 @@ dist/
 *.test
 .cache/
 coverage.out
+/scagent-wg
+/scagent
