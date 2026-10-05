@@ -1,0 +1,60 @@
+{
+  "bundle": {
+    "generation": 42,
+    "issued_at": "2026-09-20T15:00:00Z",
+    "cp_keys": [
+      {
+        "id": "k1",
+        "ed25519": "A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=",
+        "role": "admin"
+      },
+      {
+        "id": "mon",
+        "ed25519": "A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=",
+        "role": "read-only"
+      }
+    ],
+    "cp_tls_client_spki": [
+      "sha256:41ab000000000000000000000000000000000000000000000000000000000000"
+    ],
+    "data_path": "wireguard",
+    "overlay": {
+      "cidr": "10.77.0.0/16",
+      "listen_port": 51820
+    },
+    "core_endpoint": "core.example.com:51820",
+    "proxy_groups": {
+      "default": [
+        {
+          "name": "core-1",
+          "wg_public_key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "tunnel_ip": "10.77.1.5",
+          "api": true
+        }
+      ],
+      "eu-edge": [
+        {
+          "name": "edge-eu-1",
+          "wg_public_key": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+          "tunnel_ip": "10.77.2.5"
+        }
+      ]
+    },
+    "api_sources": [
+      {
+        "cidr": "198.51.100.0/24"
+      }
+    ],
+    "heartbeat_interval_s": 30,
+    "min_agent_version": "0.1.0",
+    "webhook_url": "https://cp.example.com/api/agents/events",
+    "metrics_url": null,
+    "backup_targets": {},
+    "feature_flags": {
+      "exec": false
+    },
+    "signed_by": "k1"
+  },
+  "canonical": "{\"api_sources\":[{\"cidr\":\"198.51.100.0/24\"}],\"backup_targets\":{},\"core_endpoint\":\"core.example.com:51820\",\"cp_keys\":[{\"ed25519\":\"A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=\",\"id\":\"k1\",\"role\":\"admin\"},{\"ed25519\":\"A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=\",\"id\":\"mon\",\"role\":\"read-only\"}],\"cp_tls_client_spki\":[\"sha256:41ab000000000000000000000000000000000000000000000000000000000000\"],\"data_path\":\"wireguard\",\"feature_flags\":{\"exec\":false},\"generation\":42,\"heartbeat_interval_s\":30,\"issued_at\":\"2026-09-20T15:00:00Z\",\"metrics_url\":null,\"min_agent_version\":\"0.1.0\",\"overlay\":{\"cidr\":\"10.77.0.0/16\",\"listen_port\":51820},\"proxy_groups\":{\"default\":[{\"api\":true,\"name\":\"core-1\",\"tunnel_ip\":\"10.77.1.5\",\"wg_public_key\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"}],\"eu-edge\":[{\"name\":\"edge-eu-1\",\"tunnel_ip\":\"10.77.2.5\",\"wg_public_key\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB\"}]},\"signed_by\":\"k1\",\"webhook_url\":\"https://cp.example.com/api/agents/events\"}",
+  "signature_b64url": "uGb8pAZN3n6DtNr4q1OKJ6cnqfga8c3H91LQkjTdZTorqbUklFe8EY2alvZLRHV8G-BAtXBhqKrnBq4d0obYDw"
+}
