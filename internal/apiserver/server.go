@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/RestlessDev/simple-container-agent/internal/apierr"
@@ -55,6 +56,9 @@ type Server struct {
 	mws    []Middleware
 	opts   Options
 	routes []string
+
+	mu  sync.Mutex
+	srv *http.Server // set by Serve; used by Shutdown
 }
 
 // New builds a Server. The middleware chain is
@@ -239,6 +243,9 @@ func requestIDMW(rnd io.Reader) Middleware {
 // gracefully (in-flight requests finish) and returns nil.
 func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	srv := s.newHTTPServer()
+	s.mu.Lock()
+	s.srv = srv
+	s.mu.Unlock()
 	errCh := make(chan error, 1)
 	go func() {
 		errCh <- srv.ServeTLS(ln, "", "")
@@ -262,6 +269,19 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 		}
 		return err
 	}
+}
+
+// Shutdown gracefully stops the server, waiting up to ctx's deadline
+// for in-flight requests (task 38: the app shuts down with 30 s). It
+// is safe to call before Serve (no-op) or after Serve returned.
+func (s *Server) Shutdown(ctx context.Context) error {
+	s.mu.Lock()
+	srv := s.srv
+	s.mu.Unlock()
+	if srv == nil {
+		return nil
+	}
+	return srv.Shutdown(ctx)
 }
 
 // newHTTPServer builds the underlying http.Server. WriteTimeout stays 0:

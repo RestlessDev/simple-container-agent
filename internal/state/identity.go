@@ -80,6 +80,18 @@ func (s *Store) SetIdentity(ctx context.Context, id Identity) error {
 	return s.WithTx(ctx, func(tx *Tx) error { return tx.SetIdentity(ctx, id) })
 }
 
+// DeleteIdentity removes the registration row (decommission, guide
+// §10.8). A missing row is not an error.
+func (s *Store) DeleteIdentity(ctx context.Context) error {
+	return s.WithTx(ctx, func(tx *Tx) error { return tx.DeleteIdentity(ctx) })
+}
+
+// DeleteIdentity removes the registration row.
+func (tx *Tx) DeleteIdentity(ctx context.Context) error {
+	_, err := tx.tx.ExecContext(ctx, `DELETE FROM identity WHERE id = 1`)
+	return err
+}
+
 // SetIdentity stores the registration result (idempotent upsert).
 func (tx *Tx) SetIdentity(ctx context.Context, id Identity) error {
 	keysJSON, err := json.Marshal(id.CPKeys)

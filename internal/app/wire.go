@@ -1,0 +1,838 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package app
+
+import (
+	"bufio"
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	mathrand "math/rand"
+	"net"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/RestlessDev/simple-container-agent/internal/apiserver"
+	"github.com/RestlessDev/simple-container-agent/internal/apiserver/agentapi"
+	"github.com/RestlessDev/simple-container-agent/internal/apiserver/deployments"
+	"github.com/RestlessDev/simple-container-agent/internal/apiserver/eventsapi"
+	"github.com/RestlessDev/simple-container-agent/internal/apiserver/fleetapi"
+	"github.com/RestlessDev/simple-container-agent/internal/apiserver/logsapi"
+	"github.com/RestlessDev/simple-container-agent/internal/apiserver/metricsapi"
+	"github.com/RestlessDev/simple-container-agent/internal/capacity"
+	"github.com/RestlessDev/simple-container-agent/internal/config"
+	"github.com/RestlessDev/simple-container-agent/internal/cpclient"
+	"github.com/RestlessDev/simple-container-agent/internal/crypto/atrest"
+	"github.com/RestlessDev/simple-container-agent/internal/crypto/seal"
+	"github.com/RestlessDev/simple-container-agent/internal/crypto/sign"
+	"github.com/RestlessDev/simple-container-agent/internal/engine"
+	"github.com/RestlessDev/simple-container-agent/internal/events"
+	"github.com/RestlessDev/simple-container-agent/internal/firewall"
+	"github.com/RestlessDev/simple-container-agent/internal/fleet"
+	"github.com/RestlessDev/simple-container-agent/internal/identity"
+	"github.com/RestlessDev/simple-container-agent/internal/metrics/container"
+	"github.com/RestlessDev/simple-container-agent/internal/metrics/host"
+	"github.com/RestlessDev/simple-container-agent/internal/metrics/push"
+	"github.com/RestlessDev/simple-container-agent/internal/ops"
+	"github.com/RestlessDev/simple-container-agent/internal/podman"
+	podmanhttp "github.com/RestlessDev/simple-container-agent/internal/podman/http"
+	"github.com/RestlessDev/simple-container-agent/internal/ports"
+	"github.com/RestlessDev/simple-container-agent/internal/quota"
+	"github.com/RestlessDev/simple-container-agent/internal/reconcile"
+	"github.com/RestlessDev/simple-container-agent/internal/register"
+	"github.com/RestlessDev/simple-container-agent/internal/state"
+	"github.com/RestlessDev/simple-container-agent/internal/sys"
+	"github.com/RestlessDev/simple-container-agent/internal/version"
+	"github.com/RestlessDev/simple-container-agent/internal/webhooks"
+	"github.com/RestlessDev/simple-container-agent/internal/wireguard"
+	"github.com/RestlessDev/simple-container-agent/pkg/apitypes"
+)
+
+// NewProduction builds the fully wired agent from the config (task 38).
+// Every component is constructed here; the App itself only depends on
+// the narrow interfaces of app.go.
+func NewProduction(cfg config.Config, log *slog.Logger) (*App, error) {
+	clk := sys.RealClock{}
+	rnd := rand.Reader
+	ctx := context.Background()
+
+	// State DB (migrations) and identity.
+	st, err := state.Open(ctx, filepath.Join(cfg.Agent.DataDir, "state.db"), clk)
+	if err != nil {
+		return nil, fmt.Errorf("app: open state db: %w", err)
+	}
+	ident, _, err := identity.LoadOrCreate(filepath.Join(cfg.Agent.DataDir, "keys"), rnd, clk)
+	if err != nil {
+		_ = st.Close()
+		return nil, fmt.Errorf("app: load identity: %w", err)
+	}
+	reg := register.NewIdentityStore(st)
+
+	// Podman.
+	pod := podmanhttp.New(podmanhttp.Config{Socket: cfg.Podman.Socket})
+
+	// At-rest box and sealer.
+	boxKey, err := atrest.LoadOrCreateKey(filepath.Join(cfg.Agent.DataDir, "atrest.key"), rnd)
+	if err != nil {
+		_ = st.Close()
+		return nil, fmt.Errorf("app: at-rest key: %w", err)
+	}
+	box := atrest.NewBox(boxKey)
+
+	// Ops, ports, capacity.
+	opsSvc := &ops.Service{Store: st, Clock: clk, Rand: rnd}
+	alloc := ports.New(st, ports.DefaultRange(), cfg.Policy().ReservedPorts,
+		ports.RealProbe{}, mathrand.New(mathrand.NewSource(0)))
+	hi := newHostInfo(cfg)
+	ledger := capacity.New(st, hi.Host(), capacityCfg(cfg), hi)
+
+	// Quota.
+	quotaMgr := quota.NewXFS(&sys.ExecRunner{}, st, cfg.Quota.MountPoint, cfg.Quota.ProjectIDBase)
+
+	// Events bus.
+	bus := events.NewBus(st, clk)
+
+	// Sign keyset and TLS pin set from the registration.
+	keys := sign.NewKeySet()
+	pins := fleet.NewPinSet(nil)
+	loadCPKeys(ctx, reg, keys, pins)
+
+	// WireGuard manager: empty config until the first fleet bundle
+	// reconfigures it (task 37).
+	wgMgr := wireguard.NewManager(&sys.ExecRunner{}, clk, net.DefaultResolver,
+		wireguard.Config{Interface: cfg.Wireguard.Interface}, log)
+
+	// Firewall applier; Groups is wired after the fleet manager exists
+	// (the fleet manager implements firewall.GroupSource).
+	fw := &firewall.Applier{Run: &sys.ExecRunner{}, Store: st, Podman: pod, Cfg: cfg}
+
+	// Fleet config manager with the runtime callbacks.
+	hbInterval := register.DefaultHeartbeatInterval
+	var metricsURL *string
+	fleetMgr := fleet.NewManager(&fleet.Manager{
+		Store:    fleet.NewStore(st),
+		Keys:     keys,
+		Pins:     pins,
+		WG:       wgMgr,
+		Firewall: fw,
+		Events:   bus,
+		Clock:    clk,
+		Log:      log,
+		Local: fleet.LocalConfig{
+			AllowBroadCIDRs: cfg.Firewall.AllowBroadCIDRs,
+			AllowDirect:     cfg.Wireguard.AllowDirect,
+			FeatureFlags:    map[string]bool{"exec": cfg.Features.Exec},
+			WGInterface:     cfg.Wireguard.Interface,
+			WGListenPort:    cfg.Wireguard.ListenPort,
+		},
+		Resolver:            net.DefaultResolver,
+		Identity:            reg,
+		WGKey:               func() [32]byte { return ident.WGPriv },
+		OnHeartbeatInterval: func(d time.Duration) { hbInterval = d },
+		OnWebhookURL: func(u string) {
+			if u == "" {
+				return
+			}
+			if err := st.SetWebhookConfig(ctx, state.WebhookConfig{URL: u, Events: []string{"*"}}); err != nil {
+				log.Warn("fleet config: store webhook url", "err", err)
+			}
+		},
+		OnMetricsURL: func(u *string) { metricsURL = u },
+	})
+	fw.Groups = fleetMgr
+
+	// Engine.
+	eng := engine.New(engine.Deps{
+		Store: st, Podman: pod, Ops: opsSvc, Ports: alloc, Cap: ledger,
+		Sealer: identitySealer{encPriv: ident.EncPriv}, AtRest: box,
+		Clock: clk, Rand: rnd, Cfg: cfg, Quota: quotaMgr, Firewall: fw,
+		Log: log,
+	})
+
+	// Reconciler.
+	rec := reconcile.New(reconcile.Deps{
+		Store: st, Podman: pod, Engine: eng, Quota: quotaMgr,
+		Firewall: fw, Clock: clk, Cfg: cfg, Log: log,
+	})
+
+	// Metrics collectors (tasks 32, 33).
+	hostStore := host.NewStore(st)
+	hostCol := host.NewCollector(realFS{}, clk, hostStore, host.Options{
+		Interval: time.Duration(cfg.Metrics.SampleInterval),
+		DataDir:  cfg.Agent.DataDir,
+		Log:      log,
+	})
+	contStore := container.NewStore(st)
+	contHub := container.NewHub(64)
+	contCol := container.NewCollector(container.CollectorDeps{
+		Podman:      pod,
+		Quota:       quotaMgr,
+		DiskLimit:   diskLimitSource{st: st},
+		Deployments: deploymentSource{st: st},
+		Store:       contStore,
+		Clock:       clk,
+		Log:         log,
+	})
+
+	// Webhook sender (task 35).
+	client := cpclient.NewHTTPClient("")
+	agentID := ""
+	if rec, ok, err := reg.Get(ctx); err == nil && ok {
+		agentID = rec.AgentID
+	}
+	sender := webhooks.NewSender(st, bus, clk, rnd, log, agentID,
+		ident.SignPriv, client)
+
+	// Registration signer, heartbeat and config puller (task 36).
+	signer := &register.Signer{Priv: ident.SignPriv, ID: agentID, Clk: clk, Rnd: rnd}
+	puller := &register.ConfigPuller{
+		HTTP:      client,
+		Signer:    signer,
+		Store:     reg,
+		Applier:   fleetMgr,
+		Clock:     clk,
+		Log:       log,
+		Interval:  func() time.Duration { return hbInterval },
+		ETagStore: register.NewKVETagStore(st),
+	}
+	heart := &register.Heartbeater{
+		HTTP:     client,
+		Signer:   signer,
+		Store:    reg,
+		Clock:    clk,
+		Log:      log,
+		State:    heartbeatState(st, ledger, wgMgr, fleetMgr),
+		Interval: func() time.Duration { return hbInterval },
+		OnNewGen: func(ctx context.Context) { _ = puller.PullNow(ctx) },
+	}
+
+	// Metrics pusher (task 33).
+	pusher := &push.Pusher{
+		HTTP:        client,
+		Signer:      signer,
+		Clock:       clk,
+		Log:         log,
+		Host:        hostLatest(hostCol),
+		Deployments: contCol.All,
+		MetricsURL:  func() *string { return metricsURL },
+	}
+
+	// API server and routes.
+	level := new(slog.LevelVar)
+	level.Set(parseLevelOr(cfg.LogLevel))
+	audit, err := apiserver.NewFileAuditSink(filepath.Join(cfg.Agent.DataDir, "audit.log"), 10<<20, 3, clk)
+	if err != nil {
+		_ = st.Close()
+		return nil, fmt.Errorf("app: audit sink: %w", err)
+	}
+	srv := apiserver.New(apiserver.Options{
+		Cert:    ident.TLS,
+		Keys:    keys,
+		Logger:  log,
+		Clock:   clk,
+		Version: version.String(),
+		Rnd:     rnd,
+		Nonces:  sign.NewNonceCache(clk, sign.DefaultWindow, 4096),
+		Idem:    st,
+		Audit:   audit,
+		Ops:     opsSvc,
+	})
+	registerRoutes(srv, registerDeps{
+		st: st, ident: ident, reg: reg, pod: pod, eng: eng, rec: rec,
+		ledger: ledger, wg: wgMgr, bus: bus, sender: sender, fleet: fleetMgr,
+		hostStore: hostStore, contStore: contStore, contHub: contHub,
+		hostCol: hostCol, contCol: contCol, pusher: pusher, hi: hi,
+		cfg: cfg, clk: clk, log: log, ops: opsSvc, keys: keys, fw: fw,
+	})
+
+	// The app's fleet adapter applies the persisted last-good bundle.
+	fleetAdapter := fleetAdapter{m: fleetMgr}
+
+	return New(Deps{
+		Cfg:         cfg,
+		Log:         log,
+		Clock:       clk,
+		Rnd:         rnd,
+		Store:       st,
+		Identity:    ident,
+		Reg:         reg,
+		IDSource:    identity.RealIDSource{},
+		Podman:      pod,
+		Fleet:       fleetAdapter,
+		Firewall:    fw,
+		WG:          wgMgr,
+		Quota:       quotaMgr,
+		Engine:      eng,
+		Reconciler:  rec,
+		HostMetrics: hostCol,
+		ContMetrics: contCol,
+		Bus:         bus,
+		Webhooks:    sender,
+		Heartbeat:   heart,
+		ConfigPull:  puller,
+		MetricsPush: pusher,
+		Server:      srv,
+		Level:       level,
+		DirectMode:  cfg.Wireguard.AllowDirect,
+		Runner:      &sys.ExecRunner{},
+		Disk:        hi,
+	}), nil
+}
+
+// registerDeps carries everything the route registration needs.
+type registerDeps struct {
+	st        *state.Store
+	ident     *identity.Identity
+	reg       *register.IdentityStore
+	pod       podman.Client
+	eng       *engine.Engine
+	rec       *reconcile.Reconciler
+	ledger    *capacity.Ledger
+	wg        *wireguard.Manager
+	bus       *events.Bus
+	sender    *webhooks.Sender
+	fleet     *fleet.Manager
+	hostStore *host.Store
+	contStore *container.Store
+	contHub   *container.Hub
+	hostCol   *host.Collector
+	contCol   *container.Collector
+	pusher    *push.Pusher
+	hi        *hostInfo
+	cfg       config.Config
+	clk       sys.Clock
+	log       *slog.Logger
+	ops       *ops.Service
+	keys      *sign.KeySet
+	fw        *firewall.Applier
+}
+
+// registerRoutes wires every API package onto the server.
+func registerRoutes(s *apiserver.Server, d registerDeps) {
+	agentapi.Register(s, agentapi.Deps{
+		State:        d.st,
+		Identity:     identityInfo{ident: d.ident, reg: d.reg, hi: d.hi, fleet: d.fleet},
+		Capacity:     capacitySource{ledger: d.ledger},
+		WG:           wgStatus{wg: d.wg, direct: d.cfg.Wireguard.AllowDirect},
+		Health:       healthSource{st: d.st, pod: d.pod, wg: d.wg, fleet: d.fleet, ledger: d.ledger, clk: d.clk},
+		Logs:         agentLogs{path: filepath.Join(d.cfg.Agent.DataDir, "agent.log")},
+		Rotator:      keyRotator{ident: d.ident, clk: d.clk},
+		Decommission: &Decommissioner{Store: d.st, Engine: d.eng, Podman: d.pod, Firewall: d.fw, WG: d.wg, Identity: d.ident, Reg: d.reg, Ops: d.ops, DataDir: d.cfg.Agent.DataDir, Log: d.log},
+		Features:     featureSource{cfg: d.cfg},
+		Clock:        d.clk,
+		Version:      version.String(),
+		Log:          d.log,
+	})
+	deployments.Register(s, deployments.Deps{
+		Engine: d.eng, Lifecycle: d.eng,
+		State: deploymentState{st: d.st, pod: d.pod, clk: d.clk},
+		Ops:   d.ops,
+		// Restore is nil until task 45 (the routes answer 503 not_ready).
+		Restore:   nil,
+		Hostnames: hostnameIndex{st: d.st},
+		Features:  featureSource{cfg: d.cfg},
+		Clock:     d.clk,
+		Log:       d.log,
+	})
+	logsapi.Register(s, logsapi.Deps{Podman: d.pod, State: d.st, Clock: d.clk, Log: d.log})
+	eventsapi.Register(s, eventsapi.Deps{Bus: d.bus, State: d.st, Clock: d.clk, Log: d.log})
+	metricsapi.Register(s, metricsapi.Deps{
+		Latest:              d.hostCol.Latest,
+		Range:               d.hostStore.Range,
+		Clock:               d.clk,
+		Log:                 d.log,
+		DeploymentLatest:    d.contCol.All,
+		DeploymentLatestOne: d.contCol.Latest,
+		DeploymentRange:     d.contStore.Range,
+		DeploymentExists:    deploymentExists{d.st}.Exists,
+		Subscribe:           d.contHub.Subscribe,
+		Unsubscribe:         d.contHub.Unsubscribe,
+	})
+	fleetapi.Register(s, fleetapi.Deps{
+		Apply:            d.fleet.Apply,
+		ApplyNetworkOnly: d.fleet.ApplyNetworkOnly,
+		Log:              d.log,
+	})
+}
+
+// deploymentExists reports whether a deployment exists (404 check).
+type deploymentExists struct{ st *state.Store }
+
+func (e deploymentExists) Exists(ctx context.Context, depID string) (bool, error) {
+	_, err := e.st.GetDeployment(ctx, depID)
+	if err == nil {
+		return true, nil
+	}
+	if err == state.ErrNotFound {
+		return false, nil
+	}
+	return false, err
+}
+
+// fleetAdapter adapts *fleet.Manager to the app's FleetConfig
+// interface: apply the persisted last-good bundle at startup.
+type fleetAdapter struct{ m *fleet.Manager }
+
+// ApplyStored applies the stored bundle, or no-ops when none is
+// stored (empty groups, default deny).
+func (a fleetAdapter) ApplyStored(ctx context.Context) error {
+	raw, ok, err := a.m.Store.Bundle(ctx)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return nil
+	}
+	_, _, err = a.m.Apply(ctx, raw, "startup")
+	return err
+}
+
+// loadCPKeys loads the registration's CP keys and TLS pins into the
+// keyset and pin set (guide §18.3 rotation).
+func loadCPKeys(ctx context.Context, reg *register.IdentityStore, keys *sign.KeySet, pins *fleet.PinSet) {
+	rec, ok, err := reg.Get(ctx)
+	if err != nil || !ok {
+		return
+	}
+	var pinned []sign.PinnedKey
+	for _, k := range rec.CPKeys {
+		pub, err := base64.StdEncoding.DecodeString(k.Ed25519)
+		if err != nil {
+			continue
+		}
+		role, err := sign.ParseRole(k.Role)
+		if err != nil {
+			continue
+		}
+		pinned = append(pinned, sign.PinnedKey{ID: k.ID, Pub: pub, Role: role})
+	}
+	if len(pinned) > 0 {
+		keys.Replace(pinned)
+	}
+	if len(rec.TLSClientSPKI) > 0 {
+		pins.Replace(rec.TLSClientSPKI)
+	}
+}
+
+// identitySealer opens sealed values with the agent's encryption key.
+type identitySealer struct{ encPriv []byte }
+
+func (s identitySealer) Open(sv apitypes.SealedValue, aad []byte) ([]byte, error) {
+	return seal.Open(s.encPriv, sv, aad)
+}
+
+// identityInfo implements agentapi.IdentityInfo.
+type identityInfo struct {
+	ident *identity.Identity
+	reg   *register.IdentityStore
+	hi    *hostInfo
+	fleet *fleet.Manager
+}
+
+func (i identityInfo) AgentID() string {
+	rec, ok, err := i.reg.Get(context.Background())
+	if err != nil || !ok {
+		return ""
+	}
+	return rec.AgentID
+}
+
+func (i identityInfo) PublicKeys() apitypes.PublicKeys {
+	return apitypes.PublicKeys{
+		Sign:    base64.StdEncoding.EncodeToString(i.ident.SignPub),
+		Enc:     base64.StdEncoding.EncodeToString(i.ident.EncPub),
+		WG:      base64.StdEncoding.EncodeToString(i.ident.WGPub[:]),
+		TLSSPKI: i.ident.CertPin,
+	}
+}
+
+func (i identityInfo) Labels() map[string]string { return nil }
+
+func (i identityInfo) Tunnel() apitypes.TunnelInfo {
+	rec, ok, err := i.reg.Get(context.Background())
+	if err != nil || !ok {
+		return apitypes.TunnelInfo{Mode: "direct"}
+	}
+	return apitypes.TunnelInfo{Mode: rec.TunnelMode, IP: rec.TunnelIP}
+}
+
+func (i identityInfo) Host() apitypes.HostFacts {
+	f, err := i.hi.Facts(context.Background())
+	if err != nil {
+		return apitypes.HostFacts{}
+	}
+	return f
+}
+
+func (i identityInfo) AppliedGeneration() int64 {
+	gen, err := i.fleet.Store.Generation(context.Background())
+	if err != nil {
+		return 0
+	}
+	return gen
+}
+
+func (i identityInfo) StartedAt() time.Time {
+	rec, ok, err := i.reg.Get(context.Background())
+	if err != nil || !ok {
+		return time.Time{}
+	}
+	return rec.RegisteredAt
+}
+
+// capacitySource implements agentapi.CapacitySource.
+type capacitySource struct{ ledger *capacity.Ledger }
+
+func (c capacitySource) Snapshot(ctx context.Context) (capacity.Snapshot, error) {
+	return c.ledger.Snapshot(ctx)
+}
+
+// wgStatus implements agentapi.WGStatus; direct mode reports not_found.
+type wgStatus struct {
+	wg     *wireguard.Manager
+	direct bool
+}
+
+func (w wgStatus) Status(ctx context.Context) (wireguard.Status, error) {
+	if w.direct {
+		return wireguard.Status{}, fmt.Errorf("wireguard: not available in direct mode")
+	}
+	return w.wg.Status(ctx)
+}
+
+// healthSource implements agentapi.HealthSource (guide §10.2).
+type healthSource struct {
+	st     *state.Store
+	pod    podman.Client
+	wg     *wireguard.Manager
+	fleet  *fleet.Manager
+	ledger *capacity.Ledger
+	clk    sys.Clock
+}
+
+func (h healthSource) Health(ctx context.Context) apitypes.Health {
+	checks := map[string]apitypes.HealthCheck{}
+	var reasons []string
+	status := "ok"
+
+	if err := h.pod.Ping(ctx); err != nil {
+		checks["podman"] = apitypes.HealthCheck{OK: false}
+		reasons = append(reasons, "podman unreachable")
+		status = "failing"
+	} else {
+		checks["podman"] = apitypes.HealthCheck{OK: true}
+	}
+
+	if st, err := h.wg.Status(ctx); err == nil {
+		hs := lastHandshake(st)
+		ok := !hs.IsZero() && h.clk.Now().Sub(hs) < 3*time.Minute
+		checks["wireguard"] = apitypes.HealthCheck{OK: ok, LastHandshake: &hs}
+		if !ok {
+			reasons = append(reasons, "tunnel handshake stale")
+			status = "degraded"
+		}
+	}
+
+	if gen, err := h.fleet.Store.Generation(ctx); err == nil {
+		checks["fleet_config"] = apitypes.HealthCheck{OK: true, AppliedGeneration: &gen}
+	}
+
+	if p, err := h.ledger.DiskPressure(ctx); err == nil && p != capacity.PressureNone {
+		checks["disk"] = apitypes.HealthCheck{OK: false}
+		reasons = append(reasons, "disk pressure")
+		status = "degraded"
+	} else if err == nil {
+		checks["disk"] = apitypes.HealthCheck{OK: true}
+	}
+
+	return apitypes.Health{Status: status, Checks: checks, DegradedReasons: reasons}
+}
+
+// agentLogs implements agentapi.AgentLogs: the agent's own log file.
+type agentLogs struct{ path string }
+
+func (a agentLogs) Logs(ctx context.Context, id string, o podman.LogOptions) (<-chan podman.LogLine, error) {
+	ch := make(chan podman.LogLine, 16)
+	f, err := os.Open(a.path)
+	if err != nil {
+		close(ch)
+		return ch, err
+	}
+	go func() {
+		defer f.Close()
+		defer close(ch)
+		sc := bufio.NewScanner(f)
+		for sc.Scan() {
+			select {
+			case <-ctx.Done():
+				return
+			case ch <- podman.LogLine{Stream: "stdout", Text: sc.Text()}:
+			}
+		}
+	}()
+	return ch, nil
+}
+
+// keyRotator implements agentapi.KeyRotator.
+type keyRotator struct {
+	ident *identity.Identity
+	clk   sys.Clock
+}
+
+func (k keyRotator) Rotate(ctx context.Context) (apitypes.RotateKeyResponse, func(), error) {
+	resp, err := k.ident.Rotate(ctx, rand.Reader, k.clk)
+	if err != nil {
+		return apitypes.RotateKeyResponse{}, nil, err
+	}
+	return resp, func() { _ = k.ident.NextTLSConfig() }, nil
+}
+
+// featureSource implements agentapi.FeatureSource.
+type featureSource struct{ cfg config.Config }
+
+func (f featureSource) Exec() bool { return f.cfg.Features.Exec }
+
+func (f featureSource) Features() []string {
+	if f.cfg.Features.Exec {
+		return []string{"exec"}
+	}
+	return nil
+}
+
+func (f featureSource) Capabilities() map[string]bool {
+	return map[string]bool{
+		"compose": true, "wireguard": !f.cfg.Wireguard.AllowDirect,
+		"disk_quota": true, "backup": true, "cgroup_v2": true, "exec": f.cfg.Features.Exec,
+	}
+}
+
+// deploymentSource lists deployment ids for the container metrics
+// collector (task 33).
+type deploymentSource struct{ st *state.Store }
+
+func (s deploymentSource) ListDeploymentIDs(ctx context.Context) ([]string, error) {
+	deps, err := s.st.ListDeployments(ctx, state.DeploymentFilter{})
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(deps))
+	for _, d := range deps {
+		ids = append(ids, d.ID)
+	}
+	return ids, nil
+}
+
+// diskLimitSource reads a deployment's disk_quota_bytes (0 = none).
+type diskLimitSource struct{ st *state.Store }
+
+func (s diskLimitSource) DiskLimit(ctx context.Context, depID string) (int64, error) {
+	dep, err := s.st.GetDeployment(ctx, depID)
+	if err != nil {
+		return 0, err
+	}
+	var spec apitypes.DeploymentRequest
+	if err := json.Unmarshal(dep.SpecJSON, &spec); err != nil {
+		return 0, err
+	}
+	if spec.Resources != nil && spec.Resources.DiskQuotaBytes != nil {
+		return *spec.Resources.DiskQuotaBytes, nil
+	}
+	return 0, nil
+}
+
+// heartbeatState builds the Heartbeater.State function (task 36).
+func heartbeatState(st *state.Store, ledger *capacity.Ledger, wg *wireguard.Manager, fleet *fleet.Manager) func() register.HeartbeatState {
+	return func() register.HeartbeatState {
+		ctx := context.Background()
+		gen, _ := fleet.Store.Generation(ctx)
+		deps, _ := st.ListDeployments(ctx, state.DeploymentFilter{})
+		hs := register.HeartbeatState{
+			Version:           version.String(),
+			AppliedGeneration: gen,
+			Deployments:       apitypes.HeartbeatDeployments{Total: len(deps)},
+		}
+		if snap, err := ledger.Snapshot(ctx); err == nil {
+			hs.Capacity = apitypes.HeartbeatCapacity{
+				MemoryFreeBytes:   snap.Free.MemoryBytes,
+				CPUFreeMillicores: snap.Free.CPUMillicores,
+				DiskFreeBytes:     snap.Free.DiskBytes,
+				PortsFree:         snap.Free.Ports,
+			}
+		}
+		if st, err := wg.Status(ctx); err == nil {
+			if hsTime := lastHandshake(st); !hsTime.IsZero() {
+				hsCopy := hsTime
+				hs.LastHandshake = &hsCopy
+			}
+		}
+		return hs
+	}
+}
+
+// lastHandshake returns the most recent handshake across the peers.
+func lastHandshake(st wireguard.Status) time.Time {
+	var latest time.Time
+	for _, p := range st.Peers {
+		if p.LastHandshake.After(latest) {
+			latest = p.LastHandshake
+		}
+	}
+	return latest
+}
+
+// capacityCfg builds the capacity ledger config from the agent config.
+func capacityCfg(c config.Config) capacity.Config {
+	return capacity.Config{
+		ReserveMemoryBytes:   int64(c.Limits.ReserveMemory),
+		ReserveDiskPercent:   int64(c.Disk.LowFreePercent),
+		ReserveCPUMillicores: int64(c.Limits.ReserveCPUMillicores),
+		OvercommitCPU:        c.Limits.Overcommit.CPU,
+		OvercommitMemory:     c.Limits.Overcommit.Memory,
+		OvercommitDisk:       c.Limits.Overcommit.Disk,
+		MaxDeployments:       c.Limits.MaxDeployments,
+		DefaultMemoryBytes:   int64(c.Defaults.ServiceMemory),
+		DiskLowPercent:       float64(c.Disk.LowFreePercent),
+		DiskCriticalPercent:  float64(c.Disk.CriticalFreePercent),
+	}
+}
+
+// parseLevelOr parses a level name, defaulting to info.
+func parseLevelOr(s string) slog.Level {
+	lvl, err := parseLevel(s)
+	if err != nil {
+		return slog.LevelInfo
+	}
+	return lvl
+}
+
+// versionString returns the build version line.
+func versionString() string {
+	return version.String()
+}
+
+// hostInfo reads the host facts (guide §5.3, §10.1) from /proc and
+// statfs. It implements register.FactsSource, the capacity Host and
+// DiskProbe sources, and the agentapi IdentityInfo.Host.
+type hostInfo struct {
+	cfg config.Config
+	fs  realFS
+}
+
+func newHostInfo(cfg config.Config) *hostInfo {
+	return &hostInfo{cfg: cfg, fs: realFS{}}
+}
+
+// Facts reads the host facts.
+func (h *hostInfo) Facts(ctx context.Context) (apitypes.HostFacts, error) {
+	hostname, _ := os.Hostname()
+	mem := readMemTotalBytes(h.fs)
+	disk := h.diskBytes()
+	return apitypes.HostFacts{
+		Hostname:     hostname,
+		CPUCount:     runtime.NumCPU(),
+		MemoryBytes:  mem,
+		DiskBytes:    disk,
+		OS:           runtime.GOOS,
+		Kernel:       kernelVersion(),
+		Arch:         runtime.GOARCH,
+		Capabilities: map[string]bool{"compose": true, "wireguard": !h.cfg.Wireguard.AllowDirect, "disk_quota": true, "backup": true, "cgroup_v2": true, "exec": h.cfg.Features.Exec},
+	}, nil
+}
+
+// Host returns the capacity host block.
+func (h *hostInfo) Host() capacity.Host {
+	f, _ := h.Facts(context.Background())
+	return capacity.Host{
+		MemoryBytes: f.MemoryBytes,
+		DiskBytes:   f.DiskBytes,
+		CPUs:        f.CPUCount,
+		PortsTotal:  ports.DefaultRange().Hi - ports.DefaultRange().Lo + 1,
+	}
+}
+
+// FreePercent implements capacity.DiskProbe via statfs.
+func (h *hostInfo) FreePercent(ctx context.Context) (float64, error) {
+	st, err := h.fs.Statfs(h.cfg.Agent.DataDir)
+	if err != nil {
+		return 0, err
+	}
+	if st.Blocks == 0 {
+		return 0, nil
+	}
+	return float64(st.Bfree) / float64(st.Blocks) * 100, nil
+}
+
+func (h *hostInfo) diskBytes() int64 {
+	st, err := h.fs.Statfs(h.cfg.Agent.DataDir)
+	if err != nil {
+		return 0
+	}
+	return int64(st.Blocks) * int64(st.Bsize)
+}
+
+// readMemTotalBytes reads MemTotal from /proc/meminfo.
+func readMemTotalBytes(fs realFS) int64 {
+	b, err := fs.ReadFile("/proc/meminfo")
+	if err != nil {
+		return 0
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		if strings.HasPrefix(line, "MemTotal:") {
+			fields := strings.Fields(line)
+			if len(fields) >= 2 {
+				var kb int64
+				if _, err := fmt.Sscanf(fields[1], "%d", &kb); err == nil {
+					return kb * 1024
+				}
+			}
+		}
+	}
+	return 0
+}
+
+// kernelVersion reads the kernel release from /proc/sys/kernel/osrelease.
+func kernelVersion() string {
+	b, err := os.ReadFile("/proc/sys/kernel/osrelease")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
+}
+
+// realFS reads /proc and calls statfs(2): the host metrics collector's
+// file surface (the host package's realFS is unexported).
+type realFS struct{}
+
+// ReadFile reads a file (e.g. /proc/stat).
+func (realFS) ReadFile(name string) ([]byte, error) { return os.ReadFile(name) }
+
+// Statfs calls statfs(2) on path.
+func (realFS) Statfs(path string) (host.Statfs, error) {
+	var st syscall.Statfs_t
+	if err := syscall.Statfs(path, &st); err != nil {
+		return host.Statfs{}, err
+	}
+	return host.Statfs{
+		Blocks: st.Blocks,
+		Bfree:  st.Bfree,
+		Bsize:  st.Bsize,
+		Files:  st.Files,
+		Ffree:  st.Ffree,
+	}, nil
+}
+
+// hostLatest adapts the host collector's Latest to the pusher's
+// (sample, ok) shape.
+func hostLatest(c *host.Collector) func() (apitypes.HostSample, bool) {
+	return func() (apitypes.HostSample, bool) {
+		s := c.Latest()
+		return s, !s.Time.IsZero()
+	}
+}

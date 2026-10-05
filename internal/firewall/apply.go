@@ -88,6 +88,26 @@ func (a *Applier) Current(ctx context.Context) (string, error) {
 	return string(res.Stdout), nil
 }
 
+// Remove deletes the inet scagent table (decommission, guide §10.8).
+// A missing table is not an error.
+func (a *Applier) Remove(ctx context.Context) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	res, err := a.Run.Run(ctx, sys.Cmd{Name: "nft", Args: []string{"delete", "table", "inet", "scagent"}})
+	if err != nil {
+		if errors.Is(err, exec.ErrNotFound) {
+			return apierr.NewCode(apierr.Internal, "nft_missing")
+		}
+		return err
+	}
+	if res.ExitCode != 0 && !bytes.Contains(res.Stderr, []byte("No such file or directory")) {
+		return fmt.Errorf("nft delete table: exit %d: %s", res.ExitCode, strings.TrimSpace(string(res.Stderr)))
+	}
+	a.applied = false
+	a.lastHash = [sha256.Size]byte{}
+	return nil
+}
+
 // runNft runs nft with the ruleset on stdin and fails on a non-zero
 // exit, including nft's stderr in the error.
 func (a *Applier) runNft(ctx context.Context, args []string, rules []byte) error {

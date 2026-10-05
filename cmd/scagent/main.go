@@ -1,15 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Command scagent is the simple-container-agent daemon. This initial
-// scaffold only implements the "version" subcommand; task 38 replaces it
-// with the full agent wiring.
+// Command scagent is the simple-container-agent daemon (task 38):
+// run, register, doctor, version and config check.
 package main
 
 import (
 	"fmt"
 	"os"
-
-	"github.com/RestlessDev/simple-container-agent/internal/version"
 )
 
 func main() {
@@ -17,10 +14,16 @@ func main() {
 		usage()
 	}
 	switch os.Args[1] {
-	case "version":
-		fmt.Printf("scagent %s\n", version.String())
+	case "run":
+		os.Exit(runCmd(os.Args[2:]))
 	case "register":
 		os.Exit(registerCmd(os.Args[2:]))
+	case "doctor":
+		os.Exit(doctorCmd(os.Args[2:]))
+	case "version":
+		os.Exit(versionCmd(os.Args[2:]))
+	case "config":
+		os.Exit(configCmd(os.Args[2:]))
 	default:
 		usage()
 	}
@@ -28,6 +31,6 @@ func main() {
 
 func usage() {
 	fmt.Fprintln(os.Stderr, "usage: scagent <command>")
-	fmt.Fprintln(os.Stderr, "commands: version")
+	fmt.Fprintln(os.Stderr, "commands: run, register, doctor, version, config check")
 	os.Exit(2)
 }

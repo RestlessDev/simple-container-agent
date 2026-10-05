@@ -65,3 +65,8 @@ func (s *IdentityStore) CheckHost(ctx context.Context, src identity.IDSource) er
 	}
 	return nil
 }
+
+// Delete removes the registration row (decommission, guide §10.8).
+func (s *IdentityStore) Delete(ctx context.Context) error {
+	return s.st.DeleteIdentity(ctx)
+}
