@@ -6,9 +6,9 @@ import (
 	"context"
 	"sync"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/state"
-	"github.com/RestlessDev/simple-container-agent/code/internal/sys"
-	"github.com/RestlessDev/simple-container-agent/code/pkg/apitypes"
+	"github.com/RestlessDev/simple-container-agent/internal/state"
+	"github.com/RestlessDev/simple-container-agent/internal/sys"
+	"github.com/RestlessDev/simple-container-agent/pkg/apitypes"
 )
 
 // subBuffer is the per-subscriber buffer; a subscriber that cannot keep

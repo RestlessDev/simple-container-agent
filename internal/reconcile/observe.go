@@ -7,10 +7,10 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/compose"
-	"github.com/RestlessDev/simple-container-agent/code/internal/compose/translate"
-	"github.com/RestlessDev/simple-container-agent/code/internal/state"
-	"github.com/RestlessDev/simple-container-agent/code/pkg/apitypes"
+	"github.com/RestlessDev/simple-container-agent/internal/compose"
+	"github.com/RestlessDev/simple-container-agent/internal/compose/translate"
+	"github.com/RestlessDev/simple-container-agent/internal/state"
+	"github.com/RestlessDev/simple-container-agent/pkg/apitypes"
 )
 
 // observe loads the desired state from SQLite and the observed state

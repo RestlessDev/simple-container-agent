@@ -14,13 +14,13 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/apierr"
-	"github.com/RestlessDev/simple-container-agent/code/internal/apiserver"
-	"github.com/RestlessDev/simple-container-agent/code/internal/logs"
-	"github.com/RestlessDev/simple-container-agent/code/internal/podman"
-	"github.com/RestlessDev/simple-container-agent/code/internal/state"
-	"github.com/RestlessDev/simple-container-agent/code/internal/sys"
-	"github.com/RestlessDev/simple-container-agent/code/pkg/apitypes"
+	"github.com/RestlessDev/simple-container-agent/internal/apierr"
+	"github.com/RestlessDev/simple-container-agent/internal/apiserver"
+	"github.com/RestlessDev/simple-container-agent/internal/logs"
+	"github.com/RestlessDev/simple-container-agent/internal/podman"
+	"github.com/RestlessDev/simple-container-agent/internal/state"
+	"github.com/RestlessDev/simple-container-agent/internal/sys"
+	"github.com/RestlessDev/simple-container-agent/pkg/apitypes"
 )
 
 // maxFollowDuration caps a follow stream; the client reconnects with

@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/sys"
+	"github.com/RestlessDev/simple-container-agent/internal/sys"
 )
 
 // AuditEntry is one audit record: a state-changing request and its

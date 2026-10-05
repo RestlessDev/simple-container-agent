@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/crypto/sign"
-	"github.com/RestlessDev/simple-container-agent/code/internal/sys"
-	"github.com/RestlessDev/simple-container-agent/code/internal/testutil"
+	"github.com/RestlessDev/simple-container-agent/internal/crypto/sign"
+	"github.com/RestlessDev/simple-container-agent/internal/sys"
+	"github.com/RestlessDev/simple-container-agent/internal/testutil"
 )
 
 // auditServer builds a Server with an audit sink and a signed request

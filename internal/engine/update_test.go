@@ -9,10 +9,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/apierr"
-	"github.com/RestlessDev/simple-container-agent/code/internal/ports"
-	"github.com/RestlessDev/simple-container-agent/code/internal/state"
-	"github.com/RestlessDev/simple-container-agent/code/pkg/apitypes"
+	"github.com/RestlessDev/simple-container-agent/internal/apierr"
+	"github.com/RestlessDev/simple-container-agent/internal/ports"
+	"github.com/RestlessDev/simple-container-agent/internal/state"
+	"github.com/RestlessDev/simple-container-agent/pkg/apitypes"
 )
 
 // envReq is happyReq over a compose that interpolates APP_ENV into

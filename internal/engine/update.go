@@ -10,13 +10,13 @@ import (
 	"maps"
 	"strings"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/apierr"
-	"github.com/RestlessDev/simple-container-agent/code/internal/compose"
-	"github.com/RestlessDev/simple-container-agent/code/internal/compose/translate"
-	"github.com/RestlessDev/simple-container-agent/code/internal/podman"
-	"github.com/RestlessDev/simple-container-agent/code/internal/ports"
-	"github.com/RestlessDev/simple-container-agent/code/internal/state"
-	"github.com/RestlessDev/simple-container-agent/code/pkg/apitypes"
+	"github.com/RestlessDev/simple-container-agent/internal/apierr"
+	"github.com/RestlessDev/simple-container-agent/internal/compose"
+	"github.com/RestlessDev/simple-container-agent/internal/compose/translate"
+	"github.com/RestlessDev/simple-container-agent/internal/podman"
+	"github.com/RestlessDev/simple-container-agent/internal/ports"
+	"github.com/RestlessDev/simple-container-agent/internal/state"
+	"github.com/RestlessDev/simple-container-agent/pkg/apitypes"
 )
 
 // Update step names (guide §9.3: step names are informative and may

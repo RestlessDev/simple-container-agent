@@ -7,7 +7,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/RestlessDev/simple-container-agent/code/pkg/apitypes"
+	"github.com/RestlessDev/simple-container-agent/pkg/apitypes"
 )
 
 // secretReq is happyReq plus a compose secret fed from the env_secret.

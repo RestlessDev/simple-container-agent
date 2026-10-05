@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/sys"
+	"github.com/RestlessDev/simple-container-agent/internal/sys"
 )
 
 // integrationMount returns the XFS data-disk mount to test against,

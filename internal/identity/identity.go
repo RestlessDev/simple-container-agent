@@ -15,9 +15,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/fsx"
-	"github.com/RestlessDev/simple-container-agent/code/internal/sys"
-	"github.com/RestlessDev/simple-container-agent/code/pkg/apitypes"
+	"github.com/RestlessDev/simple-container-agent/internal/fsx"
+	"github.com/RestlessDev/simple-container-agent/internal/sys"
+	"github.com/RestlessDev/simple-container-agent/pkg/apitypes"
 )
 
 // Identity is everything that makes an agent this agent: four independent

@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/apierr"
-	"github.com/RestlessDev/simple-container-agent/code/pkg/apitypes"
+	"github.com/RestlessDev/simple-container-agent/internal/apierr"
+	"github.com/RestlessDev/simple-container-agent/pkg/apitypes"
 )
 
 func TestRespond_WriteErrorHidesInternalCause(t *testing.T) {

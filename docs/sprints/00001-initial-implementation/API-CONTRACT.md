@@ -1,8 +1,8 @@
-# API contract: `docs/spec/api-documentation.md` is the wire contract
+# API contract: the API guide (`simple-container-agent-docs/spec/api-documentation.md`) is the wire contract
 
 **Status: binding for every task in this sprint.**
 
-`docs/spec/api-documentation.md` (the "API guide") defines everything that crosses a process boundary: the agent's `/v1` API, the agent→CP endpoints (`/api/agents/...`), setup codes, heartbeats, fleet config, webhooks, sealed values, backup manifests, error codes and event types. The specification (`docs/spec/simple-container-agent.md`) explains design intent; **where the API guide and a task file disagree, the API guide wins** and the task file is wrong.
+The API guide (`simple-container-agent-docs/spec/api-documentation.md`, the "API guide") defines everything that crosses a process boundary: the agent's `/v1` API, the agent→CP endpoints (`/api/agents/...`), setup codes, heartbeats, fleet config, webhooks, sealed values, backup manifests, error codes and event types. The specification (`simple-container-agent-docs/spec/simple-container-agent.md`) explains design intent; **where the API guide and a task file disagree, the API guide wins** and the task file is wrong.
 
 ## Rules
 

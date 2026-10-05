@@ -6,9 +6,9 @@ import (
 	"context"
 	"net/http"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/apierr"
-	"github.com/RestlessDev/simple-container-agent/code/internal/apiserver"
-	"github.com/RestlessDev/simple-container-agent/code/pkg/apitypes"
+	"github.com/RestlessDev/simple-container-agent/internal/apierr"
+	"github.com/RestlessDev/simple-container-agent/internal/apiserver"
+	"github.com/RestlessDev/simple-container-agent/pkg/apitypes"
 )
 
 // RestoreHandler is implemented by task 45 (restore/migration). This

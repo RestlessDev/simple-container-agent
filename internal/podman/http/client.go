@@ -6,7 +6,7 @@ import (
 	"context"
 	"net/http"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/podman"
+	"github.com/RestlessDev/simple-container-agent/internal/podman"
 )
 
 // Ping checks the socket is alive (GET /_ping, no version prefix).

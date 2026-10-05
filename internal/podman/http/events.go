@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/podman"
+	"github.com/RestlessDev/simple-container-agent/internal/podman"
 )
 
 // Events streams container events starting at since. The channel is

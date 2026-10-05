@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/version"
+	"github.com/RestlessDev/simple-container-agent/internal/version"
 )
 
 func main() {

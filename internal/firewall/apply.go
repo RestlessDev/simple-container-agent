@@ -14,11 +14,11 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/apierr"
-	"github.com/RestlessDev/simple-container-agent/code/internal/config"
-	"github.com/RestlessDev/simple-container-agent/code/internal/podman"
-	"github.com/RestlessDev/simple-container-agent/code/internal/state"
-	"github.com/RestlessDev/simple-container-agent/code/internal/sys"
+	"github.com/RestlessDev/simple-container-agent/internal/apierr"
+	"github.com/RestlessDev/simple-container-agent/internal/config"
+	"github.com/RestlessDev/simple-container-agent/internal/podman"
+	"github.com/RestlessDev/simple-container-agent/internal/state"
+	"github.com/RestlessDev/simple-container-agent/internal/sys"
 )
 
 // Applier builds the firewall Model, validates it with nft -c and

@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/identity"
+	"github.com/RestlessDev/simple-container-agent/internal/identity"
 )
 
 // TestGenCert_UsableForTLS: the generated certificate works in an

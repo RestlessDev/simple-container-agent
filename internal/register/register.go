@@ -22,13 +22,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/cpclient"
-	"github.com/RestlessDev/simple-container-agent/code/internal/crypto/sign"
-	"github.com/RestlessDev/simple-container-agent/code/internal/identity"
-	"github.com/RestlessDev/simple-container-agent/code/internal/state"
-	"github.com/RestlessDev/simple-container-agent/code/internal/sys"
-	"github.com/RestlessDev/simple-container-agent/code/internal/version"
-	"github.com/RestlessDev/simple-container-agent/code/pkg/apitypes"
+	"github.com/RestlessDev/simple-container-agent/internal/cpclient"
+	"github.com/RestlessDev/simple-container-agent/internal/crypto/sign"
+	"github.com/RestlessDev/simple-container-agent/internal/identity"
+	"github.com/RestlessDev/simple-container-agent/internal/state"
+	"github.com/RestlessDev/simple-container-agent/internal/sys"
+	"github.com/RestlessDev/simple-container-agent/internal/version"
+	"github.com/RestlessDev/simple-container-agent/pkg/apitypes"
 )
 
 // ConfigApplier applies a signed fleet-config bundle (task 37). The

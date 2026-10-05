@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/identity"
-	"github.com/RestlessDev/simple-container-agent/code/internal/state"
-	"github.com/RestlessDev/simple-container-agent/code/internal/sys"
-	"github.com/RestlessDev/simple-container-agent/code/internal/testutil"
+	"github.com/RestlessDev/simple-container-agent/internal/identity"
+	"github.com/RestlessDev/simple-container-agent/internal/state"
+	"github.com/RestlessDev/simple-container-agent/internal/sys"
+	"github.com/RestlessDev/simple-container-agent/internal/testutil"
 )
 
 func newConfigPuller(t *testing.T, cfgHandler func(w http.ResponseWriter, r *http.Request)) (*ConfigPuller, *sys.FakeClock, *state.Store) {

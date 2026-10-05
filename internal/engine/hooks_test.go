@@ -13,12 +13,12 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/apierr"
-	"github.com/RestlessDev/simple-container-agent/code/internal/compose"
-	"github.com/RestlessDev/simple-container-agent/code/internal/compose/translate"
-	"github.com/RestlessDev/simple-container-agent/code/internal/podman"
-	"github.com/RestlessDev/simple-container-agent/code/internal/state"
-	"github.com/RestlessDev/simple-container-agent/code/pkg/apitypes"
+	"github.com/RestlessDev/simple-container-agent/internal/apierr"
+	"github.com/RestlessDev/simple-container-agent/internal/compose"
+	"github.com/RestlessDev/simple-container-agent/internal/compose/translate"
+	"github.com/RestlessDev/simple-container-agent/internal/podman"
+	"github.com/RestlessDev/simple-container-agent/internal/state"
+	"github.com/RestlessDev/simple-container-agent/pkg/apitypes"
 )
 
 const hookScript = "#!/bin/sh\nset -e\n./migrate.sh\n"

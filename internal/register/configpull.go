@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/state"
-	"github.com/RestlessDev/simple-container-agent/code/internal/sys"
+	"github.com/RestlessDev/simple-container-agent/internal/state"
+	"github.com/RestlessDev/simple-container-agent/internal/sys"
 )
 
 // ConfigPuller fetches the signed fleet-config bundle from the CP

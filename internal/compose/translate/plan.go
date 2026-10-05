@@ -3,10 +3,10 @@
 package translate
 
 import (
-	"github.com/RestlessDev/simple-container-agent/code/internal/compose"
-	"github.com/RestlessDev/simple-container-agent/code/internal/config"
-	"github.com/RestlessDev/simple-container-agent/code/internal/podman"
-	"github.com/RestlessDev/simple-container-agent/code/internal/secret"
+	"github.com/RestlessDev/simple-container-agent/internal/compose"
+	"github.com/RestlessDev/simple-container-agent/internal/config"
+	"github.com/RestlessDev/simple-container-agent/internal/podman"
+	"github.com/RestlessDev/simple-container-agent/internal/secret"
 )
 
 // Input is everything Translate needs. Ports holds the host ports the

@@ -5,8 +5,8 @@ package engine
 import (
 	"maps"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/compose/translate"
-	"github.com/RestlessDev/simple-container-agent/code/internal/podman"
+	"github.com/RestlessDev/simple-container-agent/internal/compose/translate"
+	"github.com/RestlessDev/simple-container-agent/internal/podman"
 )
 
 // Diff is the per-resource difference between two plans (guide §11.5).

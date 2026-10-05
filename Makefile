@@ -4,7 +4,7 @@ GO ?= go
 VERSION ?= dev
 COMMIT ?= none
 DATE ?= unknown
-LDFLAGS := -s -w -X github.com/RestlessDev/simple-container-agent/code/internal/version.Version=$(VERSION) -X github.com/RestlessDev/simple-container-agent/code/internal/version.Commit=$(COMMIT) -X github.com/RestlessDev/simple-container-agent/code/internal/version.Date=$(DATE)
+LDFLAGS := -s -w -X github.com/RestlessDev/simple-container-agent/internal/version.Version=$(VERSION) -X github.com/RestlessDev/simple-container-agent/internal/version.Commit=$(COMMIT) -X github.com/RestlessDev/simple-container-agent/internal/version.Date=$(DATE)
 
 .PHONY: fmt fmt-check vet lint test test-race build check vm-up vm-test vm-integration vm-e2e vm-down
 

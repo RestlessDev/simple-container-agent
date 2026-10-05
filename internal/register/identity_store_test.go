@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/state"
-	"github.com/RestlessDev/simple-container-agent/code/internal/sys"
-	"github.com/RestlessDev/simple-container-agent/code/internal/testutil"
+	"github.com/RestlessDev/simple-container-agent/internal/state"
+	"github.com/RestlessDev/simple-container-agent/internal/sys"
+	"github.com/RestlessDev/simple-container-agent/internal/testutil"
 )
 
 func storeWithIdentity(t *testing.T, machineID, instanceID string) *IdentityStore {

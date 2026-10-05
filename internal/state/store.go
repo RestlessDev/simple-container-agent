@@ -13,7 +13,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/sys"
+	"github.com/RestlessDev/simple-container-agent/internal/sys"
 )
 
 // Sentinel errors returned by the typed methods.

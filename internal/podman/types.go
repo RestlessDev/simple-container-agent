@@ -5,7 +5,7 @@ package podman
 import (
 	"time"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/secret"
+	"github.com/RestlessDev/simple-container-agent/internal/secret"
 )
 
 // RegistryAuth is registry credentials for PullImage. Password is a

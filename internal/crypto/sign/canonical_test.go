@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/sys"
+	"github.com/RestlessDev/simple-container-agent/internal/sys"
 )
 
 // TestCanonicalRequest_KnownAnswer loads testdata/vector.json — produced by

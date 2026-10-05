@@ -9,13 +9,13 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/apierr"
-	"github.com/RestlessDev/simple-container-agent/code/internal/capacity"
-	"github.com/RestlessDev/simple-container-agent/code/internal/compose"
-	"github.com/RestlessDev/simple-container-agent/code/internal/compose/translate"
-	"github.com/RestlessDev/simple-container-agent/code/internal/ports"
-	"github.com/RestlessDev/simple-container-agent/code/internal/state"
-	"github.com/RestlessDev/simple-container-agent/code/pkg/apitypes"
+	"github.com/RestlessDev/simple-container-agent/internal/apierr"
+	"github.com/RestlessDev/simple-container-agent/internal/capacity"
+	"github.com/RestlessDev/simple-container-agent/internal/compose"
+	"github.com/RestlessDev/simple-container-agent/internal/compose/translate"
+	"github.com/RestlessDev/simple-container-agent/internal/ports"
+	"github.com/RestlessDev/simple-container-agent/internal/state"
+	"github.com/RestlessDev/simple-container-agent/pkg/apitypes"
 )
 
 // Step names, owned by the engine and never reused with a different

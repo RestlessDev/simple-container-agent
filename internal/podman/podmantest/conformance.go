@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/podman"
+	"github.com/RestlessDev/simple-container-agent/internal/podman"
 )
 
 // Caps describes capabilities that may differ between implementations.

@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/sys"
+	"github.com/RestlessDev/simple-container-agent/internal/sys"
 )
 
 // Fake is an in-memory Client used by every engine/reconciler unit test.

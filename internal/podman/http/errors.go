@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/podman"
+	"github.com/RestlessDev/simple-container-agent/internal/podman"
 )
 
 // mapError converts a non-2xx response into a podman.APIError. libpod

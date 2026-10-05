@@ -1,4 +1,4 @@
-module github.com/RestlessDev/simple-container-agent/code
+module github.com/RestlessDev/simple-container-agent
 
 go 1.25.0
 

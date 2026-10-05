@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/version"
-	"github.com/RestlessDev/simple-container-agent/code/pkg/apitypes"
+	"github.com/RestlessDev/simple-container-agent/internal/version"
+	"github.com/RestlessDev/simple-container-agent/pkg/apitypes"
 )
 
 // fakeFS is an in-memory FS for ResolveInput tests.

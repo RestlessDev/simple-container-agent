@@ -9,17 +9,17 @@ import (
 	"log/slog"
 	"sync"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/apierr"
-	"github.com/RestlessDev/simple-container-agent/code/internal/capacity"
-	"github.com/RestlessDev/simple-container-agent/code/internal/config"
-	"github.com/RestlessDev/simple-container-agent/code/internal/crypto/atrest"
-	"github.com/RestlessDev/simple-container-agent/code/internal/ops"
-	"github.com/RestlessDev/simple-container-agent/code/internal/podman"
-	"github.com/RestlessDev/simple-container-agent/code/internal/ports"
-	"github.com/RestlessDev/simple-container-agent/code/internal/quota"
-	"github.com/RestlessDev/simple-container-agent/code/internal/state"
-	"github.com/RestlessDev/simple-container-agent/code/internal/sys"
-	"github.com/RestlessDev/simple-container-agent/code/pkg/apitypes"
+	"github.com/RestlessDev/simple-container-agent/internal/apierr"
+	"github.com/RestlessDev/simple-container-agent/internal/capacity"
+	"github.com/RestlessDev/simple-container-agent/internal/config"
+	"github.com/RestlessDev/simple-container-agent/internal/crypto/atrest"
+	"github.com/RestlessDev/simple-container-agent/internal/ops"
+	"github.com/RestlessDev/simple-container-agent/internal/podman"
+	"github.com/RestlessDev/simple-container-agent/internal/ports"
+	"github.com/RestlessDev/simple-container-agent/internal/quota"
+	"github.com/RestlessDev/simple-container-agent/internal/state"
+	"github.com/RestlessDev/simple-container-agent/internal/sys"
+	"github.com/RestlessDev/simple-container-agent/pkg/apitypes"
 )
 
 // Engine runs deployment operations.

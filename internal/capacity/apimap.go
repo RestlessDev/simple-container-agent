@@ -3,7 +3,7 @@
 package capacity
 
 import (
-	"github.com/RestlessDev/simple-container-agent/code/pkg/apitypes"
+	"github.com/RestlessDev/simple-container-agent/pkg/apitypes"
 )
 
 // ToAPI maps the snapshot onto the exact guide §14.1 shape; the HTTP

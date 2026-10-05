@@ -7,7 +7,7 @@
     ./vm-test.sh up | reset | ssh | logs | down
 
 Environment: `VM_OS`, `VM_MEM_MB`, `VM_CPUS`, `VM_DATA_DISK_GB` (0 = no data disk), `SCA_SMOKE_LEVEL` (0-3), `KEEP_VM=1`, `LIBVIRT_URI`.
-State (images, keys, logs) lives in `code/dev/.vm/` (gitignored).
+State (images, keys, logs) lives in `dev/.vm/` (gitignored).
 
 ## First-run notes
 Record environment differences you hit here (libvirt permissions, os-variant names, network names).

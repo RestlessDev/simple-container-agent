@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/sys"
+	"github.com/RestlessDev/simple-container-agent/internal/sys"
 )
 
 // NonceCache remembers (key id, nonce) pairs for ttl and rejects repeats

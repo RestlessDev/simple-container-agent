@@ -14,7 +14,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/RestlessDev/simple-container-agent/code/pkg/apitypes"
+	"github.com/RestlessDev/simple-container-agent/pkg/apitypes"
 )
 
 type rfc9180Vector struct {

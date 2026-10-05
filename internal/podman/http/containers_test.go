@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/podman"
+	"github.com/RestlessDev/simple-container-agent/internal/podman"
 )
 
 func TestCreateContainer_SendsGeneratedBodyAndReturnsID(t *testing.T) {

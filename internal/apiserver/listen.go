@@ -10,7 +10,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/sys"
+	"github.com/RestlessDev/simple-container-agent/internal/sys"
 )
 
 // ListenWithRetry listens on addr, retrying with backoff (1s, 2s, 4s ...

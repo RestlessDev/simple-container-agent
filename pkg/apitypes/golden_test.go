@@ -7,7 +7,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/testutil"
+	"github.com/RestlessDev/simple-container-agent/internal/testutil"
 	"github.com/google/go-cmp/cmp"
 )
 

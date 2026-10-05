@@ -14,7 +14,7 @@ import (
 	"net"
 	"time"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/sys"
+	"github.com/RestlessDev/simple-container-agent/internal/sys"
 )
 
 // newTLSCertificate creates a self-signed Ed25519 certificate for the API

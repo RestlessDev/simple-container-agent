@@ -7,8 +7,8 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/apierr"
-	"github.com/RestlessDev/simple-container-agent/code/pkg/apitypes"
+	"github.com/RestlessDev/simple-container-agent/internal/apierr"
+	"github.com/RestlessDev/simple-container-agent/pkg/apitypes"
 )
 
 // WriteJSON writes v as a JSON response with the given status.

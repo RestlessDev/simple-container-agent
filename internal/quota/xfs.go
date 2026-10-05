@@ -13,8 +13,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/state"
-	"github.com/RestlessDev/simple-container-agent/code/internal/sys"
+	"github.com/RestlessDev/simple-container-agent/internal/state"
+	"github.com/RestlessDev/simple-container-agent/internal/sys"
 )
 
 // ProjectStore persists the project-id allocation (the state store's

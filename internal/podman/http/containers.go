@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/podman"
+	"github.com/RestlessDev/simple-container-agent/internal/podman"
 )
 
 // CreateContainer posts the SpecGenerator JSON and returns the new id.

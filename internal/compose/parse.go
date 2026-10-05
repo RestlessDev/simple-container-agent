@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/apierr"
+	"github.com/RestlessDev/simple-container-agent/internal/apierr"
 	"github.com/compose-spec/compose-go/v2/loader"
 	"github.com/compose-spec/compose-go/v2/types"
 	"gopkg.in/yaml.v3"

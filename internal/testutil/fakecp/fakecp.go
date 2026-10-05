@@ -12,7 +12,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/RestlessDev/simple-container-agent/code/pkg/apitypes"
+	"github.com/RestlessDev/simple-container-agent/pkg/apitypes"
 )
 
 // Server is a fake CP with pluggable handlers for the three agent→CP

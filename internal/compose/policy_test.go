@@ -10,10 +10,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/apierr"
-	"github.com/RestlessDev/simple-container-agent/code/internal/config"
-	"github.com/RestlessDev/simple-container-agent/code/internal/testutil"
-	"github.com/RestlessDev/simple-container-agent/code/pkg/apitypes"
+	"github.com/RestlessDev/simple-container-agent/internal/apierr"
+	"github.com/RestlessDev/simple-container-agent/internal/config"
+	"github.com/RestlessDev/simple-container-agent/internal/testutil"
+	"github.com/RestlessDev/simple-container-agent/pkg/apitypes"
 )
 
 // testPolicy is the default policy used by the rule tests.

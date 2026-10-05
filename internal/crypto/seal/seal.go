@@ -10,7 +10,7 @@ import (
 	"github.com/cloudflare/circl/hpke"
 	"github.com/cloudflare/circl/kem"
 
-	"github.com/RestlessDev/simple-container-agent/code/pkg/apitypes"
+	"github.com/RestlessDev/simple-container-agent/pkg/apitypes"
 )
 
 // Info is the HPKE info string for sealed secrets (guide §8.2).

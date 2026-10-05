@@ -238,7 +238,7 @@ Host/SNI enforcement on the VM (a small guard that peeks at the HTTP `Host` head
 ```yaml
 services:
   wg:
-    image: ghcr.io/restlessdev/scagent-wg:v0.1.0      # reference image built from this repo (code/proxy-wg/)
+    image: ghcr.io/restlessdev/scagent-wg:v0.1.0      # reference image built from this repo (proxy-wg/)
     cap_add: [NET_ADMIN]
     volumes:
       - wgkeys:/var/lib/scagent-wg                     # keypair; the private key never leaves this volume
@@ -849,7 +849,7 @@ The agent doesn't do DNS, tenant TLS, or routing; it provides what a proxy needs
 
 ### 12.1 Local virtualization setup
 
-**[DECISION]** QEMU/KVM via libvirt with the official Ubuntu 24.04 and Debian 12 **cloud images** and a **cloud-init NoCloud** seed ISO, exercising the same cloud-init path as real providers. (Multipass or Vagrant+libvirt are quick alternatives.) Scripts under `code/dev/`:
+**[DECISION]** QEMU/KVM via libvirt with the official Ubuntu 24.04 and Debian 12 **cloud images** and a **cloud-init NoCloud** seed ISO, exercising the same cloud-init path as real providers. (Multipass or Vagrant+libvirt are quick alternatives.) Scripts under `dev/`:
 
 - `vm-up.sh` — fetch/cache image, create qcow2 overlay, build `user-data`/`meta-data` seed (`cloud-localds`), `virt-install --import`; variants **with** an extra virtual disk (data-disk XFS path) and **without** (loopback path). Install the agent either from a local build (served by a local HTTP server, with a dev release key) or from a real GitHub release.
 - `fake-cp/` — minimal control plane implementing the §10 contract (register, heartbeat, config), fleet-config signing, setup-code generation; a `scactl` CLI for deploy/backup/etc.
@@ -895,38 +895,42 @@ CI: unit tests plus integration tests against a real Podman on a privileged runn
 ### 13.1 Layout
 
 ```
-simple-container-agent/
-├── code/
-│   ├── cmd/scagent/            # daemon
-│   ├── cmd/scactl/             # reference CLI (deploy, fleet status, backup, …)
-│   ├── pkg/client/             # CP-side library: signing, sealing, typed API client
-│   ├── pkg/cpkit/              # optional CP-side server helpers (register/heartbeat/config, overlay allocator, peers.d writer)
-│   ├── internal/
-│   │   ├── api/                # HTTP handlers, pinned-key mTLS, signature middleware
-│   │   ├── compose/            # compose-go parsing, policy engine, translator
-│   │   ├── crypto/             # HPKE, signing, key mgmt, at-rest encryption
-│   │   ├── podman/             # libpod client wrapper
-│   │   ├── firewall/           # nftables sets/rules, DNS refresh (direct mode)
-│   │   ├── wireguard/          # wg-sca interface, peers, MTU, status (wgctrl-go)
-│   │   ├── quota/              # XFS project quota manager
-│   │   ├── capacity/           # accounting and admission control
-│   │   ├── metrics/            # collectors and history store
-│   │   ├── reconcile/          # desired-vs-actual loop
-│   │   ├── register/           # setup code, bootstrap, heartbeat, fleet config sync
-│   │   ├── backup/             # S3 client, streaming archive/encrypt, restore
-│   │   └── state/              # SQLite
-│   ├── install/                # install.sh, systemd unit, nft base rules, sysctl
-│   ├── proxy-wg/               # scagent-wg sidecar image for the Docker-hosted core/proxy (Dockerfile, entrypoint, peers.d watcher)
-│   └── dev/                    # vm-up.sh, fake-cp, MinIO/registry rig, seed templates
-├── .github/workflows/          # CI, release (goreleaser, signing, attestations)
-└── docs/
+simple-container-agent/            # agent implementation + finished, public-facing docs
+├── cmd/scagent/                   # daemon
+├── cmd/scactl/                    # reference CLI (deploy, fleet status, backup, ...)
+├── pkg/client/                    # CP-side library: signing, sealing, typed API client
+├── pkg/cpkit/                     # optional CP-side server helpers (register/heartbeat/config, overlay allocator, peers.d writer)
+├── internal/
+│   ├── api/                       # HTTP handlers, pinned-key mTLS, signature middleware
+│   ├── compose/                   # compose-go parsing, policy engine, translator
+│   ├── crypto/                    # HPKE, signing, key mgmt, at-rest encryption
+│   ├── podman/                    # libpod client wrapper
+│   ├── firewall/                  # nftables sets/rules, DNS refresh (direct mode)
+│   ├── wireguard/                 # wg-sca interface, peers, MTU, status (wgctrl-go)
+│   ├── quota/                     # XFS project quota manager
+│   ├── capacity/                  # accounting and admission control
+│   ├── metrics/                   # collectors and history store
+│   ├── reconcile/                 # desired-vs-actual loop
+│   ├── register/                  # setup code, bootstrap, heartbeat, fleet config sync
+│   ├── backup/                    # S3 client, streaming archive/encrypt, restore
+│   └── state/                     # SQLite
+├── install/                       # install.sh, systemd unit, nft base rules, sysctl
+├── proxy-wg/                      # scagent-wg sidecar image for the Docker-hosted core/proxy (Dockerfile, entrypoint, peers.d watcher)
+├── dev/                           # vm-up.sh, fake-cp, MinIO/registry rig, seed templates
+├── .github/workflows/             # CI, release (goreleaser, signing, attestations)
+└── docs/                          # finished, public-facing docs (copied from simple-container-agent-docs as they stabilize)
     ├── spec/simple-container-agent.md
     ├── spec/control-plane-contract.md   (to write)
     ├── spec/compose-support.md          (to write)
     └── api/openapi.yaml                 (to write)
+
+simple-container-agent-docs/       # separate, private repo: working docs (in-progress specs, sprint plans, ADRs)
+├── spec/                          # working specification and API guide
+├── sprints/                       # sprint plans and task files
+└── adr/                           # architecture decision records
 ```
 
-**Go module and tags.** A single `go.mod` in `code/` with module path `github.com/RestlessDev/simple-container-agent/code`. Because it lives in a subdirectory, Go resolves versions from tags of the form `code/vX.Y.Z`, so CI creates both `vX.Y.Z` (binaries, install script, images) and `code/vX.Y.Z` (importable `pkg/client` for your control planes) on each release.
+**Go module and tags.** A single `go.mod` at the repo root with module path `github.com/RestlessDev/simple-container-agent`. CI creates `vX.Y.Z` tags (binaries, install script, images, and the importable `pkg/client` for your control planes) on each release.
 
 ### 13.2 Milestones
 

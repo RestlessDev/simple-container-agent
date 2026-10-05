@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/sys"
+	"github.com/RestlessDev/simple-container-agent/internal/sys"
 )
 
 const testNonce = "Zx3yQp0mF7aBn2cD9eG5hA"

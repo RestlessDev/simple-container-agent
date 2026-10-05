@@ -7,7 +7,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/testutil"
+	"github.com/RestlessDev/simple-container-agent/internal/testutil"
 )
 
 func TestDiskPressure_Levels(t *testing.T) {

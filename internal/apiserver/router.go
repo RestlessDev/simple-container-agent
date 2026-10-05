@@ -5,8 +5,8 @@ package apiserver
 import (
 	"net/http"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/apierr"
-	"github.com/RestlessDev/simple-container-agent/code/internal/crypto/sign"
+	"github.com/RestlessDev/simple-container-agent/internal/apierr"
+	"github.com/RestlessDev/simple-container-agent/internal/crypto/sign"
 )
 
 // route is one registered route with its options.

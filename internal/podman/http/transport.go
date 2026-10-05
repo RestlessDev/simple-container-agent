@@ -12,7 +12,7 @@ import (
 	"net/url"
 	"time"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/sys"
+	"github.com/RestlessDev/simple-container-agent/internal/sys"
 )
 
 // Config configures the libpod HTTP client.

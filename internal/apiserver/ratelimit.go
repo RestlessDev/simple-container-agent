@@ -10,8 +10,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/apierr"
-	"github.com/RestlessDev/simple-container-agent/code/internal/sys"
+	"github.com/RestlessDev/simple-container-agent/internal/apierr"
+	"github.com/RestlessDev/simple-container-agent/internal/sys"
 )
 
 // RateLimit configures the per-remote-IP token bucket (guide §7.5).

@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/secret"
-	"github.com/RestlessDev/simple-container-agent/code/internal/sys"
+	"github.com/RestlessDev/simple-container-agent/internal/secret"
+	"github.com/RestlessDev/simple-container-agent/internal/sys"
 )
 
 // requireRoot skips the test unless running as root (ip netns and

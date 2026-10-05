@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/secret"
-	"github.com/RestlessDev/simple-container-agent/code/internal/testutil"
+	"github.com/RestlessDev/simple-container-agent/internal/secret"
+	"github.com/RestlessDev/simple-container-agent/internal/testutil"
 )
 
 func testConfig() Config {

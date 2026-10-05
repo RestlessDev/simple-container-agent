@@ -3,7 +3,7 @@
 //go:build integration
 
 // Integration tests against a real Podman on the unix socket. Run in the
-// dev VM with: code/dev/vm-test.sh integration
+// dev VM with: dev/vm-test.sh integration
 // (rootful podman must be running). These were written at task 13 with
 // no VM access; they are the authority for the libpod field names the
 // fixtures were constructed from (see doc.go).
@@ -18,9 +18,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/podman"
-	podmanhttp "github.com/RestlessDev/simple-container-agent/code/internal/podman/http"
-	"github.com/RestlessDev/simple-container-agent/code/internal/podman/podmantest"
+	"github.com/RestlessDev/simple-container-agent/internal/podman"
+	podmanhttp "github.com/RestlessDev/simple-container-agent/internal/podman/http"
+	"github.com/RestlessDev/simple-container-agent/internal/podman/podmantest"
 )
 
 func realClient(t *testing.T) *podmanhttp.Client {

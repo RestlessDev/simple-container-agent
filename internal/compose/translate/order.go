@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/apierr"
-	"github.com/RestlessDev/simple-container-agent/code/internal/compose"
+	"github.com/RestlessDev/simple-container-agent/internal/apierr"
+	"github.com/RestlessDev/simple-container-agent/internal/compose"
 )
 
 // orderServices returns the service names in start order: dependencies

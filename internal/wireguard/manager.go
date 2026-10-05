@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/sys"
+	"github.com/RestlessDev/simple-container-agent/internal/sys"
 )
 
 // resolveInterval is how often Run re-resolves the core_endpoint DNS

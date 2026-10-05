@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/podman"
+	"github.com/RestlessDev/simple-container-agent/internal/podman"
 )
 
 func TestStats_ParsesFixture(t *testing.T) {

@@ -6,7 +6,7 @@ import (
 	"context"
 	"reflect"
 
-	"github.com/RestlessDev/simple-container-agent/code/pkg/apitypes"
+	"github.com/RestlessDev/simple-container-agent/pkg/apitypes"
 )
 
 // merge is a k-way merge of the per-service streams: it holds one

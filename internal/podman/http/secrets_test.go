@@ -13,7 +13,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/podman"
+	"github.com/RestlessDev/simple-container-agent/internal/podman"
 )
 
 func TestCreateSecret_RawBodyAndQuery(t *testing.T) {

@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/podman"
-	"github.com/RestlessDev/simple-container-agent/code/internal/podman/podmantest"
-	"github.com/RestlessDev/simple-container-agent/code/internal/sys"
+	"github.com/RestlessDev/simple-container-agent/internal/podman"
+	"github.com/RestlessDev/simple-container-agent/internal/podman/podmantest"
+	"github.com/RestlessDev/simple-container-agent/internal/sys"
 )
 
 func newFake(t *testing.T) (*podman.Fake, *sys.FakeClock) {

@@ -8,7 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/crypto/sign"
+	"github.com/RestlessDev/simple-container-agent/internal/crypto/sign"
 )
 
 type ctxKey int

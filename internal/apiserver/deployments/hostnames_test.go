@@ -8,8 +8,8 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/apierr"
-	"github.com/RestlessDev/simple-container-agent/code/pkg/apitypes"
+	"github.com/RestlessDev/simple-container-agent/internal/apierr"
+	"github.com/RestlessDev/simple-container-agent/pkg/apitypes"
 )
 
 func TestHostnames_ListsFullTable(t *testing.T) {

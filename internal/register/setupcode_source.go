@@ -10,9 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/secret"
-	"github.com/RestlessDev/simple-container-agent/code/internal/version"
-	"github.com/RestlessDev/simple-container-agent/code/pkg/apitypes"
+	"github.com/RestlessDev/simple-container-agent/internal/secret"
+	"github.com/RestlessDev/simple-container-agent/internal/version"
+	"github.com/RestlessDev/simple-container-agent/pkg/apitypes"
 )
 
 // SetupCodeFile is the installer/cloud-init drop-in location.

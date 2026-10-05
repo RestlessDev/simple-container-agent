@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/sys"
+	"github.com/RestlessDev/simple-container-agent/internal/sys"
 )
 
 func TestNonceCache_ExpiresAfterTTL(t *testing.T) {

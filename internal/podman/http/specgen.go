@@ -5,7 +5,7 @@ package http
 import (
 	"strconv"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/podman"
+	"github.com/RestlessDev/simple-container-agent/internal/podman"
 )
 
 // buildSpecGenerator converts a podman.ContainerSpec into the libpod

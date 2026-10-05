@@ -5,7 +5,7 @@ package capacity
 import (
 	"testing"
 
-	"github.com/RestlessDev/simple-container-agent/code/pkg/apitypes"
+	"github.com/RestlessDev/simple-container-agent/pkg/apitypes"
 )
 
 func TestToHeartbeat_FieldsFromSnapshot(t *testing.T) {

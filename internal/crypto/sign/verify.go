@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/sys"
+	"github.com/RestlessDev/simple-container-agent/internal/sys"
 )
 
 // DefaultWindow is the accepted timestamp skew in each direction

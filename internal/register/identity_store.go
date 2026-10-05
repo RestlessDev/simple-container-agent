@@ -6,8 +6,8 @@ import (
 	"context"
 	"errors"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/identity"
-	"github.com/RestlessDev/simple-container-agent/code/internal/state"
+	"github.com/RestlessDev/simple-container-agent/internal/identity"
+	"github.com/RestlessDev/simple-container-agent/internal/state"
 )
 
 // ErrIdentityMismatch is returned by CheckHost when the host ids differ

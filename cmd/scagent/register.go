@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/register"
-	"github.com/RestlessDev/simple-container-agent/code/internal/secret"
+	"github.com/RestlessDev/simple-container-agent/internal/register"
+	"github.com/RestlessDev/simple-container-agent/internal/secret"
 )
 
 // registerCmd implements `scagent register` (guide §5.1-§5.2): resolve

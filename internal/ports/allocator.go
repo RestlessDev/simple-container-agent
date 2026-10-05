@@ -9,8 +9,8 @@ import (
 	"math/rand"
 	"sync"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/apierr"
-	"github.com/RestlessDev/simple-container-agent/code/internal/state"
+	"github.com/RestlessDev/simple-container-agent/internal/apierr"
+	"github.com/RestlessDev/simple-container-agent/internal/state"
 )
 
 // Key identifies one published port of a deployment: the

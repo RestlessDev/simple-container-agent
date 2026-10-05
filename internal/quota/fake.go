@@ -7,7 +7,7 @@ import (
 	"sort"
 	"sync"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/state"
+	"github.com/RestlessDev/simple-container-agent/internal/state"
 )
 
 // FakeProjectStore is an in-memory ProjectStore for tests.

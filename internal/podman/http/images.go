@@ -14,7 +14,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/podman"
+	"github.com/RestlessDev/simple-container-agent/internal/podman"
 )
 
 // PullImage streams the pull NDJSON (HTTP 200 does not mean success: an

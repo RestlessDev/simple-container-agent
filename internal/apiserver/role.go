@@ -5,8 +5,8 @@ package apiserver
 import (
 	"net/http"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/apierr"
-	"github.com/RestlessDev/simple-container-agent/code/internal/crypto/sign"
+	"github.com/RestlessDev/simple-container-agent/internal/apierr"
+	"github.com/RestlessDev/simple-container-agent/internal/crypto/sign"
 )
 
 // roleMW enforces the method half of the role check (guide §7.3): a

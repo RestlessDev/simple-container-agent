@@ -6,7 +6,7 @@ import (
 	"database/sql"
 	"time"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/sys"
+	"github.com/RestlessDev/simple-container-agent/internal/sys"
 )
 
 // timeRFC3339Nano is the timestamp format used for every TEXT timestamp

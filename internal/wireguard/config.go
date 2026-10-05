@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/secret"
+	"github.com/RestlessDev/simple-container-agent/internal/secret"
 )
 
 // ErrOverlayConflict is returned by Up when the overlay CIDR overlaps a

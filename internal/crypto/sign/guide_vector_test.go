@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/sys"
+	"github.com/RestlessDev/simple-container-agent/internal/sys"
 )
 
 // Guide worked example (guide §7.2), hard-coded so a bad fixture edit is

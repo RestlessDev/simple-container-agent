@@ -6,10 +6,10 @@ import (
 	"encoding/base64"
 	"encoding/json"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/apierr"
-	"github.com/RestlessDev/simple-container-agent/code/internal/crypto/seal"
-	"github.com/RestlessDev/simple-container-agent/code/internal/secret"
-	"github.com/RestlessDev/simple-container-agent/code/pkg/apitypes"
+	"github.com/RestlessDev/simple-container-agent/internal/apierr"
+	"github.com/RestlessDev/simple-container-agent/internal/crypto/seal"
+	"github.com/RestlessDev/simple-container-agent/internal/secret"
+	"github.com/RestlessDev/simple-container-agent/pkg/apitypes"
 )
 
 // atRestEnc is the marker in the Enc field of a sealed value that has

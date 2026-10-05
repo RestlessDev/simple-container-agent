@@ -11,7 +11,7 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/podman"
+	"github.com/RestlessDev/simple-container-agent/internal/podman"
 )
 
 // Stats returns one stats sample for a running container (libpod

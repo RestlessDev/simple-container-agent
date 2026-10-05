@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/podman"
+	"github.com/RestlessDev/simple-container-agent/internal/podman"
 )
 
 // maxLogLine caps one emitted log line; longer lines are truncated with
