@@ -13,11 +13,11 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/apierr"
-	"github.com/RestlessDev/simple-container-agent/code/internal/crypto/sign"
-	"github.com/RestlessDev/simple-container-agent/code/internal/ops"
-	"github.com/RestlessDev/simple-container-agent/code/internal/sys"
-	"github.com/RestlessDev/simple-container-agent/code/pkg/apitypes"
+	"github.com/RestlessDev/simple-container-agent/internal/apierr"
+	"github.com/RestlessDev/simple-container-agent/internal/crypto/sign"
+	"github.com/RestlessDev/simple-container-agent/internal/ops"
+	"github.com/RestlessDev/simple-container-agent/internal/sys"
+	"github.com/RestlessDev/simple-container-agent/pkg/apitypes"
 )
 
 // Readiness reports whether the agent may serve non-exempt endpoints.
@@ -99,10 +99,6 @@ func New(o Options) *Server {
 	// an unsigned probe of an unknown path gets 401, not a
 	// route-existence oracle.
 	s.mux.Handle("/", s.wrapRoute(&route{pattern: "/", handler: http.HandlerFunc(notFoundJSON)}))
-	// Stub health endpoint (full body is task 26); exempt from the
-	// readiness gate so operators can see why the agent is not ready,
-	// but NOT exempt from signing.
-	s.HandleFunc("GET /v1/agent/health", s.handleHealth, ServeWhenNotReady())
 	// Operations endpoint (guide §9.3): read-only, so the default role
 	// for GET applies.
 	s.HandleFunc("GET /v1/operations/{id}", s.handleGetOperation)

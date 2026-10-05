@@ -14,20 +14,30 @@ import (
 	"testing"
 	"time"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/apiserver"
-	"github.com/RestlessDev/simple-container-agent/code/internal/crypto/sign"
-	"github.com/RestlessDev/simple-container-agent/code/internal/state"
-	"github.com/RestlessDev/simple-container-agent/code/internal/sys"
-	"github.com/RestlessDev/simple-container-agent/code/internal/testutil"
+	"github.com/RestlessDev/simple-container-agent/internal/apiserver"
+	"github.com/RestlessDev/simple-container-agent/internal/crypto/sign"
+	"github.com/RestlessDev/simple-container-agent/internal/state"
+	"github.com/RestlessDev/simple-container-agent/internal/sys"
+	"github.com/RestlessDev/simple-container-agent/internal/testutil"
 )
 
 type testEnv struct {
-	t   *testing.T
-	api *apiserver.Server
-	clk *sys.FakeClock
-	st  *state.Store
-	sg  *testSigner
-	ro  *testSigner
+	t     *testing.T
+	api   *apiserver.Server
+	clk   *sys.FakeClock
+	st    *state.Store
+	sg    *testSigner
+	ro    *testSigner
+	ready *fakeReadiness
+
+	id   *fakeIdentity
+	cap  *fakeCapacity
+	wg   *fakeWG
+	hl   *fakeHealth
+	lg   *fakeAgentLogs
+	rot  *fakeRotator
+	dec  *fakeDecommissioner
+	feat *fakeFeatures
 }
 
 func newTestEnv(t *testing.T) *testEnv {
@@ -37,15 +47,24 @@ func newTestEnv(t *testing.T) *testEnv {
 	pub, priv, _ := ed25519.GenerateKey(nil)
 	roPub, roPriv, _ := ed25519.GenerateKey(nil)
 	env := &testEnv{
-		t:   t,
-		clk: clk,
-		st:  st,
-		sg:  &testSigner{t: t, clk: clk, priv: priv, keyID: "k1"},
-		ro:  &testSigner{t: t, clk: clk, priv: roPriv, keyID: "k2"},
+		t:     t,
+		clk:   clk,
+		st:    st,
+		ready: &fakeReadiness{ok: true},
+		sg:    &testSigner{t: t, clk: clk, priv: priv, keyID: "k1"},
+		ro:    &testSigner{t: t, clk: clk, priv: roPriv, keyID: "k2"},
+		id:    &fakeIdentity{agentID: "agent-1", started: clk.Now().Add(-time.Hour)},
+		cap:   &fakeCapacity{},
+		wg:    &fakeWG{},
+		hl:    &fakeHealth{},
+		lg:    &fakeAgentLogs{},
+		rot:   &fakeRotator{},
+		dec:   &fakeDecommissioner{},
+		feat:  &fakeFeatures{},
 	}
 	cert, _ := testutil.GenCert(t)
 	s := apiserver.New(apiserver.Options{
-		Ready: &fakeReadiness{ok: true},
+		Ready: env.ready,
 		Cert:  *cert,
 		Keys: sign.NewKeySet(
 			sign.PinnedKey{ID: "k1", Pub: pub, Role: sign.RoleAdmin},
@@ -55,16 +74,34 @@ func newTestEnv(t *testing.T) *testEnv {
 		Rnd:    testutil.SeededRand(1),
 		Logger: testLogger(),
 	})
-	Register(s, Deps{State: st, Log: testLogger()})
+	Register(s, Deps{
+		State:        st,
+		Identity:     env.id,
+		Capacity:     env.cap,
+		WG:           env.wg,
+		Health:       env.hl,
+		Logs:         env.lg,
+		Rotator:      env.rot,
+		Decommission: env.dec,
+		Features:     env.feat,
+		Clock:        clk,
+		Version:      "0.1.0",
+		Log:          testLogger(),
+	})
 	env.api = s
 	return env
 }
 
-func (e *testEnv) put(sg *testSigner, path, body string) *httptest.ResponseRecorder {
+func (e *testEnv) do(sg *testSigner, method, path string, body []byte) *httptest.ResponseRecorder {
 	e.t.Helper()
 	rr := httptest.NewRecorder()
-	e.api.Handler().ServeHTTP(rr, sg.req("PUT", path, []byte(body)))
+	e.api.Handler().ServeHTTP(rr, sg.req(method, path, body))
 	return rr
+}
+
+func (e *testEnv) put(sg *testSigner, path, body string) *httptest.ResponseRecorder {
+	e.t.Helper()
+	return e.do(sg, "PUT", path, []byte(body))
 }
 
 func testLogger() *slog.Logger {

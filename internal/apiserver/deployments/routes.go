@@ -7,7 +7,7 @@
 package deployments
 
 import (
-	"github.com/RestlessDev/simple-container-agent/code/internal/apiserver"
+	"github.com/RestlessDev/simple-container-agent/internal/apiserver"
 )
 
 // Register wires the deployment endpoints onto the server. Every
@@ -25,4 +25,5 @@ func Register(s *apiserver.Server, d Deps) {
 	s.HandleFunc("POST /v1/deployments/{id}/redeploy", h.redeploy)
 	s.HandleFunc("GET /v1/hostnames", h.hostnamesList)
 	s.HandleFunc("GET /v1/hostnames/{name}", h.hostnamesGet)
+	RegisterLifecycle(s, d)
 }

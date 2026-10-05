@@ -1,0 +1,35 @@
+{
+  "agent_id": "agent-7f3a9c",
+  "version": "0.1.0",
+  "api_versions": [
+    "v1"
+  ],
+  "time": "2026-09-21T00:00:00Z",
+  "uptime_s": 7200,
+  "labels": {
+    "rack": "r1"
+  },
+  "public_keys": {
+    "sign": "s3cr3t-sign",
+    "enc": "s3cr3t-enc",
+    "wg": "s3cr3t-wg",
+    "tls_spki": "sha256:abc123"
+  },
+  "tunnel": {
+    "mode": "wireguard",
+    "ip": "10.42.0.1"
+  },
+  "capabilities": {
+    "backup": false,
+    "exec": true
+  },
+  "features": [
+    "exec"
+  ],
+  "host": {
+    "hostname": "node-1",
+    "cpu_count": 4,
+    "memory_bytes": 1073741824
+  },
+  "applied_generation": 3
+}

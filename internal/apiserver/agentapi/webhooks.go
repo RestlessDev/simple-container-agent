@@ -5,28 +5,14 @@ package agentapi
 
 import (
 	"encoding/json"
-	"log/slog"
 	"net/http"
 	"net/url"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/apierr"
-	"github.com/RestlessDev/simple-container-agent/code/internal/apiserver"
-	"github.com/RestlessDev/simple-container-agent/code/internal/crypto/sign"
-	"github.com/RestlessDev/simple-container-agent/code/internal/state"
-	"github.com/RestlessDev/simple-container-agent/code/pkg/apitypes"
+	"github.com/RestlessDev/simple-container-agent/internal/apierr"
+	"github.com/RestlessDev/simple-container-agent/internal/apiserver"
+	"github.com/RestlessDev/simple-container-agent/internal/state"
+	"github.com/RestlessDev/simple-container-agent/pkg/apitypes"
 )
-
-// Deps is what the agent endpoints need.
-type Deps struct {
-	State *state.Store
-	Log   *slog.Logger
-}
-
-// Register wires the agent endpoints onto the server.
-func Register(s *apiserver.Server, d Deps) {
-	h := &handlers{d: d}
-	s.HandleFunc("PUT /v1/agent/webhooks", h.putWebhooks, apiserver.RequireRole(sign.RoleAdmin))
-}
 
 type handlers struct{ d Deps }
 

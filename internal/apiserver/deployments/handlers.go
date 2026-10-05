@@ -8,21 +8,23 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/apierr"
-	"github.com/RestlessDev/simple-container-agent/code/internal/apiserver"
-	"github.com/RestlessDev/simple-container-agent/code/internal/engine"
-	"github.com/RestlessDev/simple-container-agent/code/internal/sys"
-	"github.com/RestlessDev/simple-container-agent/code/pkg/apitypes"
+	"github.com/RestlessDev/simple-container-agent/internal/apierr"
+	"github.com/RestlessDev/simple-container-agent/internal/apiserver"
+	"github.com/RestlessDev/simple-container-agent/internal/engine"
+	"github.com/RestlessDev/simple-container-agent/internal/sys"
+	"github.com/RestlessDev/simple-container-agent/pkg/apitypes"
 )
 
 // Deps carries the narrow interfaces the handlers need. Tests inject
 // fakes; task 38 wires the production implementations.
 type Deps struct {
 	Engine    EngineAPI
+	Lifecycle LifecycleEngine
 	State     StateReader
 	Ops       OpsAPI
 	Restore   RestoreHandler
 	Hostnames HostnameIndex
+	Features  ExecFeature
 	Clock     sys.Clock
 	Log       *slog.Logger
 }

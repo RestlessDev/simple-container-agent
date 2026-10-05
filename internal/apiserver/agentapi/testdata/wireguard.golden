@@ -1,0 +1,26 @@
+{
+  "interface": "sca0",
+  "tunnel_ip": "10.42.0.1",
+  "mtu": 1420,
+  "listen_port": 51820,
+  "peers": [
+    {
+      "name": "cp-1",
+      "public_key": "peer-pub-1",
+      "tunnel_ip": "10.42.0.2",
+      "api": true,
+      "endpoint": "203.0.113.5:51820",
+      "last_handshake": "2026-09-20T15:04:20Z",
+      "rx_bytes": 1024,
+      "tx_bytes": 2048
+    },
+    {
+      "name": "cp-2",
+      "public_key": "peer-pub-2",
+      "tunnel_ip": "10.42.0.3",
+      "endpoint": "198.51.100.7:51820",
+      "rx_bytes": 0,
+      "tx_bytes": 0
+    }
+  ]
+}

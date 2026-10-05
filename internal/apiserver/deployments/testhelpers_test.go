@@ -17,13 +17,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/apierr"
-	"github.com/RestlessDev/simple-container-agent/code/internal/apiserver"
-	"github.com/RestlessDev/simple-container-agent/code/internal/crypto/sign"
-	"github.com/RestlessDev/simple-container-agent/code/internal/engine"
-	"github.com/RestlessDev/simple-container-agent/code/internal/sys"
-	"github.com/RestlessDev/simple-container-agent/code/internal/testutil"
-	"github.com/RestlessDev/simple-container-agent/code/pkg/apitypes"
+	"github.com/RestlessDev/simple-container-agent/internal/apierr"
+	"github.com/RestlessDev/simple-container-agent/internal/apiserver"
+	"github.com/RestlessDev/simple-container-agent/internal/crypto/sign"
+	"github.com/RestlessDev/simple-container-agent/internal/engine"
+	"github.com/RestlessDev/simple-container-agent/internal/sys"
+	"github.com/RestlessDev/simple-container-agent/internal/testutil"
+	"github.com/RestlessDev/simple-container-agent/pkg/apitypes"
 )
 
 // fakeReadiness is a scriptable Readiness.
@@ -34,16 +34,17 @@ func (f *fakeReadiness) Ready() (bool, string) { return f.ok, "" }
 // testEnv wires a real apiserver.Server with the deployment routes and
 // fake dependencies.
 type testEnv struct {
-	t   *testing.T
-	api *apiserver.Server
-	clk sys.Clock
-	sg  *testSigner
-	ro  *testSigner
-	eng *fakeEngine
-	st  *fakeState
-	ops *fakeOps
-	res *fakeRestore
-	hn  *fakeHostnames
+	t    *testing.T
+	api  *apiserver.Server
+	clk  sys.Clock
+	sg   *testSigner
+	ro   *testSigner
+	eng  *fakeEngine
+	st   *fakeState
+	ops  *fakeOps
+	res  *fakeRestore
+	hn   *fakeHostnames
+	feat *fakeFeatures
 }
 
 func newTestEnv(t *testing.T) *testEnv {
@@ -58,15 +59,16 @@ func newTestEnvDeps(t *testing.T, mod func(*Deps)) *testEnv {
 	pub, priv, _ := ed25519.GenerateKey(nil)
 	roPub, roPriv, _ := ed25519.GenerateKey(nil)
 	env := &testEnv{
-		t:   t,
-		clk: clk,
-		eng: &fakeEngine{},
-		st:  &fakeState{},
-		ops: &fakeOps{},
-		res: &fakeRestore{},
-		hn:  &fakeHostnames{},
-		sg:  &testSigner{t: t, clk: clk, priv: priv, keyID: "k1"},
-		ro:  &testSigner{t: t, clk: clk, priv: roPriv, keyID: "k2"},
+		t:    t,
+		clk:  clk,
+		eng:  &fakeEngine{},
+		st:   &fakeState{},
+		ops:  &fakeOps{},
+		res:  &fakeRestore{},
+		hn:   &fakeHostnames{},
+		feat: &fakeFeatures{},
+		sg:   &testSigner{t: t, clk: clk, priv: priv, keyID: "k1"},
+		ro:   &testSigner{t: t, clk: clk, priv: roPriv, keyID: "k2"},
 	}
 	cert, _ := testutil.GenCert(t)
 	s := apiserver.New(apiserver.Options{
@@ -83,10 +85,12 @@ func newTestEnvDeps(t *testing.T, mod func(*Deps)) *testEnv {
 	})
 	d := Deps{
 		Engine:    env.eng,
+		Lifecycle: env.eng,
 		State:     env.st,
 		Ops:       env.ops,
 		Restore:   env.res,
 		Hostnames: env.hn,
+		Features:  env.feat,
 		Clock:     clk,
 		Log:       testLogger(),
 	}
@@ -168,6 +172,11 @@ type fakeEngine struct {
 	patchFn     func(ctx context.Context, id string, p apitypes.DeploymentPatch) (apitypes.Operation, error)
 	hostnamesFn func(ctx context.Context, id string, h apitypes.HostnamesRequest) (apitypes.Operation, error)
 	redeployFn  func(ctx context.Context, id, service string, pull bool) (apitypes.Operation, error)
+	startFn     func(ctx context.Context, id, service string) (apitypes.Operation, error)
+	stopFn      func(ctx context.Context, id, service string, timeoutS int) (apitypes.Operation, error)
+	restartFn   func(ctx context.Context, id, service string) (apitypes.Operation, error)
+	deleteFn    func(ctx context.Context, id string, o engine.DeleteOptions) (apitypes.Operation, error)
+	execFn      func(ctx context.Context, id string, req apitypes.ExecRequest) (apitypes.Operation, error)
 
 	creates     int
 	lastReq     apitypes.DeploymentRequest
@@ -178,6 +187,11 @@ type fakeEngine struct {
 	lastHost    apitypes.HostnamesRequest
 	lastService string
 	lastPull    bool
+	lastTimeout int
+	lastDelete  engine.DeleteOptions
+	lastExec    apitypes.ExecRequest
+	execCalls   int
+	deletes     int
 }
 
 func (f *fakeEngine) Create(ctx context.Context, req apitypes.DeploymentRequest) (apitypes.Operation, error) {
@@ -248,6 +262,58 @@ func (f *fakeEngine) Redeploy(ctx context.Context, id, service string, pull bool
 	}
 	return apitypes.Operation{ID: opID("r"), Kind: apitypes.OpDeploymentRedeploy, DeploymentID: id, State: apitypes.OpRunning}, nil
 }
+
+func (f *fakeEngine) Start(ctx context.Context, id, service string) (apitypes.Operation, error) {
+	f.lastService = service
+	if f.startFn != nil {
+		return f.startFn(ctx, id, service)
+	}
+	return apitypes.Operation{ID: opID("s"), Kind: apitypes.OpDeploymentStart, DeploymentID: id, State: apitypes.OpRunning}, nil
+}
+
+func (f *fakeEngine) Stop(ctx context.Context, id, service string, timeoutS int) (apitypes.Operation, error) {
+	f.lastService = service
+	f.lastTimeout = timeoutS
+	if f.stopFn != nil {
+		return f.stopFn(ctx, id, service, timeoutS)
+	}
+	return apitypes.Operation{ID: opID("t"), Kind: apitypes.OpDeploymentStop, DeploymentID: id, State: apitypes.OpRunning}, nil
+}
+
+func (f *fakeEngine) Restart(ctx context.Context, id, service string) (apitypes.Operation, error) {
+	f.lastService = service
+	if f.restartFn != nil {
+		return f.restartFn(ctx, id, service)
+	}
+	return apitypes.Operation{ID: opID("rs"), Kind: apitypes.OpDeploymentRestart, DeploymentID: id, State: apitypes.OpRunning}, nil
+}
+
+func (f *fakeEngine) Delete(ctx context.Context, id string, o engine.DeleteOptions) (apitypes.Operation, error) {
+	f.deletes++
+	f.lastDelete = o
+	if f.deleteFn != nil {
+		return f.deleteFn(ctx, id, o)
+	}
+	return apitypes.Operation{ID: opID("d"), Kind: apitypes.OpDeploymentDelete, DeploymentID: id, State: apitypes.OpRunning}, nil
+}
+
+func (f *fakeEngine) Exec(ctx context.Context, id string, req apitypes.ExecRequest) (apitypes.Operation, error) {
+	f.execCalls++
+	f.lastExec = req
+	if f.execFn != nil {
+		return f.execFn(ctx, id, req)
+	}
+	return apitypes.Operation{ID: opID("e"), Kind: apitypes.OpDeploymentExec, DeploymentID: id, State: apitypes.OpRunning}, nil
+}
+
+// fakeFeatures implements ExecFeature. Exec is enabled only when the
+// local configuration AND the fleet flag both allow it (guide §11.6).
+type fakeFeatures struct {
+	local bool
+	fleet bool
+}
+
+func (f *fakeFeatures) Exec() bool { return f.local && f.fleet }
 
 // fakeState implements StateReader.
 type fakeState struct {

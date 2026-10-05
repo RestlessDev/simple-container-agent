@@ -1,0 +1,25 @@
+{
+  "status": "degraded",
+  "checks": {
+    "clock": {
+      "ok": false,
+      "skew_ms": -12
+    },
+    "config": {
+      "ok": true,
+      "applied_generation": 3
+    },
+    "podman": {
+      "ok": true,
+      "version": "5.0.0",
+      "backend": "podman"
+    },
+    "wireguard": {
+      "ok": true,
+      "last_handshake": "2026-09-20T15:04:20Z"
+    }
+  },
+  "degraded_reasons": [
+    "clock: skew -12ms exceeds 100ms"
+  ]
+}

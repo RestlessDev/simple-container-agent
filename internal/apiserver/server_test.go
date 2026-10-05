@@ -23,10 +23,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/crypto/sign"
-	"github.com/RestlessDev/simple-container-agent/code/internal/sys"
-	"github.com/RestlessDev/simple-container-agent/code/internal/testutil"
-	"github.com/RestlessDev/simple-container-agent/code/pkg/apitypes"
+	"github.com/RestlessDev/simple-container-agent/internal/crypto/sign"
+	"github.com/RestlessDev/simple-container-agent/internal/sys"
+	"github.com/RestlessDev/simple-container-agent/internal/testutil"
 )
 
 // fakeReadiness is a scriptable Readiness.
@@ -50,6 +49,11 @@ func testServer(t *testing.T, ready Readiness, keys ...ed25519.PublicKey) (*Serv
 		Rnd:    testutil.SeededRand(1),
 		Logger: testLogger(),
 	})
+	// Probe route: the TLS/signature tests need a signed, ready-exempt
+	// endpoint; the real /v1/agent/health lives in agentapi (task 26).
+	s.HandleFunc("GET /v1/probe", func(w http.ResponseWriter, r *http.Request) {
+		WriteJSON(w, http.StatusOK, map[string]string{"ok": "true"})
+	}, ServeWhenNotReady())
 	srv := httptest.NewUnstartedServer(s.Handler())
 	srv.TLS = s.TLSConfig()
 	srv.StartTLS()
@@ -195,7 +199,7 @@ func TestServer_RejectsClientWithoutCertificate(t *testing.T) {
 	if err := conn.Handshake(); err != nil {
 		return // rejected during handshake is fine
 	}
-	if _, err := conn.Write([]byte("GET /v1/agent/health HTTP/1.1\r\nHost: x\r\n\r\n")); err != nil {
+	if _, err := conn.Write([]byte("GET /v1/probe HTTP/1.1\r\nHost: x\r\n\r\n")); err != nil {
 		return // rejected on write is fine
 	}
 	if _, err := conn.Read(make([]byte, 1)); err == nil {
@@ -211,7 +215,7 @@ func TestServer_RejectsUnpinnedClientKey(t *testing.T) {
 		return // rejected during handshake is fine
 	}
 	defer func() { _ = conn.Close() }()
-	if _, err := conn.Write([]byte("GET /v1/agent/health HTTP/1.1\r\nHost: x\r\n\r\n")); err != nil {
+	if _, err := conn.Write([]byte("GET /v1/probe HTTP/1.1\r\nHost: x\r\n\r\n")); err != nil {
 		return
 	}
 	if _, err := conn.Read(make([]byte, 1)); err == nil {
@@ -223,7 +227,7 @@ func TestServer_AcceptsPinnedClientKey(t *testing.T) {
 	cert, pub := clientCert(t)
 	clk := sys.NewFakeClock(time.Date(2026, 9, 21, 0, 0, 0, 0, time.UTC))
 	_, srv := testServer(t, nil, pub)
-	resp, err := doSignedTLSRequest(t, srv.Listener.Addr().String(), cert, "k1", clk, "GET", "/v1/agent/health", nil)
+	resp, err := doSignedTLSRequest(t, srv.Listener.Addr().String(), cert, "k1", clk, "GET", "/v1/probe", nil)
 	if err != nil {
 		t.Fatalf("request: %v", err)
 	}
@@ -231,12 +235,12 @@ func TestServer_AcceptsPinnedClientKey(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status: got %d, want 200", resp.StatusCode)
 	}
-	var h apitypes.Health
-	if err := json.NewDecoder(resp.Body).Decode(&h); err != nil {
-		t.Fatalf("decode health: %v", err)
+	var body map[string]string
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatalf("decode probe: %v", err)
 	}
-	if h.Status != "ok" || len(h.Checks) != 0 || len(h.DegradedReasons) != 0 {
-		t.Fatalf("health body: %+v", h)
+	if body["ok"] != "true" {
+		t.Fatalf("probe body: %+v", body)
 	}
 }
 
@@ -262,7 +266,7 @@ func TestServer_KeySetReplaceTakesEffectWithoutRestart(t *testing.T) {
 	s, srv := testServer(t, nil, pubA)
 
 	// certA works.
-	resp, err := doSignedTLSRequest(t, srv.Listener.Addr().String(), certA, "k1", clk, "GET", "/v1/agent/health", nil)
+	resp, err := doSignedTLSRequest(t, srv.Listener.Addr().String(), certA, "k1", clk, "GET", "/v1/probe", nil)
 	if err != nil {
 		t.Fatalf("certA request: %v", err)
 	}
@@ -273,7 +277,7 @@ func TestServer_KeySetReplaceTakesEffectWithoutRestart(t *testing.T) {
 
 	// Add pubB: a new connection with certB now works.
 	s.opts.Keys.Replace(pinnedKeys(pubA, pubB))
-	resp, err = doSignedTLSRequest(t, srv.Listener.Addr().String(), certB, "k2", clk, "GET", "/v1/agent/health", nil)
+	resp, err = doSignedTLSRequest(t, srv.Listener.Addr().String(), certB, "k2", clk, "GET", "/v1/probe", nil)
 	if err != nil {
 		t.Fatalf("certB request after replace: %v", err)
 	}
@@ -288,14 +292,14 @@ func TestServer_KeySetReplaceTakesEffectWithoutRestart(t *testing.T) {
 	conn, err := tlsClient(t, srv.Listener.Addr().String(), certB)
 	if err == nil {
 		// Handshake may succeed; the failure appears on first read/write.
-		_, werr := conn.Write([]byte("GET /v1/agent/health HTTP/1.1\r\nHost: x\r\n\r\n"))
+		_, werr := conn.Write([]byte("GET /v1/probe HTTP/1.1\r\nHost: x\r\n\r\n"))
 		_, rerr := conn.Read(make([]byte, 1))
 		_ = conn.Close()
 		if werr == nil && rerr == nil {
 			t.Fatalf("certB still accepted after removal")
 		}
 	}
-	resp, err = doSignedTLSRequest(t, srv.Listener.Addr().String(), certA, "k1", clk, "GET", "/v1/agent/health", nil)
+	resp, err = doSignedTLSRequest(t, srv.Listener.Addr().String(), certA, "k1", clk, "GET", "/v1/probe", nil)
 	if err != nil {
 		t.Fatalf("existing certA connection failed after replace: %v", err)
 	}
@@ -310,7 +314,7 @@ func TestServer_ClientCertExpiryIgnored(t *testing.T) {
 	pub := cert.Leaf.PublicKey.(ed25519.PublicKey)
 	clk := sys.NewFakeClock(time.Date(2026, 9, 21, 0, 0, 0, 0, time.UTC))
 	_, srv := testServer(t, nil, pub)
-	resp, err := doSignedTLSRequest(t, srv.Listener.Addr().String(), cert, "k1", clk, "GET", "/v1/agent/health", nil)
+	resp, err := doSignedTLSRequest(t, srv.Listener.Addr().String(), cert, "k1", clk, "GET", "/v1/probe", nil)
 	if err != nil {
 		t.Fatalf("expired cert request: %v", err)
 	}
@@ -340,6 +344,7 @@ func TestNotReady_Returns503JSONForEveryRouteExceptHealthAndInfo(t *testing.T) {
 		WriteJSON(w, http.StatusOK, map[string]string{"ok": "true"})
 	}
 	s.HandleFunc("GET /v1/agent/info", ok, ServeWhenNotReady())
+	s.HandleFunc("GET /v1/agent/health", ok, ServeWhenNotReady())
 	s.HandleFunc("GET /v1/probe-a", ok, ServeWhenNotReady())
 	s.HandleFunc("GET /v1/probe-b", ok)
 	s.HandleFunc("POST /v1/probe-c", ok)

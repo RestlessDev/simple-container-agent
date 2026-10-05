@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/RestlessDev/simple-container-agent/code/internal/crypto/sign"
-	"github.com/RestlessDev/simple-container-agent/code/internal/sys"
-	"github.com/RestlessDev/simple-container-agent/code/internal/testutil"
+	"github.com/RestlessDev/simple-container-agent/internal/crypto/sign"
+	"github.com/RestlessDev/simple-container-agent/internal/sys"
+	"github.com/RestlessDev/simple-container-agent/internal/testutil"
 )
 
 // authServer builds a Server with one pinned admin key, replay
@@ -38,6 +38,11 @@ func authServer(t *testing.T, ready Readiness) (*Server, *testSigner, sys.Clock)
 		Rnd:    testutil.SeededRand(1),
 		Logger: testLogger(),
 	})
+	// Probe route: the signature tests need a signed, ready-exempt
+	// endpoint; the real /v1/agent/health lives in agentapi (task 26).
+	s.HandleFunc("GET /v1/probe", func(w http.ResponseWriter, r *http.Request) {
+		WriteJSON(w, http.StatusOK, map[string]string{"ok": "true"})
+	}, ServeWhenNotReady())
 	return s, &testSigner{t: t, clk: clk, priv: priv, keyID: "k1"}, clk
 }
 
@@ -70,6 +75,7 @@ func authBody(t *testing.T, rr *httptest.ResponseRecorder) (code, reason, messag
 func TestSignature_HealthAndInfoRequireSignature(t *testing.T) {
 	s, sg, _ := authServer(t, nil)
 	s.HandleFunc("GET /v1/agent/info", func(w http.ResponseWriter, r *http.Request) { WriteJSON(w, 200, map[string]string{"ok": "true"}) })
+	s.HandleFunc("GET /v1/agent/health", func(w http.ResponseWriter, r *http.Request) { WriteJSON(w, 200, map[string]string{"ok": "true"}) }, ServeWhenNotReady())
 
 	for _, path := range []string{"/v1/agent/health", "/v1/agent/info"} {
 		rr := doReq(t, s, httptest.NewRequest("GET", path, nil))
@@ -109,7 +115,6 @@ func TestSignature_UnknownPathUnsignedIs401(t *testing.T) {
 
 func TestSignature_ReasonIsOneOfThreeValues(t *testing.T) {
 	s, sg, clk := authServer(t, nil)
-	s.HandleFunc("GET /v1/probe", func(w http.ResponseWriter, r *http.Request) { WriteJSON(w, 200, map[string]string{"ok": "true"}) })
 
 	// A valid request to copy headers from.
 	good := sg.req("GET", "/v1/probe", nil)
@@ -186,6 +191,7 @@ func TestSignature_ReasonIsOneOfThreeValues(t *testing.T) {
 func TestNotReady_SignedHealthAndInfoStillServed(t *testing.T) {
 	ready := &fakeReadiness{ok: false}
 	s, sg, _ := authServer(t, ready)
+	s.HandleFunc("GET /v1/agent/health", func(w http.ResponseWriter, r *http.Request) { WriteJSON(w, 200, map[string]string{"ok": "true"}) }, ServeWhenNotReady())
 	s.HandleFunc("GET /v1/deployments", func(w http.ResponseWriter, r *http.Request) { WriteJSON(w, 200, map[string]string{"ok": "true"}) })
 
 	rr := doReq(t, s, sg.req("GET", "/v1/agent/health", nil))
@@ -237,7 +243,7 @@ func TestSignature_ValidRequestReachesHandler(t *testing.T) {
 
 func TestSignature_MissingHeaders401(t *testing.T) {
 	s, _, _ := authServer(t, nil)
-	rr := doReq(t, s, httptest.NewRequest("GET", "/v1/agent/health", nil))
+	rr := doReq(t, s, httptest.NewRequest("GET", "/v1/probe", nil))
 	if rr.Code != http.StatusUnauthorized {
 		t.Fatalf("got %d, want 401", rr.Code)
 	}
@@ -245,7 +251,7 @@ func TestSignature_MissingHeaders401(t *testing.T) {
 
 func TestSignature_BadSignature401(t *testing.T) {
 	s, sg, _ := authServer(t, nil)
-	req := sg.req("GET", "/v1/agent/health", nil)
+	req := sg.req("GET", "/v1/probe", nil)
 	req.Header.Set("X-SCA-Signature", base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{0x02}, 64)))
 	rr := doReq(t, s, req)
 	if rr.Code != http.StatusUnauthorized {
@@ -255,7 +261,7 @@ func TestSignature_BadSignature401(t *testing.T) {
 
 func TestSignature_StaleTimestamp401_details_stale(t *testing.T) {
 	s, sg, clk := authServer(t, nil)
-	req := sg.req("GET", "/v1/agent/health", nil)
+	req := sg.req("GET", "/v1/probe", nil)
 	req.Header.Set("X-SCA-Timestamp", strconv.FormatInt(clk.Now().Unix()+61, 10))
 	rr := doReq(t, s, req)
 	if rr.Code != http.StatusUnauthorized {
@@ -269,7 +275,7 @@ func TestSignature_StaleTimestamp401_details_stale(t *testing.T) {
 
 func TestSignature_Replay401_details_replayed(t *testing.T) {
 	s, sg, _ := authServer(t, nil)
-	req := sg.req("GET", "/v1/agent/health", nil)
+	req := sg.req("GET", "/v1/probe", nil)
 	rr := doReq(t, s, req)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("first: got %d, want 200", rr.Code)
@@ -286,9 +292,9 @@ func TestSignature_Replay401_details_replayed(t *testing.T) {
 
 func TestSignature_UnknownKeyIndistinguishableFromBadSignature(t *testing.T) {
 	s, sg, _ := authServer(t, nil)
-	unknown := sg.req("GET", "/v1/agent/health", nil)
+	unknown := sg.req("GET", "/v1/probe", nil)
 	unknown.Header.Set("X-SCA-Key-Id", "k-unknown")
-	bad := sg.req("GET", "/v1/agent/health", nil)
+	bad := sg.req("GET", "/v1/probe", nil)
 	bad.Header.Set("X-SCA-Signature", base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{0x03}, 64)))
 	rr1 := doReq(t, s, unknown)
 	rr2 := doReq(t, s, bad)
@@ -352,14 +358,14 @@ func TestSignature_NonceNotBurnedByBadSignature(t *testing.T) {
 	// A bad signature with a fresh nonce must not mark the nonce as
 	// seen, so the same nonce with a good signature still works.
 	nonce := testNonce(99)
-	bad := httptest.NewRequest("GET", "/v1/agent/health", nil)
+	bad := httptest.NewRequest("GET", "/v1/probe", nil)
 	sign.Sign(sg.priv, sg.keyID, bad, nil, sg.clk.Now(), nonce)
 	bad.Header.Set("X-SCA-Signature", base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{0x04}, 64)))
 	rr := doReq(t, s, bad)
 	if rr.Code != http.StatusUnauthorized {
 		t.Fatalf("bad signature: got %d, want 401", rr.Code)
 	}
-	good := httptest.NewRequest("GET", "/v1/agent/health", nil)
+	good := httptest.NewRequest("GET", "/v1/probe", nil)
 	sign.Sign(sg.priv, sg.keyID, good, nil, sg.clk.Now(), nonce)
 	rr = doReq(t, s, good)
 	if rr.Code != http.StatusOK {
@@ -382,11 +388,11 @@ func TestMiddlewareOrder(t *testing.T) {
 	// 1) and after role (last), proving the chain order.
 	s.mws = append(s.mws[:2], append([]Middleware{probe("after-requestID")}, s.mws[2:]...)...)
 	s.mws = append(s.mws, probe("after-role"))
-	s.HandleFunc("GET /v1/probe", func(w http.ResponseWriter, r *http.Request) {
+	s.HandleFunc("GET /v1/probe-order", func(w http.ResponseWriter, r *http.Request) {
 		order = append(order, "handler")
 		WriteJSON(w, 200, map[string]string{"ok": "true"})
 	})
-	rr := doReq(t, s, sg.req("GET", "/v1/probe", nil))
+	rr := doReq(t, s, sg.req("GET", "/v1/probe-order", nil))
 	if rr.Code != http.StatusOK {
 		t.Fatalf("got %d, want 200", rr.Code)
 	}
@@ -417,7 +423,7 @@ func TestSignature_HandlerPanicIsRecoveredAs500JSON(t *testing.T) {
 
 func TestSignature_HeadersCaseInsensitive(t *testing.T) {
 	s, sg, _ := authServer(t, nil)
-	req := sg.req("GET", "/v1/agent/health", nil)
+	req := sg.req("GET", "/v1/probe", nil)
 	// Re-set the headers in lower case; Go canonicalizes on Get, but the
 	// test proves the middleware does not depend on header casing.
 	for _, h := range []string{"X-SCA-Key-Id", "X-SCA-Timestamp", "X-SCA-Nonce", "X-SCA-Signature"} {
