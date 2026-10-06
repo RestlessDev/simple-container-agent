@@ -27,6 +27,7 @@ type Deps struct {
 	State    DeploymentState
 	Targets  TargetStore
 	Verifier Verifier
+	Restorer RestoreRunner
 	Open     func(sv apitypes.SealedValue, aad []byte) ([]byte, error)
 }
 

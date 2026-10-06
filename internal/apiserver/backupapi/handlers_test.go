@@ -267,13 +267,16 @@ func TestBackup_PutTargetsBadName(t *testing.T) {
 var _ = archive.Recipient{}
 
 type fakeVerifier struct {
+	mu  sync.Mutex
 	res *backup.VerifyResult
 	err error
 	ran bool
 }
 
 func (f *fakeVerifier) Verify(ctx context.Context, req backup.VerifyRequest) (*backup.VerifyResult, error) {
+	f.mu.Lock()
 	f.ran = true
+	f.mu.Unlock()
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -304,8 +307,19 @@ func TestVerify_ValidatesAndSucceeds(t *testing.T) {
 	if len(started) != 1 || started[0] != apitypes.OpBackupVerify {
 		t.Fatalf("op kinds = %v", started)
 	}
-	if !v.ran {
-		t.Fatal("verify did not run")
+	// The verify runs in a background operation goroutine; poll for it.
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		v.mu.Lock()
+		ran := v.ran
+		v.mu.Unlock()
+		if ran {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("verify did not run")
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 
