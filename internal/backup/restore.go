@@ -1,0 +1,422 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package backup
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/RestlessDev/simple-container-agent/internal/backup/archive"
+	"github.com/RestlessDev/simple-container-agent/internal/backup/s3"
+	"github.com/RestlessDev/simple-container-agent/pkg/apitypes"
+)
+
+// VerifyResult is the verify operation result (guide §16.6): downloads a
+// backup end to end and validates every part, reporting the part/byte
+// accounting.
+type VerifyResult struct {
+	OK    bool  `json:"ok"`
+	Parts int   `json:"parts"`
+	Bytes int64 `json:"bytes"`
+}
+
+// VerifyRequest describes a verify (guide §16.6): which target,
+// deployment and backup to validate, plus the already-unsealed data key
+// (the caller opens sealed_key before calling).
+type VerifyRequest struct {
+	Target       string
+	DeploymentID string
+	BackupID     string
+	DataKey      archive.DataKey
+}
+
+// RestoreRequest describes a restore (guide §16.6): the new deployment id
+// to create, the source deployment id whose backup's objects are read,
+// the target's name and backup id, plus the already-unsealed data key and
+// whether to start the result.
+type RestoreRequest struct {
+	DeploymentID       string // new (target) deployment id
+	SourceDeploymentID string // where the backup objects live
+	Target             string
+	BackupID           string
+	DataKey            archive.DataKey
+	Start              bool
+}
+
+// RestoreEngine is the deployment-side surface the restore pipeline
+// drives. It owns skeleton creation (empty volumes with their quotas and
+// a fresh id-map index), the volume-data swap-in, image pull, stack
+// creation, overrides, start and post-deploy. The production
+// implementation is wired in task 45/46; tests use a fake.
+type RestoreEngine interface {
+	// CreateSkeleton creates the deployment with start=false and returns
+	// the id-map UID/GID base and volume mountpoints keyed by volume base
+	// name. Volumes exist (with their quotas) but are empty.
+	CreateSkeleton(ctx context.Context, req apitypes.DeploymentRequest) (idMapBase int, mounts map[string]string, err error)
+
+	// SwapInVolumes atomically replaces each skeleton volume's contents
+	// with the staged extracted tree at the given paths.
+	SwapInVolumes(ctx context.Context, depID string, staged map[string]string) error
+
+	// BuildStack pulls images, creates the stack with the allocated ports,
+	// applies overrides and starts it when start=true, running post_deploy
+	// per its run policy. A failure leaves nothing behind.
+	BuildStack(ctx context.Context, depID string, start bool, overrides *apitypes.RestoreOverrides) (*apitypes.Deployment, error)
+
+	// ResealSecrets re-encrypts the restored secrets with this agent's
+	// at-rest box for the given deployment, so the restored deployment
+	// holds working secret values.
+	ResealSecrets(ctx context.Context, depID string, secrets []byte) error
+
+	// DeleteSkeleton tears down everything the restore created, for the
+	// failed-restore path (guide §16.6 "leaves nothing behind").
+	DeleteSkeleton(ctx context.Context, depID string) error
+}
+
+// Restorer runs the restore and verify pipelines (guide §16.5/16.6). It
+// is HTTP-free; the backupapi package wires it to the engine, the target
+// store and the operation recorder.
+type Restorer struct {
+	Store                 Store
+	AllowInsecureEndpoint bool
+	BandwidthLimit        int64
+	ResolveCredentials    func(ctx context.Context, targetName string) (Credentials, error)
+	Logger                *slog.Logger
+
+	engine RestoreEngine
+	// newClient is an override hook for tests; nil builds a real client.
+	newClient func(ctx context.Context, t Target) (*s3.Client, error)
+}
+
+func (r *Restorer) logger() *slog.Logger {
+	if r.Logger != nil {
+		return r.Logger
+	}
+	return slog.New(slog.DiscardHandler)
+}
+
+// Verify downloads and validates a backup end to end without restoring
+// (guide §16.6). Every part is streamed through its sha256 and the
+// manifest MAC is checked.
+func (r *Restorer) Verify(ctx context.Context, req VerifyRequest) (*VerifyResult, error) {
+	client, base, err := r.prepare(ctx, req.Target, req.DeploymentID, req.BackupID)
+	if err != nil {
+		return nil, err
+	}
+	v, err := r.loadManifest(ctx, client, base, req.DataKey)
+	if err != nil {
+		return nil, err
+	}
+	if err := archive.VerifyParts(&v.m, func(name string) (io.ReadCloser, error) {
+		return r.openObject(ctx, client, base, name)
+	}); err != nil {
+		return nil, err
+	}
+	var total int64
+	for _, p := range v.m.Parts {
+		total += p.Size
+	}
+	return &VerifyResult{OK: true, Parts: len(v.m.Parts), Bytes: total}, nil
+}
+
+// Restore restores a deployment from a backup (guide §16.6). The data
+// key has already been unsealed by the caller (backupapi opens sealed_key
+// with AAD <new_deployment_id>|restore_key). req carries the target
+// deployment id, the source backup and the start flag. The spec, secrets
+// and volume data come from the backup; only hostnames, resources and env
+// may be overridden.
+func (r *Restorer) Restore(ctx context.Context, req RestoreRequest, overrides *apitypes.RestoreOverrides) (*apitypes.Deployment, error) {
+	if r.engine == nil {
+		return nil, errors.New("restore: no restore engine")
+	}
+	client, base, err := r.prepare(ctx, req.Target, req.SourceDeploymentID, req.BackupID)
+	if err != nil {
+		return nil, err
+	}
+	v, err := r.loadManifest(ctx, client, base, req.DataKey)
+	if err != nil {
+		return nil, err
+	}
+
+	// The key handshake bound the data key to this deployment id; the
+	// backup's own deployment id is only informational for migration.
+	spec, err := r.decryptStream(ctx, client, base, v, "spec.json.enc", "spec.json.enc")
+	if err != nil {
+		return nil, fmt.Errorf("restore: spec: %w", err)
+	}
+	secrets, err := r.decryptStream(ctx, client, base, v, "secrets.json.enc", "secrets.json.enc")
+	if err != nil {
+		return nil, fmt.Errorf("restore: secrets: %w", err)
+	}
+	createReq, err := r.buildCreateReq(req, overrides, spec)
+	if err != nil {
+		return nil, err
+	}
+
+	// Validate every part in the store before touching the disk.
+	if err := archive.VerifyParts(&v.m, func(name string) (io.ReadCloser, error) {
+		return r.openObject(ctx, client, base, name)
+	}); err != nil {
+		return nil, fmt.Errorf("restore: verify parts: %w", err)
+	}
+
+	idMapBase, mounts, err := r.engine.CreateSkeleton(ctx, createReq)
+	if err != nil {
+		return nil, err
+	}
+	if err := r.stageVolumes(ctx, client, base, v, mounts, idMapBase); err != nil {
+		_ = r.engine.DeleteSkeleton(ctx, req.DeploymentID)
+		return nil, err
+	}
+	if err := r.engine.ResealSecrets(ctx, req.DeploymentID, secrets); err != nil {
+		_ = r.engine.DeleteSkeleton(ctx, req.DeploymentID)
+		return nil, err
+	}
+
+	dep, err := r.engine.BuildStack(ctx, req.DeploymentID, req.Start, overrides)
+	if err != nil {
+		_ = r.engine.DeleteSkeleton(ctx, req.DeploymentID)
+		return nil, err
+	}
+	return dep, nil
+}
+
+// prepare resolves the target, builds an S3 client and returns the
+// backup's object prefix.
+func (r *Restorer) prepare(ctx context.Context, targetName, depID, backupID string) (*s3.Client, string, error) {
+	t, err := r.Store.Get(ctx, targetName)
+	if err != nil {
+		return nil, "", err
+	}
+	client, err := r.buildClient(ctx, t)
+	if err != nil {
+		return nil, "", err
+	}
+	return client, objBase(t, depID, backupID), nil
+}
+
+// buildClient returns an S3 client for the target, resolving credentials
+// at use time (rotation-safe), mirroring the orchestrator.
+func (r *Restorer) buildClient(ctx context.Context, t Target) (*s3.Client, error) {
+	if r.newClient != nil {
+		return r.newClient(ctx, t)
+	}
+	if r.ResolveCredentials == nil {
+		return nil, errors.New("restore: ResolveCredentials not set")
+	}
+	res, err := r.ResolveCredentials(ctx, t.Name)
+	if err != nil {
+		return nil, err
+	}
+	return s3.New(s3.Options{
+		Endpoint:                t.Endpoint,
+		Region:                  t.Region,
+		Bucket:                  t.Bucket,
+		PathStyle:               t.PathStyle,
+		AccessKey:               res.AccessKeyID,
+		SecretKey:               &res.SecretAccessKey,
+		Insecure:                r.AllowInsecureEndpoint,
+		BandwidthLimitBytesPerS: r.BandwidthLimit,
+	})
+}
+
+// objBase is the object prefix under which a backup's objects live.
+func objBase(t Target, depID, backupID string) string {
+	return strings.TrimSuffix(t.Prefix, "/") + "/" + depID + "/" + backupID
+}
+
+// openObject returns a streaming reader for one part object under base.
+// Part names in the manifest may contain "/" (e.g. volumes/<name>), which
+// the writer flattens to "_" in the object key (see safeName); the reader
+// applies the same normalization.
+func (r *Restorer) openObject(ctx context.Context, client *s3.Client, base, name string) (io.ReadCloser, error) {
+	pr, pw := io.Pipe()
+	go func() {
+		defer pw.Close()
+		if err := client.GetObject(ctx, base+"/"+safeName(name), pw, ""); err != nil {
+			_ = pw.CloseWithError(err)
+		}
+	}()
+	return pr, nil
+}
+
+// manifestHandle couples a loaded, MAC-verified manifest with the data
+// key used to verify it.
+type manifestHandle struct {
+	m       apitypes.Manifest
+	dataKey archive.DataKey
+}
+
+func (r *Restorer) loadManifest(ctx context.Context, client *s3.Client, base string, dk archive.DataKey) (*manifestHandle, error) {
+	raw, err := client.GetObjectBytes(ctx, base+"/manifest.json")
+	if err != nil {
+		return nil, fmt.Errorf("restore: fetch manifest: %w", err)
+	}
+	var m apitypes.Manifest
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return nil, fmt.Errorf("restore: parse manifest: %w", err)
+	}
+	if err := archive.VerifyManifestMAC(&m, dk); err != nil {
+		return nil, fmt.Errorf("restore: manifest mac: %w", err)
+	}
+	return &manifestHandle{m: m, dataKey: dk}, nil
+}
+
+// streamParts returns the manifest parts of one archive stream (prefix
+// matching e.g. "spec.json.enc."), in numeric order.
+func streamParts(m *apitypes.Manifest, streamBase string) []string {
+	prefix := streamBase + "."
+	var names []string
+	for _, p := range m.Parts {
+		if strings.HasPrefix(p.Name, prefix) {
+			names = append(names, p.Name)
+		}
+	}
+	sort.Slice(names, func(i, j int) bool {
+		return partIndex(names[i]) < partIndex(names[j])
+	})
+	return names
+}
+
+func partIndex(name string) int {
+	var n int
+	_, _ = fmt.Sscanf(name[strings.LastIndexByte(name, '.')+1:], "%d", &n)
+	return n
+}
+
+// decryptStream decrypts one archive stream to a buffer, streaming it
+// part by part from object storage. stream is the AEAD stream id used by
+// the writer ("spec.json.enc", "secrets.json.enc", or "volume:<name>");
+// streamBase is the part-naming prefix (identical to stream except for
+// volumes, where it is "volumes/<name>.tar.zst.enc").
+func (r *Restorer) decryptStream(ctx context.Context, client *s3.Client, base string, v *manifestHandle, stream, streamBase string) ([]byte, error) {
+	names := streamParts(&v.m, streamBase)
+	if len(names) == 0 {
+		return nil, io.ErrUnexpectedEOF
+	}
+	parts := make([]io.Reader, 0, len(names))
+	for _, n := range names {
+		rc, err := r.openObject(ctx, client, base, n)
+		if err != nil {
+			return nil, err
+		}
+		parts = append(parts, rc)
+	}
+	var out bytes.Buffer
+	if err := archive.DecryptStream(v.dataKey, v.m.BackupID, stream, parts, &out, archive.Options{}); err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
+}
+
+// buildCreateReq reconstructs the skeleton create request from the
+// restored spec (the backup's compose, env, registry resources and
+// friends), retargeted to this deployment id, start:false, and the
+// hostnames/resources/env overrides applied. Everything else comes from
+// the backup (guide §16.6).
+func (r *Restorer) buildCreateReq(req RestoreRequest, overrides *apitypes.RestoreOverrides, spec []byte) (apitypes.DeploymentRequest, error) {
+	var base apitypes.DeploymentRequest
+	if err := json.Unmarshal(spec, &base); err != nil {
+		return apitypes.DeploymentRequest{}, fmt.Errorf("restore: invalid spec: %w", err)
+	}
+	if base.Compose == "" {
+		return apitypes.DeploymentRequest{}, fmt.Errorf("restore: spec has no compose; cannot restore")
+	}
+	base.DeploymentID = req.DeploymentID
+	base.Start = boolPtr(false)
+	base.RestoreFrom = nil
+	base.Overrides = nil
+	if overrides != nil {
+		if overrides.Hostnames != nil {
+			base.Hostnames = overrides.Hostnames
+		}
+		if overrides.Resources != nil {
+			base.Resources = overrides.Resources
+		}
+		for k, v := range overrides.Env {
+			if base.Env == nil {
+				base.Env = map[string]string{}
+			}
+			base.Env[k] = v
+		}
+	}
+	return base, nil
+}
+
+// stageVolumes extracts each restored volume archive into a staging tree
+// next to its skeleton mountpoint (uid/gid shifted by the new
+// deployment's id-map base), then asks the engine to atomically swap it
+// in (guide §16.6: "extracts into a temporary directory and swaps it in
+// only when complete"). A volume without an archive stream stays empty.
+func (r *Restorer) stageVolumes(ctx context.Context, client *s3.Client, base string, v *manifestHandle, mounts map[string]string, idMapBase int) error {
+	staged := make(map[string]string, len(mounts)) // vol base -> staged dir
+	cleanup := func() {
+		for _, dir := range staged {
+			_ = os.RemoveAll(dir)
+		}
+	}
+	for volBase, mountpoint := range mounts {
+		streamBase := "volumes/" + volBase + ".tar.zst.enc"
+		names := streamParts(&v.m, streamBase)
+		if len(names) == 0 {
+			continue // empty volume
+		}
+		parts := make([]io.Reader, 0, len(names))
+		for _, n := range names {
+			rc, err := r.openObject(ctx, client, base, n)
+			if err != nil {
+				cleanup()
+				return err
+			}
+			parts = append(parts, rc)
+		}
+		staging := filepath.Join(filepath.Dir(mountpoint), ".scagent-restore-"+filepath.Base(mountpoint))
+		_ = os.RemoveAll(staging)
+		if err := os.MkdirAll(staging, 0o700); err != nil {
+			cleanup()
+			return err
+		}
+		if err := untarVolumeFromParts(ctx, v, "volume:"+volBase, parts, staging, idMapBase); err != nil {
+			cleanup()
+			return err
+		}
+		staged[volBase] = staging
+	}
+	if len(staged) == 0 {
+		return nil
+	}
+	if err := r.engine.SwapInVolumes(ctx, v.m.DeploymentID, staged); err != nil {
+		cleanup()
+		return err
+	}
+	for _, dir := range staged {
+		_ = os.RemoveAll(dir)
+	}
+	return nil
+}
+
+// untarVolumeFromParts decrypts a volume stream and untars it into dir in
+// one pass, streaming part readers from DecryptStream into UntarVolume.
+func untarVolumeFromParts(ctx context.Context, v *manifestHandle, stream string, parts []io.Reader, dir string, idMapBase int) error {
+	pr, pw := io.Pipe()
+	go func() {
+		defer pw.Close()
+		if err := archive.DecryptStream(v.dataKey, v.m.BackupID, stream, parts, pw, archive.Options{}); err != nil {
+			_ = pw.CloseWithError(err)
+		}
+	}()
+	err := archive.UntarVolume(ctx, pr, dir, archive.UntarOptions{UIDOffset: idMapBase, GIDOffset: idMapBase})
+	_ = pr.Close()
+	return err
+}
+
+func boolPtr(b bool) *bool { return &b }
