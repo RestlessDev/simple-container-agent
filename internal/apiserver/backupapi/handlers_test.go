@@ -157,11 +157,20 @@ func TestBackup_CreateRunsBackupAndReturnsOperation(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	o.mu.Lock()
-	succeed := o.succeed
-	o.mu.Unlock()
-	if !succeed {
-		t.Fatal("operation should be marked succeeded")
+	// The operation is marked succeeded just after the backup finishes;
+	// poll for it too (both happen in the same background goroutine).
+	deadline = time.Now().Add(2 * time.Second)
+	for {
+		o.mu.Lock()
+		succeed := o.succeed
+		o.mu.Unlock()
+		if succeed {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("operation should be marked succeeded")
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 
