@@ -1,0 +1,59 @@
+{
+  "data_key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "mac": "NDr1GfcmfbE1RbznSPlUnflbSuWiRT8UMBYk8m704w8",
+  "manifest": {
+    "agent_id": "agt_01HZXK3M9P",
+    "agent_version": "0.1.0",
+    "backup_id": "2026-09-20T03-00-00Z",
+    "chunk_size": 1048576,
+    "cipher": "aes-256-gcm-chunked-v1",
+    "compression": "zstd",
+    "consistency": "stop",
+    "created_at": "2026-09-20T03:00:12Z",
+    "deployment_id": "app-7f3a9c",
+    "parts": [
+      {
+        "name": "spec.json.enc",
+        "sha256": "59e0a3cc7a0c45f96735bf1f06325db90b4bb742f257df12b6b18df3d2126499",
+        "size": 4112
+      },
+      {
+        "name": "secrets.json.enc",
+        "sha256": "474d3c9a0b52b768b7c54affb2c386a921a6b33007109c70be7b536eba176bb4",
+        "size": 1088
+      },
+      {
+        "name": "volumes/pgdata.tar.zst.enc.000",
+        "sha256": "8f74d8eb6bd64d4e823757bdecff2fbe245673f3c79edb092baef88396eb02e0",
+        "size": 67108864
+      },
+      {
+        "name": "volumes/pgdata.tar.zst.enc.001",
+        "sha256": "8e60de76de0c6c50e0f02043d9bfd32ba53b5f0ac0aa06faeb4e3a5cc51f0435",
+        "size": 12582912
+      }
+    ],
+    "recipients": [
+      {
+        "ct": "cC3ZM5LjDKiLFsnVw-jJRpKzQo7lCBBlJ9ri5N0I3hdwLdkzkuMMqIsWydXD6MlG",
+        "enc": "HOYG_93ZnnTqAD7Ogw-O4zsqZFbrTQJXtjQywjIeQPU",
+        "kid": "app-1"
+      },
+      {
+        "ct": "my7YTZ2apYhyAM5qFszwj4L4DqufLdf5Yjq-eSV--8KbLthNnZqliHIAzmoWzPCP",
+        "enc": "XmKwjfIXvmXUaHffC4WUvnb9prWfrZcbDkJIBuJlgXg",
+        "kid": "recovery"
+      }
+    ],
+    "v": 1,
+    "volumes": [
+      {
+        "name": "pgdata",
+        "parts": [
+          "volumes/pgdata.tar.zst.enc.000",
+          "volumes/pgdata.tar.zst.enc.001"
+        ]
+      }
+    ]
+  }
+}

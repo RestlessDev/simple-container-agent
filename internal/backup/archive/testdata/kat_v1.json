@@ -1,0 +1,29 @@
+{
+  "backup_id": "2026-09-20T03-00-00Z",
+  "chunk_size": 1048576,
+  "chunks_per_part": 2,
+  "data_key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "parts": [
+    {
+      "name": "volumes/pgdata.tar.zst.enc.000",
+      "sha256": "94d23b30f1812d6d2dc1735d905f3e101cb86be04e6be09dd07d1a0ff9ca70d9",
+      "size": 2097184
+    },
+    {
+      "name": "volumes/pgdata.tar.zst.enc.001",
+      "sha256": "84af904cc177b362fcac98f1ee339ca807800480a5288c343ad477098fe3548f",
+      "size": 524304
+    }
+  ],
+  "plaintext_rule": {
+    "byte_i": "(i*31) mod 251",
+    "size": 2621440
+  },
+  "secrets": {
+    "ciphertext_hex": "e0f66c25c030fb0f8984992aedfb94538d1f69ac2c",
+    "part_name": "secrets.json.enc",
+    "plaintext_hex": "68656c6c6f",
+    "stream": "secrets"
+  },
+  "stream": "volume:pgdata"
+}

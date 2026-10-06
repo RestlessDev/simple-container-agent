@@ -132,3 +132,17 @@ func sealWithInfo(recipientPub, plaintext, aad, info []byte, rnd io.Reader) (enc
 	}
 	return enc, ct, nil
 }
+
+// SealRaw is the low-level HPKE primitive with a caller-chosen info
+// string (guide §8.2 suite, base mode). It returns the raw enc and
+// ciphertext bytes, not the scagent-sealed-v1 envelope; the backup
+// data-key wrap (task 43) uses it with info "scagent-backup-v1".
+func SealRaw(recipientPub, plaintext, aad, info []byte, rnd io.Reader) (enc, ct []byte, err error) {
+	return sealWithInfo(recipientPub, plaintext, aad, info, rnd)
+}
+
+// OpenRaw opens a SealRaw ciphertext. Every failure mode returns
+// ErrDecrypt.
+func OpenRaw(recipientPriv, enc, ct, info, aad []byte) ([]byte, error) {
+	return openWithInfo(recipientPriv, enc, ct, info, aad)
+}
