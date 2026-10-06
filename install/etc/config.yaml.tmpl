@@ -8,3 +8,8 @@ podman:
 wireguard:
   interface: wg-sca
   listen_port: 51820
+firewall:
+  # SSH is allowed only from these CIDRs (guide §6.5); empty = SSH is
+  # closed entirely once the firewall is applied. Set this to your
+  # operator network before registering, or you will be locked out.
+  admin_ssh_cidrs: []

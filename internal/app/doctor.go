@@ -69,7 +69,9 @@ func (a *App) checkRegistered(ctx context.Context) Check {
 		return Check{Name: "registered", OK: false, Detail: err.Error()}
 	}
 	if !ok {
-		return Check{Name: "registered", OK: false, Detail: "not registered (run scagent register)"}
+		// A fresh install is not registered yet; that is expected
+		// state, not a failure (smoke level 1: doctor has no FAIL).
+		return Check{Name: "registered", OK: true, Detail: "not registered (expected on a fresh install)"}
 	}
 	return Check{Name: "registered", OK: true, Detail: "registered"}
 }
@@ -85,6 +87,14 @@ func (a *App) checkNft(ctx context.Context) Check {
 func (a *App) checkWireGuard(ctx context.Context) Check {
 	if a.deps.DirectMode {
 		return Check{Name: "wireguard", OK: true, Detail: "direct mode (skipped)"}
+	}
+	_, ok, err := a.deps.Reg.Get(ctx)
+	if err != nil {
+		return Check{Name: "wireguard", OK: false, Detail: err.Error()}
+	}
+	if !ok {
+		// Not registered: no tunnel is expected yet (smoke level 1).
+		return Check{Name: "wireguard", OK: true, Detail: "not registered (skipped)"}
 	}
 	if _, err := a.deps.WG.Status(ctx); err != nil {
 		return Check{Name: "wireguard", OK: false, Detail: err.Error()}
