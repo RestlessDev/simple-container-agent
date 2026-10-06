@@ -1,0 +1,9 @@
+[Unit]
+Description=simple-container-agent self-update
+Documentation=https://github.com/RestlessDev/simple-container-agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/scagent update --check

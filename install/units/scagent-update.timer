@@ -1,0 +1,11 @@
+[Unit]
+Description=simple-container-agent self-update timer
+Documentation=https://github.com/RestlessDev/simple-container-agent
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=1h
+Persistent=true
+
+[Install]
+WantedBy=timers.target

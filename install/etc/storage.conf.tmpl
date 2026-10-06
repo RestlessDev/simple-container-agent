@@ -1,0 +1,9 @@
+# simple-container-agent storage configuration (task 42). Rendered by
+# install.sh. The graph root and volumes live under /var/lib/scagent so
+# project quotas apply (XFS prjquota).
+[storage]
+driver = "overlay"
+graphroot = "/var/lib/scagent/containers"
+runroot = "/run/containers/storage"
+[storage.options.overlay]
+mount_program = ""

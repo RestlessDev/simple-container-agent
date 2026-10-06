@@ -1,0 +1,13 @@
+# simple-container-agent Podman configuration (task 42). Rendered by
+# install.sh. A dedicated container network pool that never overlaps the
+# WireGuard overlay (10.77.0.0/16).
+[network]
+default_subnet_pools = [
+  { base = "10.89.0.0/16", size = 24 },
+]
+network_backend = "netavark"
+
+[containers]
+# Conservative defaults for the agent's workloads.
+pids_limit = 1024
+log_driver = "journald"

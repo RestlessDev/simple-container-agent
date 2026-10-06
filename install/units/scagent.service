@@ -1,0 +1,28 @@
+[Unit]
+Description=simple-container-agent
+Documentation=https://github.com/RestlessDev/simple-container-agent
+After=network-online.target podman.socket nftables.service scagent-firewall.service
+Wants=network-online.target
+Requires=podman.socket
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/scagent run --config /etc/scagent/config.yaml
+Restart=always
+RestartSec=5
+# The agent runs as root by design (rootful Podman). Harden it, but keep
+# the capabilities the tests show are needed (CAP_NET_ADMIN for the
+# WireGuard interface, CAP_SYS_ADMIN for mount/overlay operations).
+ProtectHome=yes
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/scagent /var/log/scagent /etc/scagent /run/podman
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_SYS_ADMIN CAP_NET_RAW CAP_DAC_OVERRIDE CAP_CHOWN CAP_FOWNER CAP_SETGID CAP_SETUID CAP_MKNOD CAP_SYS_CHROOT CAP_SYS_PTRACE
+AmbientCapabilities=CAP_NET_ADMIN CAP_SYS_ADMIN CAP_NET_RAW
+
+[Install]
+WantedBy=multi-user.target

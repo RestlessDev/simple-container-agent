@@ -1,0 +1,18 @@
+[Unit]
+Description=simple-container-agent base firewall
+Documentation=https://github.com/RestlessDev/simple-container-agent
+# Must run before Podman starts containers so there is no window where
+# published ports are open (pitfall 3).
+Before=podman.service podman-restart.service scagent.service
+Wants=network-pre.target
+After=network-pre.target
+# No-op on a fresh install before the firewall rules exist.
+ConditionPathExists=/etc/scagent/firewall.nft
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/scagent/firewall.nft
+
+[Install]
+WantedBy=multi-user.target

@@ -6,7 +6,7 @@ COMMIT ?= none
 DATE ?= unknown
 LDFLAGS := -s -w -X github.com/RestlessDev/simple-container-agent/internal/version.Version=$(VERSION) -X github.com/RestlessDev/simple-container-agent/internal/version.Commit=$(COMMIT) -X github.com/RestlessDev/simple-container-agent/internal/version.Date=$(DATE)
 
-.PHONY: fmt fmt-check vet lint test test-race build check vm-up vm-test vm-integration vm-e2e vm-down
+.PHONY: fmt fmt-check vet lint test test-race build check sh-check lint-sh vm-up vm-test vm-integration vm-e2e vm-down
 
 fmt:
 	gofmt -w .
@@ -33,7 +33,24 @@ build:
 		CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o dist/$$cmd ./cmd/$$cmd || exit 1; \
 	done
 
-check: fmt-check vet lint test-race
+check: fmt-check vet lint test-race sh-check
+
+# Shell syntax check (POSIX sh; dash is the strictest /bin/sh).
+sh-check:
+	@for f in install/*.sh install/test/*.sh; do \
+		[ -f "$$f" ] || continue; \
+		echo "sh -n $$f"; \
+		sh -n "$$f" || exit 1; \
+		if command -v dash >/dev/null 2>&1; then dash -n "$$f" || exit 1; fi; \
+	done
+
+# Shellcheck if installed (prints a skip message otherwise).
+lint-sh:
+	@if command -v shellcheck >/dev/null 2>&1; then \
+		shellcheck install/*.sh install/test/*.sh; \
+	else \
+		echo "shellcheck not installed, skipped"; \
+	fi
 
 vm-up:
 	./dev/vm-test.sh up
