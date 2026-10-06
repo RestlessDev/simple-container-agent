@@ -21,6 +21,7 @@ func codeCmd(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	dataDir := fs.String("data-dir", "./fakecp-data", "data directory")
 	ttl := fs.Duration("ttl", time.Hour, "code TTL")
+	url := fs.String("url", "", "agent-facing CP base URL embedded in the code (u)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -29,7 +30,7 @@ func codeCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "code: %v\n", err)
 		return 1
 	}
-	code, exp, err := codes.Issue(context.Background(), cpkit.IssueOptions{TTL: *ttl})
+	code, exp, err := codes.Issue(context.Background(), cpkit.IssueOptions{TTL: *ttl, BaseURL: *url})
 	if err != nil {
 		fmt.Fprintf(stderr, "code: %v\n", err)
 		return 1

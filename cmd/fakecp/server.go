@@ -238,6 +238,8 @@ func newServer(store *memStore, keys *cpKeys, codes cpkit.SetupCodes, overlayCID
 func (s *server) initialConfig(agentID string) apitypes.SignedBundle {
 	b, err := s.signer.sign(apitypes.FleetConfig{
 		Generation: 1,
+		CPKeys:     s.keys.cpIdentity().Keys,
+		DataPath:   "wireguard",
 		Overlay:    apitypes.Overlay{CIDR: "10.77.0.0/16", ListenPort: 51820},
 	})
 	if err != nil {

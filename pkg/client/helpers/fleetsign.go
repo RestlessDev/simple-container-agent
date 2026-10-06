@@ -5,7 +5,6 @@ package helpers
 import (
 	"crypto/ed25519"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 
 	"github.com/RestlessDev/simple-container-agent/pkg/apitypes"
@@ -14,17 +13,13 @@ import (
 // SignFleetConfig signs a fleet-config bundle (guide §17.1). It sets
 // signed_by to keyID and computes the signature over the canonical JSON
 // of the bundle with the signature field removed (signed_by stays and is
-// signed). The returned SignedBundle carries the signature and the raw
-// bytes, so it can be marshaled and verified.
+// signed). The returned SignedBundle has no Raw: MarshalJSON emits the
+// full bundle from its fields, so signed_by and signature round-trip
+// through the wire.
 func SignFleetConfig(b apitypes.FleetConfig, keyID string, key ed25519.PrivateKey) (apitypes.SignedBundle, error) {
-	raw, err := json.Marshal(b)
-	if err != nil {
-		return apitypes.SignedBundle{}, err
-	}
 	sb := apitypes.SignedBundle{
 		FleetConfig: b,
 		SignedBy:    keyID,
-		Raw:         raw,
 	}
 	canon, err := sb.SigningBytes()
 	if err != nil {

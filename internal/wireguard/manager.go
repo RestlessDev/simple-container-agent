@@ -171,6 +171,17 @@ func (m *Manager) Reconfigure(ctx context.Context, cfg Config) error {
 	m.mu.Lock()
 	m.cfg = cfg
 	m.mu.Unlock()
+	// The interface must exist for wg syncconf; create it if missing
+	// (the register flow applies the first bundle before Up runs).
+	exists, err := m.linkExists(ctx, cfg.Interface)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		if err := m.run(ctx, sys.Cmd{Name: "ip", Args: []string{"link", "add", cfg.Interface, "type", "wireguard"}}); err != nil {
+			return err
+		}
+	}
 	resolved, err := m.resolveEndpoints(ctx, cfg)
 	if err != nil {
 		return err

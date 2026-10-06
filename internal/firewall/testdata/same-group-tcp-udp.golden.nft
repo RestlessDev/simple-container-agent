@@ -2,11 +2,11 @@ table inet scagent
 delete table inet scagent
 table inet scagent {
   set grp_default_4 { type ipv4_addr; flags interval; elements = { 10.77.1.5 } }
-  set grp_default_6 { type ipv6_addr; flags interval }
+  set grp_default_6 { type ipv6_addr; flags interval; }
   set api_4 { type ipv4_addr; flags interval; elements = { 10.77.1.5 } }
-  set api_6 { type ipv6_addr; flags interval }
+  set api_6 { type ipv6_addr; flags interval; }
   set ssh_4 { type ipv4_addr; flags interval; elements = { 203.0.113.0/24 } }
-  set ssh_6 { type ipv6_addr; flags interval }
+  set ssh_6 { type ipv6_addr; flags interval; }
   set pub_tcp { type inet_service; elements = { 20001 } }
   chain input {
     type filter hook input priority -5; policy accept;

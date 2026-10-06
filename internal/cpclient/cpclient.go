@@ -36,6 +36,21 @@ func NewHTTPClient(pin string) *http.Client {
 	}
 }
 
+// NewInsecureClient returns a client for agent→CP calls that skips TLS
+// verification entirely. Development only (--allow-insecure-cp): the
+// connection is not authenticated.
+func NewInsecureClient() *http.Client {
+	return &http.Client{
+		Timeout: Timeout,
+		Transport: &http.Transport{
+			TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13, InsecureSkipVerify: true}, // #nosec G402 -- dev flag
+		},
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}
+
 func tlsConfig(pin string) *tls.Config {
 	if pin == "" {
 		return &tls.Config{MinVersion: tls.VersionTLS13}

@@ -38,6 +38,14 @@ type ConfigApplier interface {
 	Apply(ctx context.Context, bundleJSON []byte, source string) (applied int64, changed bool, err error)
 }
 
+// KeyLoader reloads the CP key set and TLS pins from the identity
+// store; the register flow calls it after the identity is persisted
+// and before the fleet config is applied (the KeySet is empty until
+// then).
+type KeyLoader interface {
+	LoadCPKeys(ctx context.Context) error
+}
+
 // FactsSource gathers the informational host facts of a registration.
 type FactsSource interface {
 	Facts(ctx context.Context) (apitypes.HostFacts, error)
@@ -49,12 +57,19 @@ type Registrar struct {
 	Keys    *identity.Identity
 	Store   *IdentityStore
 	Applier ConfigApplier
-	Clock   sys.Clock
-	Rnd     io.Reader
-	Facts   FactsSource
-	Host    identity.IDSource
-	Log     *slog.Logger
-	FS      FS
+	// LoadKeys reloads the CP key set and TLS pins from the identity
+	// store after the identity is persisted (the KeySet is empty until
+	// then); nil skips the reload.
+	LoadKeys KeyLoader
+	// PostApply runs after the fleet config is applied (the register
+	// flow brings the tunnel up here); nil skips it.
+	PostApply func(ctx context.Context) error
+	Clock     sys.Clock
+	Rnd       io.Reader
+	Facts     FactsSource
+	Host      identity.IDSource
+	Log       *slog.Logger
+	FS        FS
 }
 
 // Result is the outcome of a successful registration.
@@ -129,6 +144,13 @@ func (r *Registrar) Register(ctx context.Context, in Input) (Result, error) {
 	if err := r.Store.Set(ctx, rec); err != nil {
 		return Result{}, err
 	}
+	// Load the CP keys into the KeySet before the fleet config is
+	// applied (the KeySet is empty until now).
+	if r.LoadKeys != nil {
+		if err := r.LoadKeys.LoadCPKeys(ctx); err != nil {
+			return Result{}, fmt.Errorf("register: load cp keys: %w", err)
+		}
+	}
 	// Apply the fleet config before any port opens.
 	if r.Applier != nil && resp.FleetConfig.Generation > 0 {
 		raw, err := json.Marshal(resp.FleetConfig)
@@ -137,6 +159,13 @@ func (r *Registrar) Register(ctx context.Context, in Input) (Result, error) {
 		}
 		if _, _, err := r.Applier.Apply(ctx, raw, "register"); err != nil {
 			return Result{}, fmt.Errorf("register: apply fleet config: %w", err)
+		}
+	}
+	// Bring the tunnel up (address, MTU, link state) now that the
+	// fleet config has set the WireGuard peers.
+	if r.PostApply != nil {
+		if err := r.PostApply(ctx); err != nil {
+			return Result{}, fmt.Errorf("register: bring tunnel up: %w", err)
 		}
 	}
 	if err := DeleteSetupCodeFile(r.FS); err != nil {
@@ -165,9 +194,9 @@ func (r *Registrar) buildRequest(in Input, hostIDs identity.HostIDs, facts apity
 			CloudInstanceID: hostIDs.InstanceID,
 		},
 		PublicKeys: apitypes.PublicKeys{
-			Sign:    base64.StdEncoding.EncodeToString(r.Keys.SignPub),
-			Enc:     base64.StdEncoding.EncodeToString(r.Keys.EncPub),
-			WG:      base64.StdEncoding.EncodeToString(r.Keys.WGPub[:]),
+			Sign:    base64.RawURLEncoding.EncodeToString(r.Keys.SignPub),
+			Enc:     base64.RawURLEncoding.EncodeToString(r.Keys.EncPub),
+			WG:      base64.RawURLEncoding.EncodeToString(r.Keys.WGPub[:]),
 			TLSSPKI: r.Keys.CertPin,
 		},
 		Labels: labels,

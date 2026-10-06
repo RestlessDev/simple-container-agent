@@ -89,9 +89,11 @@ func Render(m Model) ([]byte, error) {
 // writeSet writes one named set. An empty element list omits the
 // elements line (nft refuses `elements = { }`); rules referencing the
 // set then match nothing, which is the fail-closed empty-group case.
+// The trailing semicolon before the closing brace is required by nft
+// for an empty set (1.0.9 rejects `flags interval }`).
 func writeSet(b *strings.Builder, name, typ string, elems []string) {
 	if len(elems) == 0 {
-		fmt.Fprintf(b, "  set %s { type %s; flags interval }\n", name, typ)
+		fmt.Fprintf(b, "  set %s { type %s; flags interval; }\n", name, typ)
 		return
 	}
 	fmt.Fprintf(b, "  set %s { type %s; flags interval; elements = { %s } }\n", name, typ, strings.Join(elems, ", "))

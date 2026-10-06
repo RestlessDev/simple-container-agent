@@ -98,8 +98,16 @@ func ParseSignedBundle(raw []byte) (SignedBundle, error) {
 
 // SigningBytes returns the canonical JSON of the bundle with the signature
 // field removed — the bytes the CP signs and agents verify (guide §17.1).
+// A bundle built in memory (no Raw) marshals from its fields.
 func (b SignedBundle) SigningBytes() ([]byte, error) {
-	return CanonicalJSON(b.Raw, "signature")
+	if len(b.Raw) > 0 {
+		return CanonicalJSON(b.Raw, "signature")
+	}
+	raw, err := json.Marshal(b)
+	if err != nil {
+		return nil, err
+	}
+	return CanonicalJSON(raw, "signature")
 }
 
 // MarshalJSON re-emits the raw bytes of a parsed bundle unchanged; a

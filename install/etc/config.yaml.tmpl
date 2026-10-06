@@ -2,14 +2,9 @@
 # from the template; operator edits are never overwritten.
 agent:
   data_dir: /var/lib/scagent
-  log_level: info
-  api:
-    listen: 0.0.0.0:8443
-  podman:
-    socket: unix:///run/podman/podman.sock
-  firewall:
-    rules_file: /etc/scagent/firewall.nft
-  wireguard:
-    interface: wg-sca
-    listen_port: 51820
-  disk_quota: true
+  api_port: 8443
+podman:
+  socket: unix:///run/podman/podman.sock
+wireguard:
+  interface: wg-sca
+  listen_port: 51820

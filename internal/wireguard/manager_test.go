@@ -74,7 +74,9 @@ func newFakeResolver() *fakeResolver {
 func scriptUp(f *sys.FakeRunner, cfg Config) {
 	f.On("ip", "-j", "route", "show").Return(sys.Result{Stdout: []byte(noConflictRoutes)}, nil)
 	f.On("ip", "-j", "addr", "show").Return(sys.Result{Stdout: []byte(noConflictAddrs)}, nil)
-	f.On("ip", "link", "show", cfg.Interface).Return(sys.Result{ExitCode: 1}, nil)
+	// The interface is missing for the first check (Up creates it);
+	// later checks (Reconfigure) see it as present.
+	f.On("ip", "link", "show", cfg.Interface).ReturnOnce(sys.Result{ExitCode: 1}, nil).Return(sys.Result{}, nil)
 	f.On("ip", "link", "add", cfg.Interface, "type", "wireguard").Return(sys.Result{}, nil)
 	f.On("wg", "setconf", cfg.Interface, "/dev/stdin").Return(sys.Result{}, nil)
 	f.On("ip", "address", "add", cfg.Address.String(), "dev", cfg.Interface).Return(sys.Result{}, nil)

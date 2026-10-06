@@ -258,7 +258,7 @@ func TestRender_EmptyGroupSetOmitted(t *testing.T) {
 	if strings.Contains(string(out), "elements = { }") {
 		t.Fatalf("nft refuses empty elements; must omit the line:\n%s", out)
 	}
-	if !strings.Contains(string(out), "set grp_empty_4 { type ipv4_addr; flags interval }") {
+	if !strings.Contains(string(out), "set grp_empty_4 { type ipv4_addr; flags interval; }") {
 		t.Fatalf("empty group set must be declared without elements:\n%s", out)
 	}
 	golden(t, "empty-group", out)

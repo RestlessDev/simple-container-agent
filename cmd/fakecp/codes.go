@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/RestlessDev/simple-container-agent/pkg/apitypes"
 	"github.com/RestlessDev/simple-container-agent/pkg/cpkit"
 )
 
@@ -77,8 +79,18 @@ func (s *fileSetupCodes) Issue(_ context.Context, o cpkit.IssueOptions) (string,
 	if _, err := rand.Read(token); err != nil {
 		return "", time.Time{}, err
 	}
-	code := hex.EncodeToString(token)
-	hash := sha256Hex(token)
+	tokenStr := base64.RawURLEncoding.EncodeToString(token)
+	code, err := apitypes.EncodeSetupCode(apitypes.SetupCode{
+		URL:        o.BaseURL,
+		Token:      tokenStr,
+		Pin:        o.TLSPin,
+		Labels:     o.Labels,
+		MinVersion: o.MinVersion,
+	})
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	hash := sha256Hex([]byte(tokenStr))
 	ttl := o.TTL
 	if ttl == 0 {
 		ttl = cpkit.DefaultSetupCodeTTL
@@ -93,17 +105,24 @@ func (s *fileSetupCodes) Issue(_ context.Context, o cpkit.IssueOptions) (string,
 	return code, exp, nil
 }
 
-// Consume implements cpkit.SetupCodes.
+// Consume implements cpkit.SetupCodes. The file is re-read first so
+// codes issued by the `code` subcommand while `serve` is running are
+// visible.
 func (s *fileSetupCodes) Consume(_ context.Context, token string) (cpkit.IssueOptions, error) {
-	hash := sha256Hex([]byte(token))
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.load(); err != nil {
+		return cpkit.IssueOptions{}, err
+	}
+	hash := sha256Hex([]byte(token))
 	rec, ok := s.recs[hash]
 	if !ok || rec.Used || s.clk().After(rec.ExpiresAt) {
 		return cpkit.IssueOptions{}, cpkit.ErrBadToken
 	}
 	rec.Used = true
-	_ = s.save()
+	if err := s.save(); err != nil {
+		return cpkit.IssueOptions{}, err
+	}
 	return rec.Opts, nil
 }
 

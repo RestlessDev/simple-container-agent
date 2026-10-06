@@ -344,7 +344,7 @@ sca_mount_data_disk() {
 	uuid=$(blkid -s UUID -o value "$dev")
 	[ -n "$uuid" ] || sca_fail "cannot read UUID of $dev"
 	mkdir -p "${sca_root:-}/var/lib/scagent"
-	sca_run mount "$dev" /var/lib/scagent
+	sca_run mount -o prjquota "$dev" /var/lib/scagent
 	sca_verify_prjquota /var/lib/scagent
 	sca_fstab_add "UUID=$uuid" /var/lib/scagent xfs "defaults,prjquota,nofail" 0 2
 }

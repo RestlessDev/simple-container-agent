@@ -394,9 +394,24 @@ func (a fleetAdapter) ApplyStored(ctx context.Context) error {
 	return err
 }
 
+// Apply applies a fleet-config bundle (register.ConfigApplier): the
+// registration response's fleet_config is applied before any port
+// opens (task 36 step 6b).
+func (a fleetAdapter) Apply(ctx context.Context, raw []byte, source string) (int64, bool, error) {
+	return a.m.Apply(ctx, raw, source)
+}
+
+// LoadCPKeys reloads the CP key set and TLS pins from the identity
+// store (guide §18.3 rotation). The register flow calls it after the
+// identity is persisted and before the fleet config is applied.
+func (a fleetAdapter) LoadCPKeys(ctx context.Context) error {
+	loadCPKeys(ctx, a.m.Identity, a.m.Keys, a.m.Pins)
+	return nil
+}
+
 // loadCPKeys loads the registration's CP keys and TLS pins into the
 // keyset and pin set (guide §18.3 rotation).
-func loadCPKeys(ctx context.Context, reg *register.IdentityStore, keys *sign.KeySet, pins *fleet.PinSet) {
+func loadCPKeys(ctx context.Context, reg fleet.IdentitySource, keys *sign.KeySet, pins *fleet.PinSet) {
 	rec, ok, err := reg.Get(ctx)
 	if err != nil || !ok {
 		return

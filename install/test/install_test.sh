@@ -255,6 +255,7 @@ EOF
 	lines=$(grep -c "UUID=1234-5678 /var/lib/scagent" "$sca_sandbox/etc/fstab" 2>/dev/null || echo 0)
 	sca_assert_eq "$lines" "1"
 	sca_assert_contains "$(cat "$sca_sandbox/etc/fstab" 2>/dev/null)" "prjquota"
+	sca_assert_contains "$(sca_stub_log)" "mount <-o> <prjquota> </dev/vdb>"
 	sca_ok
 	sca_teardown
 }
