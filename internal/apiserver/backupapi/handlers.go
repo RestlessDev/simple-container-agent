@@ -4,6 +4,9 @@ package backupapi
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
 	"net/http"
 	"time"
 
@@ -11,6 +14,7 @@ import (
 	"github.com/RestlessDev/simple-container-agent/internal/apiserver"
 	"github.com/RestlessDev/simple-container-agent/internal/backup"
 	"github.com/RestlessDev/simple-container-agent/internal/backup/archive"
+	"github.com/RestlessDev/simple-container-agent/internal/crypto/seal"
 	"github.com/RestlessDev/simple-container-agent/internal/state"
 	"github.com/RestlessDev/simple-container-agent/pkg/apitypes"
 )
@@ -18,15 +22,23 @@ import (
 // Deps is the narrow set of dependencies the backup handlers need. No
 // handler touches Podman directly; the orchestrator sits behind Backup.
 type Deps struct {
-	Backup  BackupRunner
-	Ops     OpsAPI
-	State   DeploymentState
-	Targets TargetStore
+	Backup   BackupRunner
+	Ops      OpsAPI
+	State    DeploymentState
+	Targets  TargetStore
+	Verifier Verifier
+	Open     func(sv apitypes.SealedValue, aad []byte) ([]byte, error)
 }
 
 // BackupRunner performs a backup (the orchestrator in production).
 type BackupRunner interface {
 	RunToBackup(ctx context.Context, req backup.BackupRequest) (*backup.BackupResult, error)
+}
+
+// Verifier validates a backup's manifest and parts (guide §16.6); backed
+// by the backup package's Restorer in production.
+type Verifier interface {
+	Verify(ctx context.Context, req backup.VerifyRequest) (*backup.VerifyResult, error)
 }
 
 // OpsAPI creates, steps and finishes long-running operations.
@@ -124,12 +136,96 @@ func (h *handlers) runBackupOp(bctx context.Context, op apitypes.Operation, id s
 	}
 }
 
-// verify handles POST /v1/deployments/{id}/backups/verify (guide §16.6).
-// The verification engine (download + decrypt to nowhere) is provided by
-// the restore work; until then the route answers 503 not_ready.
+// verify handles POST /v1/deployments/{id}/backups/verify (guide §16.6):
+// it unseals the restore data key, then downloads the backup end to end
+// and validates every part without touching live data.
 func (h *handlers) verify(w http.ResponseWriter, r *http.Request) {
-	apiserver.WriteError(w, r, apierr.NewCode(apierr.NotReady,
-		"backup verification is not available yet"))
+	id, err := pathID(r)
+	if err != nil {
+		apiserver.WriteError(w, r, err)
+		return
+	}
+	var req apitypes.VerifyBackupRequest
+	if !apiserver.DecodeJSON(w, r, &req) {
+		return
+	}
+	if req.Target == "" {
+		apiserver.WriteError(w, r, apierr.NewCode(apierr.InvalidRequest,
+			"target is required").WithDetails("parameter", "target"))
+		return
+	}
+	if !apitypes.IsBackupID(req.BackupID) {
+		apiserver.WriteError(w, r, apierr.NewCode(apierr.InvalidRequest,
+			"invalid backup_id").WithDetails("parameter", "backup_id"))
+		return
+	}
+	if h.d.Verifier == nil || h.d.Open == nil {
+		apiserver.WriteError(w, r, apierr.NewCode(apierr.NotReady,
+			"backup verification is not available yet"))
+		return
+	}
+	if _, err := h.d.Targets.Get(r.Context(), req.Target); err != nil {
+		apiserver.WriteError(w, r, targetErr(err))
+		return
+	}
+	dk, err := openRestoreKey(h.d.Open, req.SealedKey, id)
+	if err != nil {
+		apiserver.WriteError(w, r, apierr.NewCode(apierr.InvalidRequest,
+			"could not unseal sealed_key").WithDetails("parameter", "sealed_key"))
+		return
+	}
+
+	op, err := h.d.Ops.Start(r.Context(), id, apitypes.OpBackupVerify, "fetch_manifest", "verify")
+	if err != nil {
+		apiserver.WriteError(w, r, err)
+		return
+	}
+	go h.runVerifyOp(r.Context(), op, id, req, dk)
+	writeOperation(w, r, op)
+}
+
+func (h *handlers) runVerifyOp(bctx context.Context, op apitypes.Operation, id string, req apitypes.VerifyBackupRequest, dk archive.DataKey) {
+	res, verr := h.d.Verifier.Verify(bctx, backup.VerifyRequest{
+		Target:       req.Target,
+		DeploymentID: id,
+		BackupID:     req.BackupID,
+		DataKey:      dk,
+	})
+	if verr != nil {
+		_ = h.d.Ops.Fail(bctx, op.ID, verr)
+		return
+	}
+	_ = h.d.Ops.Step(bctx, op.ID, "verify", "completed", "")
+	_ = h.d.Ops.Succeed(bctx, op.ID, map[string]any{
+		"ok":    res.OK,
+		"parts": res.Parts,
+		"bytes": res.Bytes,
+	})
+}
+
+// openRestoreKey unseals a restore/verify sealed data key (AAD
+// <deployment_id>|restore_key, plaintext {"kid":...,"data_key":b64-32}).
+func openRestoreKey(open func(sv apitypes.SealedValue, aad []byte) ([]byte, error), sv apitypes.SealedValue, depID string) (archive.DataKey, error) {
+	if open == nil {
+		return archive.DataKey{}, apierr.NewCode(apierr.NotReady, "no unsealer configured")
+	}
+	raw, err := open(sv, seal.AADRestoreKey(depID))
+	if err != nil {
+		return archive.DataKey{}, err
+	}
+	var k struct {
+		DataKey string `json:"data_key"`
+	}
+	if err := json.Unmarshal(raw, &k); err != nil {
+		return archive.DataKey{}, err
+	}
+	b, err := base64.RawStdEncoding.DecodeString(k.DataKey)
+	if err != nil || len(b) != 32 {
+		return archive.DataKey{}, errors.New("invalid restore data key plaintext")
+	}
+	var dk archive.DataKey
+	copy(dk[:], b)
+	return dk, nil
 }
 
 // list handles GET /v1/deployments/{id}/backups (guide §16.5). Object

@@ -4,6 +4,7 @@ package backupapi
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -264,3 +265,81 @@ func TestBackup_PutTargetsBadName(t *testing.T) {
 
 // Reference types so the compiler sees the archive import used in helpers.
 var _ = archive.Recipient{}
+
+type fakeVerifier struct {
+	res *backup.VerifyResult
+	err error
+	ran bool
+}
+
+func (f *fakeVerifier) Verify(ctx context.Context, req backup.VerifyRequest) (*backup.VerifyResult, error) {
+	f.ran = true
+	if f.err != nil {
+		return nil, f.err
+	}
+	return f.res, nil
+}
+
+func TestVerify_ValidatesAndSucceeds(t *testing.T) {
+	v := &fakeVerifier{res: &backup.VerifyResult{OK: true, Parts: 4, Bytes: 1024}}
+	o := &fakeOps{}
+	h := &handlers{d: Deps{
+		Verifier: v,
+		Open:     openOK,
+		Ops:      o,
+		Targets:  &fakeTargets{},
+	}}
+	r := httptest.NewRequest("POST", "/v1/deployments/app-nnn1/backups/verify", strings.NewReader(
+		`{"target":"b2","backup_id":"2026-10-06T12-00-00Z","sealed_key":{"v":1,"enc":"e","ct":"c"}}`,
+	))
+	r.SetPathValue("id", "app-nnn1")
+	w := httptest.NewRecorder()
+	h.verify(w, r)
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("code=%d, want 202", w.Code)
+	}
+	o.mu.Lock()
+	started := append([]string(nil), o.started...)
+	o.mu.Unlock()
+	if len(started) != 1 || started[0] != apitypes.OpBackupVerify {
+		t.Fatalf("op kinds = %v", started)
+	}
+	if !v.ran {
+		t.Fatal("verify did not run")
+	}
+}
+
+func TestVerify_RejectsBadBackupIDOrTarget(t *testing.T) {
+	h := &handlers{d: Deps{Verifier: &fakeVerifier{}, Open: openOK, Targets: &fakeTargets{}}}
+	for _, body := range []string{
+		`{"backup_id":"2026-10-06T12-00-00Z","sealed_key":{}}`, // no target
+		`{"target":"b2","backup_id":"nope","sealed_key":{}}`,   // bad id
+	} {
+		r := httptest.NewRequest("POST", "/v1/deployments/app-nnn1/backups/verify", strings.NewReader(body))
+		r.SetPathValue("id", "app-nnn1")
+		w := httptest.NewRecorder()
+		h.verify(w, r)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("body %q: code=%d, want 400", body, w.Code)
+		}
+	}
+}
+
+func TestVerify_NotReadyWithoutUnsealer(t *testing.T) {
+	h := &handlers{d: Deps{}}
+	r := httptest.NewRequest("POST", "/v1/deployments/app-nnn1/backups/verify", strings.NewReader(
+		`{"target":"b2","backup_id":"2026-10-06T12-00-00Z","sealed_key":{}}`,
+	))
+	r.SetPathValue("id", "app-nnn1")
+	w := httptest.NewRecorder()
+	h.verify(w, r)
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("code=%d, want 503", w.Code)
+	}
+}
+
+// openOK unseals any value to a valid {data_key: b64 of 32 bytes}.
+func openOK(sv apitypes.SealedValue, aad []byte) ([]byte, error) {
+	key := make([]byte, 32)
+	return []byte(`{"kid":"k","data_key":"` + base64.RawStdEncoding.EncodeToString(key) + `"}`), nil
+}
