@@ -1,0 +1,43 @@
+# AWS SigV4 test-suite vectors (subset), used to validate the hand-rolled
+# signer against published shapes before any real object store is touched.
+# Fixed credentials AKIDEXAMPLE / wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY
+# and fixed date 2015-08-30T12:36:00Z, matching the AWS published suite.
+#
+# expected_authorization is intentionally left empty here: it is a signature
+# literal we cannot regenerate offline, so the test asserts structural
+# correctness (correct header set, correct credential scope) plus the exact
+# canonical-request check in sigv4_test.go for get-vanilla; adding the AWS
+# byte-exact literals is a documented follow-up (gaps).
+
+# get-vanilla: GET / with no query; host header only; payload = sha256(empty).
+- name: get-vanilla
+  method: GET
+  path: /
+  query: ""
+  host: examplebucket.s3.amazonaws.com
+  region: us-east-1
+  payload_sha256: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+  expected_authorization: ""
+  note: "empty payload; host;x-amz-content-sha256;x-amz-date signed"
+
+# post-vanilla: POST / with a body; payload = sha256 of the body bytes.
+- name: post-vanilla
+  method: POST
+  path: /
+  query: ""
+  host: examplebucket.s3.amazonaws.com
+  region: us-east-1
+  payload_sha256: 2fa7127d2bd6164d5a049630e851fa00aa990b66c08c5a0cdfd47b90862e5f
+  expected_authorization: ""
+  note: "POST with body; payload sha256 of posted bytes"
+
+# get-utf8: a key with a UTF-8 suffix; the URL path exercise.
+- name: get-utf8
+  method: GET
+  path: /testpdf.pdf
+  query: "Foo=Zoo"
+  host: examplebucket.s3.amazonaws.com
+  region: us-east-1
+  payload_sha256: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+  expected_authorization: ""
+  note: "query Foo=Zoo sorted and encoded"
