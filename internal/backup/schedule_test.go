@@ -4,6 +4,7 @@ package backup
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 )
@@ -96,6 +97,7 @@ func TestRetention_AgeRuleLibrary(t *testing.T) {
 // ---- schedule ----
 
 func TestSchedule_ReadsDeploymentBackupFieldAndFiresWithFakeClock(t *testing.T) {
+	var mu sync.Mutex
 	var ran []string
 	fixed := time.Date(2026, 9, 20, 3, 0, 0, 0, time.UTC)
 	s := &Schedule{
@@ -109,7 +111,9 @@ func TestSchedule_ReadsDeploymentBackupFieldAndFiresWithFakeClock(t *testing.T) 
 			}}, nil
 		},
 		RunOne: func(_ context.Context, dep string) (string, error) {
+			mu.Lock()
 			ran = append(ran, dep)
+			mu.Unlock()
 			return "2026-09-20T03-00-00Z", nil
 		},
 		UpdateLastBackupAt: func(_ context.Context, dep string, at time.Time) error { return nil },
@@ -119,10 +123,18 @@ func TestSchedule_ReadsDeploymentBackupFieldAndFiresWithFakeClock(t *testing.T) 
 	// evaluate runs once at startup synchronously in loop(); await the
 	// goroutine it spawns.
 	deadline := time.Now().Add(2 * time.Second)
-	for len(ran) == 0 && time.Now().Before(deadline) {
+	for {
+		mu.Lock()
+		n := len(ran)
+		mu.Unlock()
+		if n > 0 || time.Now().After(deadline) {
+			break
+		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	s.Stop()
+	mu.Lock()
+	defer mu.Unlock()
 	if len(ran) != 1 || ran[0] != "app-1" {
 		t.Fatalf("expected app-1 to fire, got %v", ran)
 	}
