@@ -111,8 +111,9 @@ func (h *handlers) composeValidate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res, err := h.d.Engine.DryRun(r.Context(), apitypes.DeploymentRequest{
-		Compose: req.Compose,
-		Env:     req.Env,
+		Compose:      req.Compose,
+		Env:          req.Env,
+		DeploymentID: "validate", // project name for parsing; no side effects in a dry run
 	})
 	if err != nil {
 		apiserver.WriteError(w, r, err)
