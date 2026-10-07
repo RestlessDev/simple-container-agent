@@ -267,7 +267,9 @@ func TestAdminCodes(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer resp2.Body.Close()
-	var out2 struct{ Code string `json:"code"` }
+	var out2 struct {
+		Code string `json:"code"`
+	}
 	if err := json.NewDecoder(resp2.Body).Decode(&out2); err != nil {
 		t.Fatal(err)
 	}

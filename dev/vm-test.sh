@@ -321,9 +321,12 @@ cmd_e2e() {
 }
 
 cmd_smoke() { # quick scripted check of the running app; tiers by SCA_SMOKE_LEVEL
-  SCA_VM_SCRIPT="$0" SCA_SMOKE_LEVEL="$SCA_SMOKE_LEVEL" VM_NAME="$VM_NAME" STATE_DIR="$STATE_DIR" \
-  FAKECP_ADMIN_PORT="$FAKECP_ADMIN_PORT" FAKECP_PORT="$FAKECP_PORT" \
-    bash "$SELF_DIR/smoke.sh"
+  # Export so a subshell (bash "$SELF_DIR/smoke.sh") inherits them; without
+  # export, smoke.sh sees empty SCA_VM_SCRIPT and STATE_DIR and falls back to
+  # wrong relative paths.
+  export SCA_VM_SCRIPT="$0" SCA_SMOKE_LEVEL="$SCA_SMOKE_LEVEL" VM_NAME="$VM_NAME" \
+    STATE_DIR="$STATE_DIR" FAKECP_ADMIN_PORT="$FAKECP_ADMIN_PORT" FAKECP_PORT="$FAKECP_PORT"
+  bash "$SELF_DIR/smoke.sh"
 }
 
 cmd_logs() { ssh_vm "sudo journalctl -u scagent -u scagent-firewall --no-pager -n ${1:-200}"; }

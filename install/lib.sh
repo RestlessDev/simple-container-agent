@@ -470,6 +470,12 @@ sca_render_config() {
 		return 0
 	fi
 	sca_render "${sca_root:-}/etc/scagent/config.yaml" "$sca_etc_dir/config.yaml.tmpl"
+	# If the operator supplied SCA_ADMIN_SSH_CIDRS, inject it before the
+	# firewall is applied so SSH is not dropped on first registration.
+	if [ -n "${SCA_ADMIN_SSH_CIDRS:-}" ]; then
+		sca_log "setting firewall.admin_ssh_cidrs from SCA_ADMIN_SSH_CIDRS"
+		sed -i "s|^  admin_ssh_cidrs: \[\]$|  admin_ssh_cidrs: [$SCA_ADMIN_SSH_CIDRS]|" "${sca_root:-}/etc/scagent/config.yaml"
+	fi
 }
 
 # sca_render writes src to dst, substituting @VAR@ placeholders.
