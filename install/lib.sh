@@ -298,8 +298,8 @@ sca_setup_data_disk() {
 	# Never the root device.
 	root_dev=$(sca_root_device)
 	[ "$(basename "$dev")" != "$root_dev" ] || sca_fail "refusing to format the root device $dev"
-	# Never mounted.
-	if grep -q "^$dev " /proc/mounts 2>/dev/null; then
+	# Never mounted (reject if the device itself is already mounted).
+	if sca_is_mounted "$dev"; then
 		sca_fail "data device $dev is already mounted"
 	fi
 	# Only format if blank AND confirmed.
@@ -337,14 +337,25 @@ sca_disk_size() {
 	printf '%d bytes' "$sz"
 }
 
+# sca_is_mounted reports 1 if the mountpoint (or device) is already mounted.
+sca_is_mounted() {
+	grep -q "[[:space:]]$1[[:space:]]" /proc/mounts 2>/dev/null
+}
+
 # sca_mount_data_disk mounts the device at /var/lib/scagent by UUID with
-# prjquota, and records it in /etc/fstab.
+# prjquota, and records it in /etc/fstab. Idempotent: if /var/lib/scagent is
+# already mounted (e.g. a re-run, possibly by a resolved device name), it
+# skips the remount but still verifies prjquota.
 sca_mount_data_disk() {
 	dev=$1
 	uuid=$(blkid -s UUID -o value "$dev")
 	[ -n "$uuid" ] || sca_fail "cannot read UUID of $dev"
 	mkdir -p "${sca_root:-}/var/lib/scagent"
-	sca_run mount -o prjquota "$dev" /var/lib/scagent
+	if sca_is_mounted /var/lib/scagent; then
+		sca_log "data disk already mounted at /var/lib/scagent; skipping"
+	else
+		sca_run mount -o prjquota "$dev" /var/lib/scagent
+	fi
 	sca_verify_prjquota /var/lib/scagent
 	sca_fstab_add "UUID=$uuid" /var/lib/scagent xfs "defaults,prjquota,nofail" 0 2
 }
