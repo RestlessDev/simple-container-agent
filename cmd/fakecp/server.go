@@ -18,9 +18,9 @@ import (
 	"log/slog"
 	"math/big"
 	"net"
-	"net/url"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -142,13 +142,13 @@ func loadOrCreateCPKeys(dir string) (*cpKeys, error) {
 		return nil, errors.New("cp-client.crt: not an Ed25519 key")
 	}
 	return &cpKeys{
-		signPriv:   signPriv,
-		signPub:    signPriv.Public().(ed25519.PublicKey),
-		keyID:      base64.RawURLEncoding.EncodeToString(signPriv.Public().(ed25519.PublicKey)),
-		cert:       cert,
-		spki:       "sha256:" + base64.StdEncoding.EncodeToString(sum),
-		clientPub:  clientPub,
-		clientID:   base64.RawURLEncoding.EncodeToString(clientPub),
+		signPriv:  signPriv,
+		signPub:   signPriv.Public().(ed25519.PublicKey),
+		keyID:     base64.RawURLEncoding.EncodeToString(signPriv.Public().(ed25519.PublicKey)),
+		cert:      cert,
+		spki:      "sha256:" + base64.StdEncoding.EncodeToString(sum),
+		clientPub: clientPub,
+		clientID:  base64.RawURLEncoding.EncodeToString(clientPub),
 	}, nil
 }
 

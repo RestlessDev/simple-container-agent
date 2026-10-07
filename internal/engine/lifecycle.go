@@ -345,6 +345,9 @@ func (e *Engine) startPipeline(ctx context.Context, r *run, service string) erro
 	if err := e.step(ctx, r, stepAdmit, func() error { return e.stepAdmit(ctx, r) }); err != nil {
 		return err
 	}
+	if err := e.step(ctx, r, stepEnsureNetworks, func() error { return e.stepEnsureNetworks(ctx, r) }); err != nil {
+		return err
+	}
 	if err := e.step(ctx, r, stepContainers, func() error { return e.ensureContainers(ctx, r) }); err != nil {
 		return err
 	}
@@ -390,6 +393,9 @@ func (e *Engine) restartPipeline(ctx context.Context, r *run, service string) er
 	}
 	r.willRun = true
 	if err := e.step(ctx, r, stepAdmit, func() error { return e.stepAdmit(ctx, r) }); err != nil {
+		return err
+	}
+	if err := e.step(ctx, r, stepEnsureNetworks, func() error { return e.stepEnsureNetworks(ctx, r) }); err != nil {
 		return err
 	}
 	if err := e.step(ctx, r, stepContainers, func() error { return e.ensureContainers(ctx, r) }); err != nil {

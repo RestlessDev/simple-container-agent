@@ -21,20 +21,20 @@ import (
 // Step names, owned by the engine and never reused with a different
 // meaning (guide §9.3: "step names are informative and may grow").
 const (
-	stepValidate      = "validate"
-	stepAdmit         = "admit"
-	stepPersist       = "persist"
-	stepResolveImages = "resolve_images"
-	stepSecrets       = "secrets"
-	stepNetworks      = "networks"
+	stepValidate       = "validate"
+	stepAdmit          = "admit"
+	stepPersist        = "persist"
+	stepResolveImages  = "resolve_images"
+	stepSecrets        = "secrets"
+	stepNetworks       = "networks"
 	stepEnsureNetworks = "ensure_networks"
-	stepVolumes       = "volumes"
-	stepQuota         = "quota"
-	stepContainers    = "containers"
-	stepFirewall      = "firewall"
-	stepStart         = "start"
-	stepHooks         = "hooks"
-	stepFinalize      = "finalize"
+	stepVolumes        = "volumes"
+	stepQuota          = "quota"
+	stepContainers     = "containers"
+	stepFirewall       = "firewall"
+	stepStart          = "start"
+	stepHooks          = "hooks"
+	stepFinalize       = "finalize"
 )
 
 // createSteps is the full create pipeline, pre-registered as pending by
