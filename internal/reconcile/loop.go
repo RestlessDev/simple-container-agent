@@ -45,6 +45,11 @@ type Reconciler struct {
 	mu   sync.Mutex
 	kick chan struct{}
 	hist History
+
+	// paused is set while a self-update drains; Pass then skips the
+	// observe-decide-execute cycle (and the firewall/state persist), so
+	// nothing mutates Docker/podman while the binary is swapped out.
+	paused bool
 }
 
 // New returns a Reconciler. Log may be nil.
@@ -62,6 +67,27 @@ func New(d Deps) *Reconciler {
 			OOMEmitted:   map[string]bool{},
 		},
 	}
+}
+
+// SetPaused pauses (or resumes) the reconciler. While paused, Pass is a
+// no-op: no observe, no actions, no firewall/state writes. The self-update
+// drain (task 46) calls SetPaused(true) before the swap and the watchdog
+// calls SetPaused(false) once the new process is healthy (the restart
+// re-runs the startup pass anyway).
+func (r *Reconciler) SetPaused(paused bool) {
+	r.mu.Lock()
+	r.paused = paused
+	r.mu.Unlock()
+	if !paused {
+		r.Kick("resume")
+	}
+}
+
+// Paused reports whether the reconciler is paused.
+func (r *Reconciler) Paused() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.paused
 }
 
 // Run runs the loop: a startup pass, then one pass per interval or on
@@ -150,6 +176,12 @@ type PassReport struct {
 
 // Pass runs one observe-decide-execute cycle.
 func (r *Reconciler) Pass(ctx context.Context) (PassReport, error) {
+	r.mu.Lock()
+	paused := r.paused
+	r.mu.Unlock()
+	if paused {
+		return PassReport{}, nil
+	}
 	desired, observed, err := r.observe(ctx)
 	if err != nil {
 		return PassReport{}, err

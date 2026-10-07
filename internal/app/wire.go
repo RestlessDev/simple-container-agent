@@ -325,6 +325,7 @@ func registerRoutes(s *apiserver.Server, d registerDeps) {
 		Logs:         agentLogs{path: filepath.Join(d.cfg.Agent.DataDir, "agent.log")},
 		Rotator:      keyRotator{ident: d.ident, clk: d.clk},
 		Decommission: &Decommissioner{Store: d.st, Engine: d.eng, Podman: d.pod, Firewall: d.fw, WG: d.wg, Identity: d.ident, Reg: d.reg, Ops: d.ops, DataDir: d.cfg.Agent.DataDir, Log: d.log},
+		Upgrader:     &Upgrader{Ops: d.ops, Reconciler: d.rec, Run: &sys.ExecRunner{}, BinDir: "/usr/local/bin", StagingDir: "/var/tmp/scagent", Log: d.log, Clk: d.clk},
 		Features:     featureSource{cfg: d.cfg},
 		Clock:        d.clk,
 		Version:      version.String(),

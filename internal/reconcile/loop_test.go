@@ -556,3 +556,67 @@ func TestRun_StopsOnContextCancel(t *testing.T) {
 	// Run, watchEvents and the fake's event cleanup goroutine exit.
 	waitFor(t, func() bool { return runtime.NumGoroutine() <= before })
 }
+
+func TestPause_MakesPassANoOpAndResumes(t *testing.T) {
+	env := newTestEnv(t)
+	createAndWait(t, env, happyReq())
+	if env.r.Paused() {
+		t.Fatal("reconciler should start unpaused")
+	}
+
+	// Find and kill the web container (Pass would normally repair it).
+	cs, err := env.fake.ListContainers(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var webID string
+	for _, c := range cs {
+		if c.Labels["scagent.service"] == "web" {
+			webID = c.ID
+		}
+	}
+	if webID == "" {
+		t.Fatal("web container not found")
+	}
+
+	env.r.SetPaused(true)
+	if !env.r.Paused() {
+		t.Fatal("expected paused after SetPaused(true)")
+	}
+	env.fake.SetContainerState(webID, "exited", 1)
+
+	// A pass while paused must not mutate anything (no repair).
+	rep, err := env.r.Pass(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Actions) != 0 {
+		t.Fatalf("expected no actions while paused, got %d", len(rep.Actions))
+	}
+	cs, _ = env.fake.ListContainers(context.Background(), nil)
+	for _, c := range cs {
+		if c.ID == webID && c.State == "running" {
+			t.Fatal("container was repaired while paused")
+		}
+	}
+
+	// Resume; a pass now repairs the container.
+	env.r.SetPaused(false)
+	if env.r.Paused() {
+		t.Fatal("expected unpaused after SetPaused(false)")
+	}
+	if _, err := env.r.Pass(context.Background()); err != nil {
+		t.Fatalf("Pass: %v", err)
+	}
+	env.e.Wait()
+	waitFor(t, func() bool {
+		cs, _ := env.fake.ListContainers(context.Background(), nil)
+		for _, c := range cs {
+			if c.ID == webID && c.State == "running" {
+				return true
+			}
+		}
+		env.clk.Advance(time.Second)
+		return false
+	})
+}
