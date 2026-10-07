@@ -40,18 +40,50 @@ func TestE2E_DeployNginxCompose(t *testing.T) {
 	op, err := c.CreateDeployment(context.Background(), apitypes.DeploymentRequest{
 		DeploymentID: id,
 		Compose:      nginxCompose,
-	}, client.WithWait())
+	})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	if op.State != "running" && op.State != "succeeded" {
-		t.Fatalf("create state = %q, want running (op %+v)", op.State, op)
+
+	// Poll the create operation to completion (the wait form returns a
+	// Deployment object, not an Operation, per guide §11.1).
+	op = waitOp(t, c, op.ID)
+	if op.State != apitypes.OpSucceeded {
+		t.Fatalf("create op = %q, want succeeded (error %v)", op.State, op.Error)
 	}
 
 	// HTTP GET from an allowed source (the VM host / its own network)
 	// returns 200 from the published port.
+	list, err := c.ListDeployments(context.Background(), client.ListOptions{})
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	hostPort := 0
+	for _, d := range list.Items {
+		if d.DeploymentID != id {
+			continue
+		}
+		for _, p := range d.Ports {
+			if p.ContainerPort == 80 { // nginx compose publishes 80
+				hostPort = p.HostPort
+			}
+		}
+	}
+	if hostPort == 0 {
+		// Debug-dump the deployment record on failure.
+		for _, d := range list.Items {
+			if d.DeploymentID != id {
+				continue
+			}
+			t.Logf("deployment %s: state=%s ports=%d services=%v", d.DeploymentID, d.State, len(d.Ports), d.Services)
+			for _, p := range d.Ports {
+				t.Logf("  port svc=%s cport=%d hport=%d proto=%s", p.Service, p.ContainerPort, p.HostPort, p.Protocol)
+			}
+		}
+		t.Fatalf("no published host port found for %s", id)
+	}
 	ok := waitFor(t, 60*time.Second, func() bool {
-		body, err := sshAllowFail(t, "curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080 || true")
+		body, err := sshAllowFail(t, fmt.Sprintf("curl -s -o /dev/null -w '%%{http_code}' http://127.0.0.1:%d || true", hostPort))
 		if err != nil {
 			return false
 		}
@@ -69,15 +101,18 @@ func TestE2E_StopStartRestartDeleteLeavesNoTrace(t *testing.T) {
 	c := newClient(t, env.AgentURL())
 
 	id := "e2e-" + randSuffix()
+	t.Cleanup(func() { _, _ = c.DeleteDeployment(context.Background(), id, client.WithPurgeVolumes(true)) })
+
 	op, err := c.CreateDeployment(context.Background(), apitypes.DeploymentRequest{
 		DeploymentID: id,
 		Compose:      nginxCompose8081,
-	}, client.WithWait())
+	})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	if op.State != "running" && op.State != "succeeded" {
-		t.Fatalf("create state = %q, want running", op.State)
+	op = waitOp(t, c, op.ID)
+	if op.State != apitypes.OpSucceeded {
+		t.Fatalf("create op = %q, want succeeded (error %v)", op.State, op.Error)
 	}
 
 	// Stop, start, restart all succeed.
@@ -85,23 +120,29 @@ func TestE2E_StopStartRestartDeleteLeavesNoTrace(t *testing.T) {
 	for _, call := range []string{"stop", "start", "restart"} {
 		switch call {
 		case "stop":
-			o, err = c.StopDeployment(context.Background(), id, nil, client.WithWait())
+			o, err = c.StopDeployment(context.Background(), id, nil)
 		case "start":
-			o, err = c.StartDeployment(context.Background(), id, client.WithWait())
+			o, err = c.StartDeployment(context.Background(), id)
 		case "restart":
-			o, err = c.RestartDeployment(context.Background(), id, client.WithWait())
+			o, err = c.RestartDeployment(context.Background(), id)
 		}
 		if err != nil {
 			t.Fatalf("%s: %v", call, err)
 		}
+		o = waitOp(t, c, o.ID)
 		if o.State != "succeeded" {
-			t.Fatalf("%s state = %q, want succeeded", call, o.State)
+			t.Fatalf("%s op = %q, want succeeded (error %v)", call, o.State, o.Error)
 		}
 	}
 
 	// Delete with purge; no traces remain.
-	if _, err := c.DeleteDeployment(context.Background(), id, client.WithPurgeVolumes(true), client.WithWait()); err != nil {
+	delOp, err := c.DeleteDeployment(context.Background(), id, client.WithPurgeVolumes(true))
+	if err != nil {
 		t.Fatalf("delete: %v", err)
+	}
+	delOp = waitOp(t, c, delOp.ID)
+	if delOp.State != "succeeded" {
+		t.Fatalf("delete op = %q, want succeeded (error %v)", delOp.State, delOp.Error)
 	}
 
 	// Port 8081 is free again (bind test inside the VM).

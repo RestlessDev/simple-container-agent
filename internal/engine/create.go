@@ -27,6 +27,7 @@ const (
 	stepResolveImages = "resolve_images"
 	stepSecrets       = "secrets"
 	stepNetworks      = "networks"
+	stepEnsureNetworks = "ensure_networks"
 	stepVolumes       = "volumes"
 	stepQuota         = "quota"
 	stepContainers    = "containers"

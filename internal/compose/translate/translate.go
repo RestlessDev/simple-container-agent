@@ -67,10 +67,29 @@ func Translate(in Input) (*Plan, error) {
 	// Networks, sorted by name.
 	networks := append([]compose.Network{}, in.Project.Networks...)
 	sort.Slice(networks, func(i, j int) bool { return networks[i].Name < networks[j].Name })
+	netNames := map[string]bool{}
 	for _, nc := range networks {
+		netNames[nc.Name] = true
 		plan.Networks = append(plan.Networks, podman.NetworkSpec{
 			Name:       networkName(dep, nc.Name),
 			Internal:   nc.Internal,
+			DNSEnabled: true,
+			Labels:     baseLabels(dep, "", in.Revision),
+		})
+	}
+	// A service without explicit networks attaches to the implicit
+	// "default" network (see Spec.Networks below); make sure that network
+	// is in the plan so it is created explicitly and survives restart.
+	usesDefault := false
+	for _, svc := range in.Project.Services {
+		if len(svc.Networks) == 0 {
+			usesDefault = true
+			break
+		}
+	}
+	if usesDefault && !netNames["default"] {
+		plan.Networks = append(plan.Networks, podman.NetworkSpec{
+			Name:       networkName(dep, "default"),
 			DNSEnabled: true,
 			Labels:     baseLabels(dep, "", in.Revision),
 		})

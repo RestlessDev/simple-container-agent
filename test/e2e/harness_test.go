@@ -17,20 +17,25 @@
 package e2e
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
+	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/RestlessDev/simple-container-agent/pkg/apitypes"
 	"github.com/RestlessDev/simple-container-agent/pkg/client"
 )
 
@@ -172,7 +177,7 @@ func newClient(t *testing.T, agentURL string) *client.Client {
 		SignKey:            signKey,
 		KeyID:              keyID,
 		Timeout:            15 * time.Second,
-		InsecureSkipVerify: true,                         // dev VM self-signed cert
+		InsecureSkipVerify: true, // dev VM self-signed cert
 	})
 	if err != nil {
 		t.Fatalf("newClient: %v", err)
@@ -214,11 +219,68 @@ func loadSignKey(t *testing.T) ed25519.PrivateKey {
 	return ed25519.NewKeyFromSeed(seed)
 }
 
-// AgentURL returns the agent's reachable base URL. In --no-wg mode the
-// supervisor runs the API on the VM IP; with wireguard it is reached over
-// the tunnel (10.77.0.1). The harness smoke level 2 is the wg default.
+// AgentURL returns the agent's reachable base URL for the SDK client. The
+// agent's fail-closed firewall only serves its API on the tunnel (10.77.0.1)
+// or loopback — not the VM admin IP. The harness therefore routes SDK
+// traffic over an SSH local port-forward onto the VM's loopback, where the
+// agent accepts it and the mTLS + request-signing path is exercised for
+// real. The forward is started once and reused (-N keeps the session silent).
+var agentForward = struct {
+	sync.Mutex
+	url string
+	cmd *exec.Cmd
+}{}
+
 func (e Env) AgentURL() string {
-	return "https://" + e.VMIP + ":8443"
+	agentForward.Lock()
+	defer agentForward.Unlock()
+	if agentForward.url != "" {
+		return agentForward.url
+	}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		panic("AgentURL: " + err.Error())
+	}
+	hostPort := l.Addr().(*net.TCPAddr).Port
+	_ = l.Close() // hand the port to ssh -L
+	cmd := exec.Command("ssh",
+		"-o", "IdentitiesOnly=yes",
+		"-o", "StrictHostKeyChecking=no",
+		"-o", "UserKnownHostsFile=/dev/null",
+		"-o", "LogLevel=ERROR",
+		"-o", "ExitOnForwardFailure=yes",
+		"-N", "-L", fmt.Sprintf("127.0.0.1:%d:127.0.0.1:8443", hostPort),
+		"-i", env.SSHKey, env.SSHUser+"@"+env.VMIP,
+	)
+	if err := cmd.Start(); err != nil {
+		panic("AgentURL forward: " + err.Error())
+	}
+	agentForward.cmd = cmd
+	agentForward.url = fmt.Sprintf("https://127.0.0.1:%d", hostPort)
+	// Wait for the forward to actually accept connections.
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if cmd.ProcessState != nil { // ssh exited (e.g. ExitOnForwardFailure)
+			panic("agent port-forward exited early")
+		}
+		conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", hostPort), 200*time.Millisecond)
+		if err == nil {
+			_ = conn.Close()
+			return agentForward.url
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	panic("agent port-forward never became reachable")
+}
+
+// cleanupForward tears down the SSH port-forward at process exit.
+func cleanupForward() {
+	agentForward.Lock()
+	defer agentForward.Unlock()
+	if agentForward.cmd != nil {
+		_ = agentForward.cmd.Process.Kill()
+		_ = agentForward.cmd.Wait()
+	}
 }
 
 // waitFor polls f until it returns true or d elapses.
@@ -234,7 +296,17 @@ func waitFor(t *testing.T, d time.Duration, f func() bool) bool {
 	return false
 }
 
-// Task 47a scenario 1.
+// waitOp polls an operation to a terminal (succeeded/failed) state.
+func waitOp(t *testing.T, c *client.Client, id string) *apitypes.Operation {
+	t.Helper()
+	op, err := c.WaitOperation(context.Background(), id, 500*time.Millisecond)
+	if err != nil {
+		t.Fatalf("WaitOperation: %v", err)
+	}
+	return op
+}
+
+// task 47a scenario 1.
 func TestE2E_RegisterAndHeartbeat(t *testing.T) {
 	if env.VMIP == "" {
 		t.Skip("no VM (SCA_E2E_VM_IP unset); run: ./dev/vm-test.sh e2e")

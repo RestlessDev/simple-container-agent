@@ -9,6 +9,7 @@ import (
 	"strconv"
 
 	"github.com/RestlessDev/simple-container-agent/internal/apiserver/deployments"
+	"github.com/RestlessDev/simple-container-agent/internal/compose"
 	"github.com/RestlessDev/simple-container-agent/internal/podman"
 	"github.com/RestlessDev/simple-container-agent/internal/state"
 	"github.com/RestlessDev/simple-container-agent/internal/sys"
@@ -103,21 +104,11 @@ func (s deploymentState) Get(ctx context.Context, id string, refresh bool) (apit
 		CreatedAt:    dep.CreatedAt,
 		UpdatedAt:    dep.UpdatedAt,
 	}
-	for svc := range spec.Services {
+	svcNames, ports := deriveServicesPorts(ctx, spec, hostPort, s.tunnelIP(ctx))
+	for _, svc := range svcNames {
 		out.Services[svc] = apitypes.ServiceStatus{State: "stopped"}
 	}
-	for svc, ovr := range spec.Services {
-		for _, p := range ovr.Ports {
-			out.Ports = append(out.Ports, apitypes.PortMapping{
-				Service:       svc,
-				ContainerPort: p.ContainerPort,
-				Protocol:      p.Protocol,
-				Kind:          p.Protocol,
-				HostIP:        s.tunnelIP(ctx),
-				HostPort:      hostPort[svc+"/"+p.Protocol+"/"+strconv.Itoa(p.ContainerPort)],
-			})
-		}
-	}
+	out.Ports = ports
 	if refresh {
 		s.overlay(ctx, &out)
 	}
@@ -181,10 +172,6 @@ func (s deploymentState) summary(ctx context.Context, d state.Deployment) (apity
 	if d.State == "running" {
 		svcState = "running"
 	}
-	services := map[string]string{}
-	for svc := range spec.Services {
-		services[svc] = svcState
-	}
 	alloc, err := s.st.ListPortAllocations(ctx, d.ID)
 	if err != nil {
 		return apitypes.DeploymentSummary{}, err
@@ -193,18 +180,10 @@ func (s deploymentState) summary(ctx context.Context, d state.Deployment) (apity
 	for _, a := range alloc {
 		hostPort[a.Service+"/"+a.Protocol+"/"+strconv.Itoa(a.ContainerPort)] = a.HostPort
 	}
-	var ports []apitypes.PortMapping
-	for svc, ovr := range spec.Services {
-		for _, p := range ovr.Ports {
-			ports = append(ports, apitypes.PortMapping{
-				Service:       svc,
-				ContainerPort: p.ContainerPort,
-				Protocol:      p.Protocol,
-				Kind:          p.Protocol,
-				HostIP:        s.tunnelIP(ctx),
-				HostPort:      hostPort[svc+"/"+p.Protocol+"/"+strconv.Itoa(p.ContainerPort)],
-			})
-		}
+	svcNames, ports := deriveServicesPorts(ctx, spec, hostPort, s.tunnelIP(ctx))
+	services := map[string]string{}
+	for _, svc := range svcNames {
+		services[svc] = svcState
 	}
 	return apitypes.DeploymentSummary{
 		DeploymentID: d.ID,
@@ -216,6 +195,68 @@ func (s deploymentState) summary(ctx context.Context, d state.Deployment) (apity
 		Labels:       labels,
 		UpdatedAt:    d.UpdatedAt,
 	}, nil
+}
+
+// deriveServicesPorts enumerates a deployment's services and published
+// ports. The stored spec keeps the compose source (spec.Services holds
+// only per-service overlays, which are empty for an overlay-free compose
+// deploy), so the service/port list is derived from the composed project
+// when the overlays don't already describe it. Host ports come from the
+// persisted port allocations.
+func deriveServicesPorts(ctx context.Context, spec apitypes.DeploymentRequest, hostPort map[string]int, tunnelIP string) ([]string, []apitypes.PortMapping) {
+	var svcNames []string
+	var ports []apitypes.PortMapping
+	seen := map[string]bool{}
+	add := func(svc string, containerPort int, proto string) {
+		if !seen[svc] {
+			seen[svc] = true
+			svcNames = append(svcNames, svc)
+		}
+		if containerPort <= 0 {
+			return
+		}
+		if proto == "" {
+			proto = "tcp"
+		}
+		ports = append(ports, apitypes.PortMapping{
+			Service:       svc,
+			ContainerPort: containerPort,
+			Protocol:      proto,
+			Kind:          proto,
+			HostIP:        tunnelIP,
+			HostPort:      hostPort[svc+"/"+proto+"/"+strconv.Itoa(containerPort)],
+		})
+	}
+	// Prefer explicit overlays when present; otherwise fall back to the
+	// compose source so summaries are correct for compose-based deploys.
+	hadOverlay := false
+	for svc, ovr := range spec.Services {
+		if len(ovr.Ports) > 0 {
+			hadOverlay = true
+		}
+		for _, p := range ovr.Ports {
+			add(svc, p.ContainerPort, p.Protocol)
+		}
+	}
+	if hadOverlay {
+		return svcNames, ports
+	}
+	if spec.Compose != "" {
+		proj, err := compose.Parse(ctx, []byte(spec.Compose), nil, spec.DeploymentID)
+		if err == nil {
+			for i := range proj.Services {
+				svc := &proj.Services[i]
+				if len(svc.Ports) == 0 {
+					add(svc.Name, 0, "tcp")
+					continue
+				}
+				for _, p := range svc.Ports {
+					add(svc.Name, p.Target, p.Protocol)
+				}
+			}
+		}
+	}
+	return svcNames, ports
 }
 
 // matchLabels reports whether every wanted label is present.

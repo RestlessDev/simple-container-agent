@@ -144,6 +144,9 @@ func (c *Client) lifecycle(ctx context.Context, verb, id string, body any, opts 
 	if co.service != "" {
 		q.Set("service", co.service)
 	}
+	if co.wait {
+		q.Set("wait", "true")
+	}
 	var out apitypes.Operation
 	if err := c.do(ctx, "POST", "/v1/deployments/"+id+"/"+verb, q, body, &out, opts...); err != nil {
 		return nil, err

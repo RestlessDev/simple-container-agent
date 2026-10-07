@@ -5,10 +5,12 @@ package firewall
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/netip"
 
 	"github.com/RestlessDev/simple-container-agent/internal/compose"
+	"github.com/RestlessDev/simple-container-agent/internal/podman"
 	"github.com/RestlessDev/simple-container-agent/internal/state"
 	"github.com/RestlessDev/simple-container-agent/pkg/apitypes"
 )
@@ -85,6 +87,14 @@ func (a *Applier) buildDeployment(ctx context.Context, dep state.Deployment) (De
 	for _, nc := range project.Networks {
 		info, err := a.Podman.InspectNetwork(ctx, "scagent-"+dep.ID+"-"+nc.Name)
 		if err != nil {
+			// A missing network means no container is reachable on it:
+			// contribute no rules for this network rather than failing
+			// the whole firewall (which would poison every other
+			// deployment and break agent startup). It is re-added once
+			// the network exists again.
+			if errors.Is(err, podman.ErrNotFound) {
+				continue
+			}
 			return Deployment{}, fmt.Errorf("network %s: %w", nc.Name, err)
 		}
 		if d.Bridge == "" {

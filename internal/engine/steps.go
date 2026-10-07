@@ -233,6 +233,21 @@ func (e *Engine) stepNetworks(ctx context.Context, r *run) error {
 	return nil
 }
 
+// stepEnsureNetworks creates any plan networks that do not already exist
+// (idempotent). Unlike stepNetworks it tolerates ErrConflict, so a start
+// or restart after a container/network teardown can re-establish the
+// deployment's network before containers are recreated.
+func (e *Engine) stepEnsureNetworks(ctx context.Context, r *run) error {
+	for _, n := range r.plan.Networks {
+		if _, err := e.deps.Podman.CreateNetwork(ctx, n); err != nil {
+			if !errors.Is(err, podman.ErrConflict) {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // stepVolumes creates the plan's volumes.
 func (e *Engine) stepVolumes(ctx context.Context, r *run) error {
 	for _, v := range r.plan.Volumes {

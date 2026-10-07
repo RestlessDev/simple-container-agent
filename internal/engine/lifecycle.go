@@ -28,13 +28,13 @@ const (
 
 // startSteps is the start pipeline: capacity recheck, container
 // recreation, start in dependency order, hooks, finalize.
-var startSteps = []string{stepAdmit, stepContainers, stepStart, stepHooks, stepFinalize}
+var startSteps = []string{stepAdmit, stepEnsureNetworks, stepContainers, stepStart, stepHooks, stepFinalize}
 
 // stopSteps is the stop pipeline: graceful stop, finalize.
 var stopSteps = []string{stepStop, stepFinalize}
 
 // restartSteps is stop followed by the start pipeline.
-var restartSteps = []string{stepStop, stepAdmit, stepContainers, stepStart, stepHooks, stepFinalize}
+var restartSteps = []string{stepStop, stepAdmit, stepEnsureNetworks, stepContainers, stepStart, stepHooks, stepFinalize}
 
 // deleteSteps is the delete pipeline: stop, remove every trace, delete
 // the row and write the tombstone.
