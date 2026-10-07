@@ -42,6 +42,7 @@ main() {
 	sca_render_config
 	sca_install_units
 	sca_register
+	sca_start_services
 	sca_run_doctor
 
 	sca_log "installation complete"

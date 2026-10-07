@@ -78,6 +78,13 @@ type run struct {
 	result         any
 }
 
+// createWillRun reports whether a create request starts the stack. The
+// `start` field defaults to true (guide §11.3): nil means run, only an
+// explicit false means created-but-stopped.
+func createWillRun(req apitypes.DeploymentRequest) bool {
+	return req.Start == nil || *req.Start
+}
+
 // runCreate executes the pipeline on a detached context and records the
 // outcome on the operation.
 func (e *Engine) runCreate(opID string, req apitypes.DeploymentRequest, specHash string) {
@@ -85,7 +92,7 @@ func (e *Engine) runCreate(opID string, req apitypes.DeploymentRequest, specHash
 	defer cancel()
 	r := &run{
 		e: e, ctx: ctx, opID: opID, req: req, depID: req.DeploymentID,
-		willRun: req.Start != nil && *req.Start, specHash: specHash,
+		willRun: createWillRun(req), specHash: specHash,
 	}
 	if err := e.pipeline(ctx, r); err != nil {
 		e.failCreate(ctx, r, err)

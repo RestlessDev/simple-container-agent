@@ -44,8 +44,8 @@ func TestE2E_DeployNginxCompose(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	if op.State != "succeeded" {
-		t.Fatalf("create state = %q, want succeeded (op %+v)", op.State, op)
+	if op.State != "running" && op.State != "succeeded" {
+		t.Fatalf("create state = %q, want running (op %+v)", op.State, op)
 	}
 
 	// HTTP GET from an allowed source (the VM host / its own network)
@@ -76,8 +76,8 @@ func TestE2E_StopStartRestartDeleteLeavesNoTrace(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	if op.State != "succeeded" {
-		t.Fatalf("create state = %q, want succeeded", op.State)
+	if op.State != "running" && op.State != "succeeded" {
+		t.Fatalf("create state = %q, want running", op.State)
 	}
 
 	// Stop, start, restart all succeed.

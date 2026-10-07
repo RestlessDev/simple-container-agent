@@ -24,7 +24,7 @@ import (
 // registered, 4 config invalid, 5 identity mismatch.
 func runCmd(args []string) int {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
-	configPath := fs.String("config", "/etc/scagent/scagent.yaml", "config file path")
+	configPath := fs.String("config", "/etc/scagent/config.yaml", "config file path")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}

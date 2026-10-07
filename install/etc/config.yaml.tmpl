@@ -5,9 +5,18 @@ agent:
   api_port: 8443
 podman:
   socket: unix:///run/podman/podman.sock
+cp:
+  # Development-only: skip TLS verification of the control plane server
+  # (equivalent to `scagent register --allow-insecure-cp`). Set true only
+  # in trusted dev/test environments.
+  insecure: false
 wireguard:
   interface: wg-sca
   listen_port: 51820
+  # allow_direct: when true the agent listens on all interfaces instead of
+  # requiring a wireguard tunnel (dev harness); when false (default) the API
+  # binds to the tunnel IP only.
+  allow_direct: false
 firewall:
   # SSH is allowed only from these CIDRs (guide §6.5); empty = SSH is
   # closed entirely once the firewall is applied. Set this to your

@@ -17,7 +17,7 @@ import (
 // non-destructive diagnostic checks and print one line per check.
 func doctorCmd(args []string) int {
 	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
-	configPath := fs.String("config", "/etc/scagent/scagent.yaml", "config file path")
+	configPath := fs.String("config", "/etc/scagent/config.yaml", "config file path")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}

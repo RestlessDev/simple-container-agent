@@ -40,7 +40,7 @@ func (s *server) adminCodes(w http.ResponseWriter, r *http.Request) {
 			ttl = body.TTL
 		}
 	}
-	code, exp, err := s.codes.Issue(context.Background(), cpkit.IssueOptions{TTL: ttl, BaseURL: s.publicURL})
+	code, exp, err := s.codes.Issue(context.Background(), cpkit.IssueOptions{TTL: ttl, BaseURL: s.publicURL, TLSPin: s.serverPin})
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "codes: "+err.Error())
 		return

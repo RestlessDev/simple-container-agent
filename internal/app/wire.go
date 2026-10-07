@@ -182,7 +182,13 @@ func NewProduction(cfg config.Config, log *slog.Logger) (*App, error) {
 	})
 
 	// Webhook sender (task 35).
-	client := cpclient.NewHTTPClient("")
+	httpClient := cpclient.NewHTTPClient("")
+	if cfg.CP.Insecure {
+		// Development-only: skip CP TLS verification (matches the
+		// `--allow-insecure-cp` register flag).
+		httpClient = cpclient.NewInsecureClient()
+	}
+	client := httpClient
 	agentID := ""
 	if rec, ok, err := reg.Get(ctx); err == nil && ok {
 		agentID = rec.AgentID

@@ -23,7 +23,7 @@ import (
 // sibling: it runs against the agent's data dir, not the running daemon.
 func adminKeyCmd(args []string) int {
 	fs := flag.NewFlagSet("admin-key", flag.ContinueOnError)
-	configPath := fs.String("config", "/etc/scagent/scagent.yaml", "config file path")
+	configPath := fs.String("config", "/etc/scagent/config.yaml", "config file path")
 	id := fs.String("id", "", "key id")
 	ed25519B64 := fs.String("ed25519", "", "Ed25519 public key, base64")
 	role := fs.String("role", "admin", "key role: admin|read-only")

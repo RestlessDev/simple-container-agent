@@ -22,7 +22,7 @@ func configCmd(args []string) int {
 		fmt.Fprintln(os.Stderr, "usage: scagent config check <path>")
 		return 2
 	}
-	path := "/etc/scagent/scagent.yaml"
+	path := "/etc/scagent/config.yaml"
 	if len(rest) == 2 {
 		path = rest[1]
 	}

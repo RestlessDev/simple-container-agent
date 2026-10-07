@@ -33,6 +33,11 @@ func (a *App) Register(ctx context.Context, in register.Input) (register.Result,
 		Applier:  applier,
 		LoadKeys: applier,
 		PostApply: func(ctx context.Context) error {
+			if a.deps.DirectMode {
+				// Direct mode has no WireGuard tunnel to bring up;
+				// the agent listens on the configured address instead.
+				return nil
+			}
 			return a.deps.WG.Up(ctx)
 		},
 		Clock: a.deps.Clock,

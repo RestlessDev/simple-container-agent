@@ -20,6 +20,11 @@ type Options struct {
 	// pin and refuses to connect otherwise (pinned-key design, guide
 	// §7.1). When empty, the system roots are used.
 	AgentSPKIPin string
+	// InsecureSkipVerify skips server certificate verification entirely.
+	// Dev/testing escape hatch only: when the agent serves a throwaway
+	// self-signed cert (e.g. the dev VM harness). Mutually exclusive
+	// with AgentSPKIPin.
+	InsecureSkipVerify bool
 	// SignKey is the ed25519 private key used to sign every request
 	// (guide §7.2). When nil, requests are sent unsigned (only valid
 	// against a server with signing disabled, i.e. tests).

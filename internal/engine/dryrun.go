@@ -52,7 +52,7 @@ func (e *Engine) DryRun(ctx context.Context, req apitypes.DeploymentRequest) (ap
 	res.Warnings = append(res.Warnings, ignoredKeys(project, vs)...)
 
 	// Admission arithmetic without persisting.
-	r := &run{e: e, ctx: ctx, req: req, depID: req.DeploymentID, project: project, willRun: req.Start != nil && *req.Start}
+	r := &run{e: e, ctx: ctx, req: req, depID: req.DeploymentID, project: project, willRun: createWillRun(req)}
 	if err := e.normalizeProject(r); err != nil {
 		return res, err
 	}

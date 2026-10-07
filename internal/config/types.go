@@ -146,6 +146,7 @@ func (d Duration) MarshalYAML() (any, error) {
 type Config struct {
 	Agent     AgentConfig     `yaml:"agent"`
 	Podman    PodmanConfig    `yaml:"podman"`
+	CP        CPConfig        `yaml:"cp"`
 	Ports     PortsConfig     `yaml:"ports"`
 	Limits    LimitsConfig    `yaml:"limits"`
 	Defaults  DefaultsConfig  `yaml:"defaults"`
@@ -158,6 +159,13 @@ type Config struct {
 	Reconcile ReconcileConfig `yaml:"reconcile"`
 	Metrics   MetricsConfig   `yaml:"metrics"`
 	LogLevel  string          `yaml:"-"` // SCA_LOG_LEVEL env only
+}
+
+// CPConfig is the control-plane (registration/fleet) section. Insecure
+// is a development-only flag that skips TLS verification of the CP
+// server, matching `scagent register --allow-insecure-cp`.
+type CPConfig struct {
+	Insecure bool `yaml:"insecure"`
 }
 
 // AgentConfig is the agent section.

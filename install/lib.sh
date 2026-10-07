@@ -487,6 +487,19 @@ sca_render_config() {
 		sca_log "setting firewall.admin_ssh_cidrs from SCA_ADMIN_SSH_CIDRS"
 		sed -i "s|^  admin_ssh_cidrs: \[\]$|  admin_ssh_cidrs: [$SCA_ADMIN_SSH_CIDRS]|" "${sca_root:-}/etc/scagent/config.yaml"
 	fi
+	# SCA_ALLOW_DIRECT (1) lets the agent listen on all interfaces (0.0.0.0)
+	# instead of the wireguard tunnel IP, so a host-side operator/harness can
+	# reach the API without a tunnel peer.
+	if [ "${SCA_ALLOW_DIRECT:-0}" = 1 ]; then
+		sca_log "setting wireguard.allow_direct=true"
+		sed -i 's|^  allow_direct: .*|  allow_direct: true|' "${sca_root:-}/etc/scagent/config.yaml"
+	fi
+	# SCA_INSECURE_CP (1) skips CP TLS verification, mirroring the
+	# --allow-insecure-cp register flag, for the running agent (dev/test).
+	if [ "${SCA_INSECURE_CP:-0}" = 1 ]; then
+		sca_log "setting cp.insecure=true"
+		sed -i 's|^  insecure: false$|  insecure: true|' "${sca_root:-}/etc/scagent/config.yaml"
+	fi
 }
 
 # sca_render writes src to dst, substituting @VAR@ placeholders.
@@ -509,6 +522,14 @@ sca_install_units() {
 	sca_run systemctl daemon-reload
 	sca_run systemctl enable scagent-firewall.service
 	sca_run systemctl enable scagent.service
+}
+
+# sca_start_services starts the firewall (which applies the fleet rules)
+# then the agent service. The agent's API comes up on the configured
+# listen address (direct mode: all interfaces; wireguard mode: tunnel IP).
+sca_start_services() {
+	sca_run systemctl start scagent-firewall.service
+	sca_run systemctl start scagent.service
 }
 
 # --- register ----------------------------------------------------------

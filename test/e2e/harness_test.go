@@ -19,6 +19,7 @@ package e2e
 import (
 	"crypto/ed25519"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
 	"net/http"
@@ -116,7 +117,7 @@ func registerAgent(t *testing.T) {
 		t.Fatalf("register failed: %v\n%s", err, out)
 	}
 	needle := "registered agent"
-	if !strings.Contains(out, needle) {
+	if !strings.Contains(out, needle) && !strings.Contains(out, "already registered") {
 		t.Fatalf("registration did not complete (%q not in output):\n%s", needle, out)
 	}
 }
@@ -160,12 +161,18 @@ func newClient(t *testing.T, agentURL string) *client.Client {
 		t.Fatalf("load cp-client cert: %v", err)
 	}
 	signKey := loadSignKey(t)
+	pub := signKey.Public().(ed25519.PublicKey)
+	// The fake CP registers its signing key with id
+	// base64url(pub) (cmd/fakecp). Send that so the agent's verifier
+	// resolves X-SCA-Key-Id against its pinned set.
+	keyID := base64.RawURLEncoding.EncodeToString(pub)
 	c, err := client.New(client.Options{
-		BaseURL:    agentURL,
-		ClientCert: cert,
-		SignKey:    signKey,
-		KeyID:      "cp",
-		Timeout:    15 * time.Second,
+		BaseURL:            agentURL,
+		ClientCert:         cert,
+		SignKey:            signKey,
+		KeyID:              keyID,
+		Timeout:            15 * time.Second,
+		InsecureSkipVerify: true,                         // dev VM self-signed cert
 	})
 	if err != nil {
 		t.Fatalf("newClient: %v", err)
@@ -193,7 +200,16 @@ func loadSignKey(t *testing.T) ed25519.PrivateKey {
 	// PEM body is base64 of the 32-byte seed.
 	seed, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(blk.Bytes)))
 	if err != nil || len(seed) != ed25519.SeedSize {
-		t.Fatalf("cp-sign.key PEM does not contain a 32-byte seed: %v", err)
+		// Poll PKCS8 ("BEGIN PRIVATE KEY") form used by fakecp.
+		k, perr := x509.ParsePKCS8PrivateKey(blk.Bytes)
+		if perr != nil {
+			t.Fatalf("cp-sign.key PEM is neither a base64 32-byte seed nor PKCS8: %v / %v", err, perr)
+		}
+		ed, okk := k.(ed25519.PrivateKey)
+		if !okk {
+			t.Fatalf("cp-sign.key PKCS8 key is %T, want ed25519.PrivateKey", k)
+		}
+		return ed
 	}
 	return ed25519.NewKeyFromSeed(seed)
 }

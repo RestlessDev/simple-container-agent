@@ -87,6 +87,10 @@ func tlsConfig(o Options) (*tls.Config, error) {
 	if o.ClientCert.Certificate != nil {
 		cfg.Certificates = []tls.Certificate{o.ClientCert}
 	}
+	if o.InsecureSkipVerify {
+		cfg.InsecureSkipVerify = true
+		return cfg, nil
+	}
 	if o.AgentSPKIPin == "" {
 		return cfg, nil
 	}

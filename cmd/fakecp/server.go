@@ -18,10 +18,12 @@ import (
 	"log/slog"
 	"math/big"
 	"net"
+	"net/url"
 	"net/http"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -37,6 +39,10 @@ type cpKeys struct {
 	keyID    string
 	cert     tls.Certificate
 	spki     string
+	// clientPub/clientID back the cp-client cert (guide §7.1 mTLS); the
+	// agent trusts this public key for client-cert pinning.
+	clientPub ed25519.PublicKey
+	clientID  string
 }
 
 // loadOrCreateCPKeys loads the CP's signing key and client cert from dir,
@@ -131,23 +137,39 @@ func loadOrCreateCPKeys(dir string) (*cpKeys, error) {
 		return nil, err
 	}
 	sum := sha256Sum(spki)
+	clientPub, ok := leaf.PublicKey.(ed25519.PublicKey)
+	if !ok {
+		return nil, errors.New("cp-client.crt: not an Ed25519 key")
+	}
 	return &cpKeys{
-		signPriv: signPriv,
-		signPub:  signPriv.Public().(ed25519.PublicKey),
-		keyID:    base64.RawURLEncoding.EncodeToString(signPriv.Public().(ed25519.PublicKey)),
-		cert:     cert,
-		spki:     "sha256:" + base64.StdEncoding.EncodeToString(sum),
+		signPriv:   signPriv,
+		signPub:    signPriv.Public().(ed25519.PublicKey),
+		keyID:      base64.RawURLEncoding.EncodeToString(signPriv.Public().(ed25519.PublicKey)),
+		cert:       cert,
+		spki:       "sha256:" + base64.StdEncoding.EncodeToString(sum),
+		clientPub:  clientPub,
+		clientID:   base64.RawURLEncoding.EncodeToString(clientPub),
 	}, nil
 }
 
-// cpIdentity returns the CPIdentity handed to agents at registration.
+// cpIdentity returns the CPIdentity handed to agents at registration. It
+// includes both the signing key (guide §7.2 request signatures) and the
+// client-cert public key (guide §7.1 mTLS pinning), so an agent accepts
+// clients presenting cp-client.crt.
 func (k *cpKeys) cpIdentity() cpkit.CPIdentity {
 	return cpkit.CPIdentity{
-		Keys: []apitypes.CPKey{{
-			ID:      k.keyID,
-			Ed25519: base64.StdEncoding.EncodeToString(k.signPub),
-			Role:    "admin",
-		}},
+		Keys: []apitypes.CPKey{
+			{
+				ID:      k.keyID,
+				Ed25519: base64.StdEncoding.EncodeToString(k.signPub),
+				Role:    "admin",
+			},
+			{
+				ID:      k.clientID,
+				Ed25519: base64.StdEncoding.EncodeToString(k.clientPub),
+				Role:    "admin",
+			},
+		},
 		TLSClientSPKI: []string{k.spki},
 	}
 }
@@ -162,6 +184,15 @@ type server struct {
 	nonce *cpkit.NonceCache
 	// webhookURL is the agent-facing webhook endpoint (guide §15.3).
 	webhookURL string
+	// serverPin is the SPKI pin of the agent-facing server cert (the
+	// identity the agent verifies over TLS; guide §7.1).
+	serverPin string
+	// dataPath is the tunnel mode in the issued fleet config: "direct"
+	// (harness default, agent API reachable on the VM IP) or "wireguard".
+	dataPath string
+	// apiSources are CIDRs the agent's firewall admits for its API in
+	// direct mode (guide §10.4); empty means no API-prefix rule.
+	apiSources string
 	// events records delivered webhook events per agent.
 	events map[string][]apitypes.Event
 	// muEvents guards events.
@@ -212,7 +243,7 @@ func newServer(store *memStore, keys *cpKeys, codes cpkit.SetupCodes, overlayCID
 	if err != nil {
 		overlayCIDRPrefix = netip.MustParsePrefix("10.77.0.0/16")
 	}
-	s.reg = &cpkit.Registrar{
+	reg := &cpkit.Registrar{
 		Codes: codes,
 		ID:    keys.cpIdentity(),
 		Alloc: cpkit.NewOverlayAllocator(overlayCIDRPrefix, nil, alloc),
@@ -222,7 +253,7 @@ func newServer(store *memStore, keys *cpKeys, codes cpkit.SetupCodes, overlayCID
 			CPKeys:             keys.cpIdentity().Keys,
 			TLSClientSPKI:      keys.cpIdentity().TLSClientSPKI,
 			OverlayCIDR:        overlayCIDR,
-			TunnelMode:         "wireguard",
+			TunnelMode:         "direct",
 			HeartbeatIntervalS: 30,
 			WebhookURL:         s.webhookURL,
 			MinAgentVersion:    "",
@@ -233,16 +264,28 @@ func newServer(store *memStore, keys *cpKeys, codes cpkit.SetupCodes, overlayCID
 		Now:  time.Now,
 		Rand: rand.Reader,
 	}
+	s.reg = reg
 	return s
 }
 
 // initialConfig builds the initial signed fleet-config bundle for a new
 // agent and persists it so the config endpoint can serve it.
 func (s *server) initialConfig(agentID string) apitypes.SignedBundle {
+	dataPath := s.dataPath
+	if dataPath == "" {
+		dataPath = "direct"
+	}
+	var apiSources []apitypes.APISource
+	for _, cidr := range strings.Split(strings.TrimSpace(s.apiSources), ",") {
+		if cidr = strings.TrimSpace(cidr); cidr != "" {
+			apiSources = append(apiSources, apitypes.APISource{CIDR: cidr})
+		}
+	}
 	b, err := s.signer.sign(apitypes.FleetConfig{
 		Generation: 1,
 		CPKeys:     s.keys.cpIdentity().Keys,
-		DataPath:   "wireguard",
+		DataPath:   dataPath,
+		APISources: apiSources,
 		Overlay:    apitypes.Overlay{CIDR: "10.77.0.0/16", ListenPort: 51820},
 	})
 	if err != nil {
@@ -268,6 +311,8 @@ func serveCmd(args []string, stdout, stderr io.Writer) int {
 	overlayCIDR := fs.String("overlay-cidr", "10.77.0.0/16", "overlay CIDR")
 	adminListen := fs.String("admin-listen", "", "admin API address (http). When set, the admin API listens here instead of a second port; when empty, /admin/ shares the TLS listener")
 	publicURL := fs.String("public-url", "", "agent-facing CP base URL embedded in issued setup codes")
+	dataPath := fs.String("data-path", "direct", "tunnel mode in the issued fleet config: 'direct' (agent API reachable on the VM IP, harness default) or 'wireguard'")
+	apiSources := fs.String("api-sources", "", "comma-separated CIDRs the agent firewall admits for its API in direct mode")
 	allowPublic := fs.Bool("allow-public", false, "accepted for the harness; the admin API is intentionally unauthenticated (dev-only, binds to the admin listener)")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -290,6 +335,12 @@ func serveCmd(args []string, stdout, stderr io.Writer) int {
 	s := newServer(store, keys, codes, *overlayCIDR)
 	s.webhookURL = "https://" + hostPort(*listen) + "/api/agents/webhook"
 	s.publicURL = *publicURL
+	s.dataPath = *dataPath
+	s.apiSources = *apiSources
+	if s.dataPath == "" {
+		s.dataPath = "direct"
+	}
+	s.reg.Config.TunnelMode = s.dataPath
 
 	mux := http.NewServeMux()
 	mux.Handle(cpkit.RegisterPath, s.reg.Handler())
@@ -297,8 +348,24 @@ func serveCmd(args []string, stdout, stderr io.Writer) int {
 	mux.Handle("/api/agents/config", cpkit.ConfigHandler(store, s.ver))
 	mux.Handle("/api/agents/webhook", s.webhookHandler())
 
-	// Self-signed server cert for the agent-facing HTTPS listener.
-	serverCert, err := selfSignedServerCert(filepath.Join(*dataDir, "keys"))
+	// Self-signed server cert for the agent-facing HTTPS listener, valid
+	// for the loopback and any configured public-IP set (the harness host
+	// the agent reaches the CP at).
+	var extraIPs []net.IP
+	if s.publicURL != "" {
+		if u, err := url.Parse(s.publicURL); err == nil && u.Hostname() != "" {
+			if ip := net.ParseIP(u.Hostname()); ip != nil {
+				extraIPs = append(extraIPs, ip)
+			}
+		}
+	}
+	if len(extraIPs) == 0 {
+		// Harness default: the agent reaches the fake CP on the libvirt
+		// gateway (192.168.122.1) when the public URL is unset.
+		extraIPs = append(extraIPs, net.ParseIP("192.168.122.1"))
+	}
+	var serverCert tls.Certificate
+	serverCert, s.serverPin, err = selfSignedServerCert(filepath.Join(*dataDir, "keys"), extraIPs)
 	if err != nil {
 		fmt.Fprintf(stderr, "serve: server cert: %v\n", err)
 		return 1

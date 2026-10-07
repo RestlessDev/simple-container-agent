@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/RestlessDev/simple-container-agent/internal/sys"
@@ -37,6 +38,10 @@ func New(cfg Config) *Client {
 	if cfg.Socket == "" {
 		cfg.Socket = "/run/podman/podman.sock"
 	}
+	// Accept both a plain path and the "unix://" scheme form (as written in
+	// the agent config). Dial requires a bare socket path, so strip any
+	// leading scheme.
+	cfg.Socket = normalizeSocket(cfg.Socket)
 	if cfg.APIVersion == "" {
 		cfg.APIVersion = "v5.0.0"
 	}
@@ -50,6 +55,12 @@ func New(cfg Config) *Client {
 		DisableCompression: true,
 	}}
 	return &Client{root: "http://d", apiVer: cfg.APIVersion, hc: hc, timeout: cfg.Timeout, clk: sys.RealClock{}, socket: cfg.Socket}
+}
+
+// normalizeSocket returns the bare socket path for a unix socket, accepting
+// both a plain path and the "unix://" scheme form.
+func normalizeSocket(path string) string {
+	return strings.TrimPrefix(path, "unix://")
 }
 
 // NewWithHTTPClient returns a client pointed at baseURL (an

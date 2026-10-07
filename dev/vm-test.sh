@@ -29,6 +29,22 @@ SCA_SMOKE_LEVEL="${SCA_SMOKE_LEVEL:-2}"  # 0 boot, 1 agent+API, 2 +registration/
 KEEP_VM="${KEEP_VM:-0}"                  # 1 = `test` does not destroy the VM afterwards
 FAKECP_PORT="${FAKECP_PORT:-9443}"
 FAKECP_ADMIN_PORT="${FAKECP_ADMIN_PORT:-9444}"
+# The operator host CIDR to keep reachable (SSH/API) after the agent's
+# fail-closed firewall comes up on registration. On the libvirt default
+# network the host is always 192.168.122.1.
+HOST_ADMIN_CIDR="${HOST_ADMIN_CIDR:-192.168.122.1/32}"
+# Run the agent API in direct (no-wireguard-tunnel) mode by default so the
+# harness/host can reach https://$(vm_ip):8443. Set SCA_WIRGUARD=1 to bring
+# up the tunnel (API then binds to the tunnel IP only, unreachable from the
+# host). SCA_ALLOW_DIRECT overrides both.
+SCA_ALLOW_DIRECT="${SCA_ALLOW_DIRECT:-1}"
+[ "${SCA_WIRGUARD:-0}" = 1 ] && SCA_ALLOW_DIRECT=0
+SCA_ALLOW_DIRECT_ENV=""
+[ "$SCA_ALLOW_DIRECT" = 1 ] && SCA_ALLOW_DIRECT_ENV="SCA_ALLOW_DIRECT=1"
+# Dev/test CP is self-signed; the agent skips CP TLS verification to match.
+SCA_INSECURE_CP="${SCA_INSECURE_CP:-1}"
+SCA_INSECURE_CP_ENV=""
+[ "$SCA_INSECURE_CP" = 1 ] && SCA_INSECURE_CP_ENV="SCA_INSECURE_CP=1"
 
 case "$VM_OS" in
   ubuntu2404) IMG_URL="https://cloud-images.ubuntu.com/releases/24.04/release/ubuntu-24.04-server-cloudimg-amd64.img" ;;
@@ -256,7 +272,7 @@ cmd_install() { # install the built agent into the VM using the real installer
     fi
     extra=(--setup-code "'$SCA_SETUP_CODE'" --allow-insecure-cp)
   fi
-  ssh_vm "sudo env SCA_LOCAL_BINARY=/tmp/scagent SCA_DATA_DEVICE=/dev/disk/by-id/virtio-scadata SCA_YES=1 sh /tmp/sca-install/install.sh ${extra[*]}"
+  ssh_vm "sudo env SCA_LOCAL_BINARY=/tmp/scagent SCA_DATA_DEVICE=/dev/disk/by-id/virtio-scadata SCA_YES=1 SCA_ADMIN_SSH_CIDRS=\"'${HOST_ADMIN_CIDR}'\" ${SCA_ALLOW_DIRECT_ENV:-} ${SCA_INSECURE_CP_ENV:-} sh /tmp/sca-install/install.sh ${extra[*]}"
 }
 
 host_ip_for_vm() { # host address on the libvirt network (gateway of the VM)
@@ -268,7 +284,7 @@ start_fakecp() {
   [ -x "$BIN_DIR/host-fakecp" ] || return 1
   stop_fakecp; mkdir -p "$FAKECP_DIR"
   "$BIN_DIR/host-fakecp" serve --data-dir "$FAKECP_DIR" --listen "0.0.0.0:$FAKECP_PORT" \
-     --admin-listen "127.0.0.1:$FAKECP_ADMIN_PORT" --public-url "https://$(host_ip_for_vm):$FAKECP_PORT" --allow-public >"$STATE_DIR/fakecp.log" 2>&1 &
+     --admin-listen "127.0.0.1:$FAKECP_ADMIN_PORT" --public-url "https://$(host_ip_for_vm):$FAKECP_PORT" --api-sources "${SCA_API_SOURCES:-192.168.122.0/24}" --allow-public >"$STATE_DIR/fakecp.log" 2>&1 &
   echo $! > "$FAKECP_PID"
   wait_for 30 "fakecp admin API" curl -fsS "http://127.0.0.1:$FAKECP_ADMIN_PORT/admin/agents"
   log "fakecp running (pid $(cat "$FAKECP_PID"))"
