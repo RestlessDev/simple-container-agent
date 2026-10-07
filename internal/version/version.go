@@ -51,3 +51,120 @@ func numericParts(v string) [3]int {
 	}
 	return out
 }
+
+// Compare orders two semver-ish strings: the first three numeric segments
+// (before any prerelease "-") are compared as integers, then any prerelease
+// tags are compared (1.0.0-rc.1 < 1.0.0). It returns -1, 0 or +1.
+func Compare(a, b string) int {
+	// The prerelease split is done before numeric parsing so that digits
+	// after '-' (e.g. "rc.1") never leak into the numeric core.
+	coreA, preA := splitCore(a)
+	coreB, preB := splitCore(b)
+	if n := compareNumericParts(numericParts(coreA), numericParts(coreB)); n != 0 {
+		return n
+	}
+	// Same numeric core: no prerelease beats a prerelease; otherwise order
+	// the prerelease tags (numeric ids numerically, then lexically).
+	switch {
+	case preA == "" && preB == "":
+		return 0
+	case preA == "":
+		return 1
+	case preB == "":
+		return -1
+	}
+	return comparePre(preA, preB)
+}
+
+// splitCore splits "1.0.0-rc.1" into ("1.0.0", "rc.1").
+func splitCore(v string) (string, string) {
+	for i, r := range v {
+		if r == '-' {
+			return v[:i], v[i+1:]
+		}
+	}
+	return v, ""
+}
+
+func compareNumericParts(a, b [3]int) int {
+	for i := 0; i < 3; i++ {
+		if a[i] != b[i] {
+			if a[i] < b[i] {
+				return -1
+			}
+			return 1
+		}
+	}
+	return 0
+}
+
+// comparePre orders two prerelease tags: dot-separated identifiers compare
+// numerically when both are numeric, else lexically, and a longer set beats
+// a shorter prefix (1.0.0-alpha.1 > 1.0.0-alpha).
+func comparePre(a, b string) int {
+	as := splitIdentifiers(a)
+	bs := splitIdentifiers(b)
+	for i := 0; ; i++ {
+		if i >= len(as) || i >= len(bs) {
+			if len(as) == len(bs) {
+				return 0
+			}
+			if i >= len(as) {
+				return -1
+			}
+			return 1
+		}
+		ai, aNum := num(as[i])
+		bi, bNum := num(bs[i])
+		if aNum && bNum {
+			if ai != bi {
+				if ai < bi {
+					return -1
+				}
+				return 1
+			}
+			continue
+		}
+		if as[i] != bs[i] {
+			if as[i] < bs[i] {
+				return -1
+			}
+			return 1
+		}
+	}
+}
+
+func splitIdentifiers(s string) []string {
+	out := []string{}
+	cur := ""
+	for _, r := range s {
+		if r == '.' {
+			out = append(out, cur)
+			cur = ""
+			continue
+		}
+		cur += string(r)
+	}
+	if cur != "" {
+		out = append(out, cur)
+	} else if len(out) == 0 {
+		out = append(out, "")
+	}
+	return out
+}
+
+func num(s string) (int, bool) {
+	if s == "" {
+		return 0, false
+	}
+	n := 0
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return 0, false
+		}
+		n = n*10 + int(r-'0')
+	}
+	return n, true
+}
+
+// Below reports whether the current Version is strictly older than min

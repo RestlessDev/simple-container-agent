@@ -29,6 +29,7 @@ type Deps struct {
 	Logs         AgentLogs
 	Rotator      KeyRotator
 	Decommission Decommissioner
+	Upgrader     Upgrader
 	Features     FeatureSource
 	Clock        sys.Clock
 	Version      string
@@ -87,6 +88,15 @@ type Decommissioner interface {
 	Decommission(ctx context.Context) (apitypes.Operation, error)
 }
 
+// Upgrader drives a self-update (guide §18.1). Upgrade validates the
+// request synchronously (returning ErrInvalidRequest for a 400) and then
+// starts an agent.upgrade operation, returning it (202 + Location). The
+// production implementation (task 46) delegates to the selfupdate package
+// with the reconciler paused and a watchdog owning rollback.
+type Upgrader interface {
+	Upgrade(ctx context.Context, req apitypes.UpgradeRequest) (apitypes.Operation, error)
+}
+
 // FeatureSource reports the feature flags and capabilities of
 // GET /agent/info (guide §10.1) and the exec gate (guide §11.6).
 type FeatureSource interface {
@@ -98,8 +108,7 @@ type FeatureSource interface {
 // Register wires the agent endpoints onto the server. The endpoints
 // not listed here are registered elsewhere: PUT /agent/network and
 // PUT /agent/config (task 37), PUT /agent/backup-targets (task 44),
-// PUT /agent/webhooks (task 35), POST /agent/upgrade (task 46), and
-// GET /operations/{id} (task 11).
+// PUT /agent/webhooks (task 35), and GET /operations/{id} (task 11).
 func Register(s *apiserver.Server, d Deps) {
 	h := &handlers{d: d}
 	s.HandleFunc("GET /v1/agent/info", h.info, apiserver.ServeWhenNotReady())
@@ -109,5 +118,6 @@ func Register(s *apiserver.Server, d Deps) {
 	s.HandleFunc("GET /v1/agent/logs", h.logs, apiserver.RequireRole(sign.RoleAdmin), apiserver.Streaming())
 	s.HandleFunc("POST /v1/agent/rotate-key", h.rotateKey)
 	s.HandleFunc("POST /v1/agent/decommission", h.decommission)
+	s.HandleFunc("POST /v1/agent/upgrade", h.upgrade, apiserver.RequireRole(sign.RoleAdmin))
 	s.HandleFunc("PUT /v1/agent/webhooks", h.putWebhooks, apiserver.RequireRole(sign.RoleAdmin))
 }

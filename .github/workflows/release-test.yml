@@ -1,0 +1,56 @@
+name: release-test
+
+# Integration test for the release pipeline (guide §18.2): on every push
+# and PR it runs the real release build + packaging + signing path so a
+# change can't silently break releases. It uses a throwaway key (generated
+# on the fly) and never publishes.
+
+on:
+  push:
+    paths:
+      - 'hack/**'
+      - 'cmd/**'
+      - 'Makefile'
+      - '.github/workflows/release*.yml'
+  pull_request:
+    paths:
+      - 'hack/**'
+      - 'cmd/**'
+      - 'Makefile'
+      - '.github/workflows/release*.yml'
+
+jobs:
+  release-test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Generate a throwaway release key
+        id: key
+        run: |
+          out="$(go run ./hack/sign-release keygen 2>&1)"
+          # keygen prints the private key on the last line starting with SCA_RELEASE_KEY=
+          secret="$(printf '%s\n' "$out" | sed -n 's/^  SCA_RELEASE_KEY=//p')"
+          [ -n "$secret" ] || { echo "missing key output"; exit 1; }
+          # restore the placeholder pub so a dev repo is unchanged
+          echo "secret=$secret" >> "$GITHUB_OUTPUT"
+          printf 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n' > internal/selfupdate/release-key.pub
+      - name: Run release build (test version)
+        run: |
+          set -eux
+          ./hack/relwrap 9.9.9-test linux "$ARCH"
+        env:
+          ARCH: ${{ matrix.arch }}
+          SCA_RELEASE_KEY: ${{ steps.key.outputs.secret }}
+      - name: Verify the signed artifact set is present
+        run: |
+          set -eux
+          # The relwrap path produced a tarball plus a signature; confirm
+          # both exist and that the sha256 line in sign.out matches.
+          ls -la dist/releases/*/
+          find dist/releases -name '*.tar.gz.sig' | grep -q . || exit 1

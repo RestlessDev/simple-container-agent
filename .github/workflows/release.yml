@@ -1,0 +1,48 @@
+name: release
+
+# Builds, packages, signs and publishes an agent release (guide §18.2).
+# Creates a GitHub Release tag like v0.2.0 containing the
+# scagent-<version>-linux-<arch>.tar.gz artifacts and their .sig files.
+#
+# Prereqs: an SCA_RELEASE_KEY secret (the result of
+# `go run ./hack/sign-release keygen`). The public half must be committed
+# to internal/selfupdate/release-key.pub (see docs/releasing.md).
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build, package and sign
+        run: |
+          set -eux
+          VERSION="${GITHUB_REF_NAME#v}"
+          ./hack/relwrap "${VERSION}" linux "${ARCH}"
+        env:
+          ARCH: ${{ matrix.arch }}
+          SCA_RELEASE_KEY: ${{ secrets.SCA_RELEASE_KEY }}
+      - name: Upload release assets
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: ${{ github.ref_name }}
+          body: 'Agent release ${{ github.ref_name }}'
+          files: |
+            dist/releases/*/*.tar.gz
+            dist/releases/*/*.sig

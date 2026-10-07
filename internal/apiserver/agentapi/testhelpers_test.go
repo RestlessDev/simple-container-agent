@@ -125,6 +125,16 @@ func (f *fakeDecommissioner) Decommission(ctx context.Context) (apitypes.Operati
 	return f.op, f.err
 }
 
+// fakeUpgrader implements Upgrader.
+type fakeUpgrader struct {
+	op  apitypes.Operation
+	err error
+}
+
+func (f *fakeUpgrader) Upgrade(ctx context.Context, req apitypes.UpgradeRequest) (apitypes.Operation, error) {
+	return f.op, f.err
+}
+
 // fakeFeatures implements FeatureSource. Capabilities are derived from
 // the flags, mirroring the production wiring.
 type fakeFeatures struct {

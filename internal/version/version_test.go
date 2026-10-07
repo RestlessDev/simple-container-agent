@@ -25,3 +25,33 @@ func TestString_UsesLdflagsVars(t *testing.T) {
 		t.Fatalf("String() = %q, want %q", got, want)
 	}
 }
+
+func TestSemver_Compare(t *testing.T) {
+	tests := []struct {
+		a, b string
+		want int
+	}{
+		{"0.2.0", "0.1.0", 1},
+		{"0.1.0", "0.2.0", -1},
+		{"0.1.0", "0.1.0", 0},
+		{"1.0.0", "0.9.9", 1},
+		{"0.2.0", "0.2.0", 0},
+		{"0.2.0", "0.2.1", -1},
+		{"1.0.0-rc.1", "1.0.0", -1}, // pre-release < release
+		{"1.0.0", "1.0.0-rc.1", 1},
+		{"1.0.0-rc.2", "1.0.0-rc.1", 1},
+		{"0.2.0", "0.2", 0},
+		{"1.0.0-rc.10", "1.0.0-rc.2", 1},
+		{"1.0.0-alpha", "1.0.0-alpha.1", -1},
+		{"2.3.4", "1.10.0", 1},
+	}
+	for _, tc := range tests {
+		if got := Compare(tc.a, tc.b); got != tc.want {
+			t.Errorf("Compare(%q, %q) = %d, want %d", tc.a, tc.b, got, tc.want)
+		}
+		// antisymmetry
+		if got := Compare(tc.b, tc.a); got != -tc.want {
+			t.Errorf("Compare(%q, %q) = %d, want %d", tc.b, tc.a, got, -tc.want)
+		}
+	}
+}

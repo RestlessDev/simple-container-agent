@@ -1,0 +1,64 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+#
+# relwrap: build, package and sign an agent release, then print the
+# exact POST /v1/agent/upgrade request body (guide §18.2).
+#
+# usage:
+#   relwrap <version> [arch] [os]
+#
+# Requires: go, tar/gzip, and SCA_RELEASE_KEY (or SCA_RELEASE_KEY_FILE)
+# set when signing. The private key is never written into the repo.
+# Run `go run ./hack/sign-release keygen` once to generate a keypair.
+set -eu
+
+version="${1:?usage: relwrap <version> [arch] [os]}"
+os="${2:-linux}"
+arch="${3:-amd64}"
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+out_dir="$root/dist/releases/${version}"
+mkdir -p "$out_dir"
+
+commit="$(cd "$root" && git rev-parse --short HEAD 2>/dev/null || echo none)"
+date="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+ldflags="-s -w -X github.com/RestlessDev/simple-container-agent/internal/version.Version=${version} -X github.com/RestlessDev/simple-container-agent/internal/version.Commit=${commit} -X github.com/RestlessDev/simple-container-agent/internal/version.Date=${date}"
+
+name="scagent-${version}-${os}-${arch}"
+bin="${out_dir}/${name}"
+# The archive must contain the binary named exactly "scagent".
+stage="$out_dir/stage"
+mkdir -p "$stage"
+
+echo "[-] building ${os}/${arch} ${version}"
+( cd "$root" && CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags "$ldflags" -o "$stage/scagent" ./cmd/scagent )
+
+tarball="${out_dir}/${name}.tar.gz"
+( cd "$stage" && tar -czf "$tarball" scagent )
+rm -rf "$stage"
+
+sha="$(sha256sum "$tarball" | cut -d' ' -f1)"
+echo "[-] tarball: $tarball"
+echo "[-] sha256:  $sha"
+
+sig_file=""
+if [ -n "${SCA_RELEASE_KEY:-}" ] || [ -n "${SCA_RELEASE_KEY_FILE:-}" ]; then
+	echo "[-] signing with release key"
+	( cd "$root" && go run ./hack/sign-release sign "$version" "$tarball" ) | tee "$out_dir/sign.out"
+	sig="$(grep '^signature=' "$out_dir/sign.out" | cut -d= -f2)"
+	cp "${tarball}.sig" "${out_dir}/${name}.sig" 2>/dev/null || true
+else
+	echo "[-] SCA_RELEASE_KEY not set; skipping signature (sign manually)"
+	sig=""
+fi
+
+cat <<EOF
+
+To upgrade an agent to ${version}, POST /v1/agent/upgrade with:
+{
+  "version": "${version}",
+  "url": "<hosted $tarball>",
+  "sha256": "${sha}",
+  "signature": "${sig}"
+}
+EOF

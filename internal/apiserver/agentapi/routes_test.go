@@ -27,6 +27,7 @@ func TestRoutes_AgentEndpointsRegistered(t *testing.T) {
 		"GET /v1/agent/logs",
 		"POST /v1/agent/rotate-key",
 		"POST /v1/agent/decommission",
+		"POST /v1/agent/upgrade",
 		"PUT /v1/agent/webhooks",
 	} {
 		if !strings.Contains(joined, want) {
@@ -38,7 +39,6 @@ func TestRoutes_AgentEndpointsRegistered(t *testing.T) {
 		"PUT /v1/agent/network",
 		"PUT /v1/agent/config",
 		"PUT /v1/agent/backup-targets",
-		"POST /v1/agent/upgrade",
 	} {
 		if strings.Contains(joined, absent) {
 			t.Errorf("route %q must not be registered here; routes:\n%s", absent, joined)

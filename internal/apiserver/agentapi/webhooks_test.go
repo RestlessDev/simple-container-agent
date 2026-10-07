@@ -37,6 +37,7 @@ type testEnv struct {
 	lg   *fakeAgentLogs
 	rot  *fakeRotator
 	dec  *fakeDecommissioner
+	up   *fakeUpgrader
 	feat *fakeFeatures
 }
 
@@ -60,6 +61,7 @@ func newTestEnv(t *testing.T) *testEnv {
 		lg:    &fakeAgentLogs{},
 		rot:   &fakeRotator{},
 		dec:   &fakeDecommissioner{},
+		up:    &fakeUpgrader{},
 		feat:  &fakeFeatures{},
 	}
 	cert, _ := testutil.GenCert(t)
@@ -83,6 +85,7 @@ func newTestEnv(t *testing.T) *testEnv {
 		Logs:         env.lg,
 		Rotator:      env.rot,
 		Decommission: env.dec,
+		Upgrader:     env.up,
 		Features:     env.feat,
 		Clock:        clk,
 		Version:      "0.1.0",
