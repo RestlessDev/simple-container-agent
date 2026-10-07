@@ -150,7 +150,7 @@ vm_ip() {
 }
 cmd_ip() { local ip; ip="$(vm_ip)"; [ -n "$ip" ] || die "VM has no IP yet"; echo "$ip"; }
 
-SSH_OPTS=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5 -o ServerAliveInterval=15)
+SSH_OPTS=(-o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5 -o ServerAliveInterval=15)
 ssh_vm() { ssh "${SSH_OPTS[@]}" -i "$SSH_KEY" "$VM_USER@$(vm_ip)" "$@"; }
 scp_vm() { scp "${SSH_OPTS[@]}" -i "$SSH_KEY" "$@"; }
 
