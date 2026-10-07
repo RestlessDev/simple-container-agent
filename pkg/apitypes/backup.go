@@ -131,3 +131,9 @@ type VerifyBackupResult struct {
 	Parts int   `json:"parts"`
 	Bytes int64 `json:"bytes"`
 }
+
+// BackupManifest is the wire name the guide (§16.2) uses for the archive
+// manifest (apitypes.Manifest), which the test-fixture contract (47b-i)
+// resolves to this alias so the guide's `type=BackupManifest` marker finds
+// a real apitypes type. The archive package reads/writes Manifest directly.
+type BackupManifest = Manifest
