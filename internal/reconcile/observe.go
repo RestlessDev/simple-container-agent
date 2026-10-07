@@ -37,9 +37,6 @@ func (r *Reconciler) observeDesired(ctx context.Context) (DesiredState, error) {
 	}
 	out := DesiredState{Deployments: make([]DesiredDeployment, 0, len(deps))}
 	for _, dep := range deps {
-		if r.deps.Engine.Locked(dep.ID) {
-			continue // mid-operation: reconcile next pass
-		}
 		d := DesiredDeployment{
 			ID:        dep.ID,
 			State:     dep.State,
@@ -47,6 +44,13 @@ func (r *Reconciler) observeDesired(ctx context.Context) (DesiredState, error) {
 			SpecHash:  dep.SpecHash,
 			CreatedAt: dep.CreatedAt,
 			UpdatedAt: dep.UpdatedAt,
+		}
+		// mid-operation (engine lock held): keep the deployment in the
+		// desired set so its live resources are NOT mistaken for orphans
+		// and removed, but mark it in-flight so no action rules fire on
+		// it this pass.
+		if r.deps.Engine.Locked(dep.ID) {
+			d.InFlight = true
 		}
 		services, err := r.deps.Store.ListServices(ctx, dep.ID)
 		if err != nil {

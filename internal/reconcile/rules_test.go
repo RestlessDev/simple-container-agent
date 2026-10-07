@@ -274,3 +274,28 @@ func TestDecide_DeletingFinished(t *testing.T) {
 		t.Fatalf("deleting not finished: %v", kinds(actions))
 	}
 }
+
+func TestDecide_LockedDeploymentNotOrphaned(t *testing.T) {
+	// A deployment present in desired with InFlight=true (engine lock held)
+	// must NOT have its live container treated as an orphan: it is in byDep.
+	dep := runningDep()
+	dep.InFlight = true
+	dep.ID = "app-1"
+	container := ObservedContainer{ID: "c1", Labels: map[string]string{
+		translate.LabelDeployment: "app-1",
+		translate.LabelService:    "web",
+	}}
+	hist := newHist()
+	seen := Observed{Containers: []ObservedContainer{container}}
+	hist.Orphans["c1"] = now // would trigger removal if it were an orphan
+	actions := decide(DesiredState{Deployments: []DesiredDeployment{dep}}, seen, now, hist)
+	if hasKind(actions, ActionRemoveOrphan) {
+		t.Fatalf("locked deployment's container was orphaned: %v", kinds(actions))
+	}
+
+	// Control: the same container with NO deployment in desired IS an orphan.
+	actions = decide(DesiredState{}, seen, now, hist)
+	if !hasKind(actions, ActionRemoveOrphan) {
+		t.Fatalf("absent deployment's container not orphaned: %v", kinds(actions))
+	}
+}
