@@ -87,10 +87,10 @@ func TestDeleteBackup_RequestShape(t *testing.T) {
 	}))
 	defer srv.Close()
 	c, _ := New(Options{BaseURL: srv.URL})
-	if _, err := c.DeleteBackup(context.Background(), "b1", "s3", "d1"); err != nil {
+	if _, err := c.DeleteBackup(context.Background(), "dep-1", "b1"); err != nil {
 		t.Fatal(err)
 	}
-	if gotPath != "/v1/backups/b1" {
+	if gotPath != "/v1/deployments/dep-1/backups/b1" {
 		t.Fatalf("path = %q", gotPath)
 	}
 }

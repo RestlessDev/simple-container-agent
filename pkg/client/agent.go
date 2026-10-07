@@ -70,6 +70,15 @@ func (c *Client) PutBackupTargets(ctx context.Context, req apitypes.BackupTarget
 	return c.do(ctx, "PUT", "/v1/agent/backup-targets", nil, req, nil)
 }
 
+// ListBackupTargets lists the configured backup targets (guide §16.1).
+func (c *Client) ListBackupTargets(ctx context.Context) (apitypes.BackupTargetsRequest, error) {
+	var out apitypes.BackupTargetsRequest
+	if err := c.do(ctx, "GET", "/v1/agent/backup-targets", nil, nil, &out); err != nil {
+		return apitypes.BackupTargetsRequest{}, err
+	}
+	return out, nil
+}
+
 // PutWebhooks sets the agent's webhook URL and subscribed events
 // (guide §10.5).
 func (c *Client) PutWebhooks(ctx context.Context, req apitypes.WebhooksRequest) error {

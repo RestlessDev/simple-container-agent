@@ -1,0 +1,344 @@
+info:
+    description: simple-container-agent REST API
+    title: simple-container-agent
+    version: 0.1.0
+openapi: 3.1.0
+paths:
+    /v1/agent/backup-targets:
+        get:
+            operationId: get/v1/agent/backup-targets
+            responses:
+                "200":
+                    description: OK
+                default:
+                    description: error
+        put:
+            operationId: put/v1/agent/backup-targets
+            responses:
+                "200":
+                    description: OK
+                default:
+                    description: error
+    /v1/agent/capacity:
+        get:
+            operationId: get/v1/agent/capacity
+            responses:
+                "200":
+                    description: OK
+                default:
+                    description: error
+    /v1/agent/config:
+        put:
+            operationId: put/v1/agent/config
+            responses:
+                "200":
+                    description: OK
+                default:
+                    description: error
+    /v1/agent/decommission:
+        post:
+            operationId: post/v1/agent/decommission
+            responses:
+                "200":
+                    description: OK
+                default:
+                    description: error
+    /v1/agent/health:
+        get:
+            operationId: get/v1/agent/health
+            responses:
+                "200":
+                    description: OK
+                default:
+                    description: error
+    /v1/agent/info:
+        get:
+            operationId: get/v1/agent/info
+            responses:
+                "200":
+                    description: OK
+                default:
+                    description: error
+    /v1/agent/logs:
+        get:
+            operationId: get/v1/agent/logs
+            responses:
+                "200":
+                    description: OK
+                default:
+                    description: error
+    /v1/agent/network:
+        put:
+            operationId: put/v1/agent/network
+            responses:
+                "200":
+                    description: OK
+                default:
+                    description: error
+    /v1/agent/rotate-key:
+        post:
+            operationId: post/v1/agent/rotate-key
+            responses:
+                "200":
+                    description: OK
+                default:
+                    description: error
+    /v1/agent/upgrade:
+        post:
+            operationId: post/v1/agent/upgrade
+            responses:
+                "200":
+                    description: OK
+                default:
+                    description: error
+    /v1/agent/webhooks:
+        put:
+            operationId: put/v1/agent/webhooks
+            responses:
+                "200":
+                    description: OK
+                default:
+                    description: error
+    /v1/agent/wireguard:
+        get:
+            operationId: get/v1/agent/wireguard
+            responses:
+                "200":
+                    description: OK
+                default:
+                    description: error
+    /v1/compose/validate:
+        post:
+            operationId: post/v1/compose/validate
+            responses:
+                "200":
+                    description: OK
+                default:
+                    description: error
+    /v1/deployments:
+        get:
+            operationId: get/v1/deployments
+            responses:
+                "200":
+                    description: OK
+                default:
+                    description: error
+        post:
+            operationId: post/v1/deployments
+            responses:
+                "200":
+                    description: OK
+                default:
+                    description: error
+    /v1/deployments/{id}:
+        delete:
+            operationId: delete/v1/deployments/{id}
+            responses:
+                "200":
+                    description: OK
+                default:
+                    description: error
+        get:
+            operationId: get/v1/deployments/{id}
+            responses:
+                "200":
+                    description: OK
+                default:
+                    description: error
+        patch:
+            operationId: patch/v1/deployments/{id}
+            responses:
+                "200":
+                    description: OK
+                default:
+                    description: error
+        put:
+            operationId: put/v1/deployments/{id}
+            responses:
+                "200":
+                    description: OK
+                default:
+                    description: error
+    /v1/deployments/{id}/backups:
+        get:
+            operationId: get/v1/deployments/{id}/backups
+            responses:
+                "200":
+                    description: OK
+                default:
+                    description: error
+        post:
+            operationId: post/v1/deployments/{id}/backups
+            responses:
+                "200":
+                    description: OK
+                default:
+                    description: error
+    /v1/deployments/{id}/backups/{backup_id}:
+        delete:
+            operationId: delete/v1/deployments/{id}/backups/{backup_id}
+            responses:
+                "200":
+                    description: OK
+                default:
+                    description: error
+    /v1/deployments/{id}/backups/verify:
+        post:
+            operationId: post/v1/deployments/{id}/backups/verify
+            responses:
+                "200":
+                    description: OK
+                default:
+                    description: error
+    /v1/deployments/{id}/events:
+        get:
+            operationId: get/v1/deployments/{id}/events
+            responses:
+                "200":
+                    description: OK
+                default:
+                    description: error
+    /v1/deployments/{id}/exec:
+        post:
+            operationId: post/v1/deployments/{id}/exec
+            responses:
+                "200":
+                    description: OK
+                default:
+                    description: error
+    /v1/deployments/{id}/hostnames:
+        put:
+            operationId: put/v1/deployments/{id}/hostnames
+            responses:
+                "200":
+                    description: OK
+                default:
+                    description: error
+    /v1/deployments/{id}/logs:
+        get:
+            operationId: get/v1/deployments/{id}/logs
+            responses:
+                "200":
+                    description: OK
+                default:
+                    description: error
+    /v1/deployments/{id}/metrics:
+        get:
+            operationId: get/v1/deployments/{id}/metrics
+            responses:
+                "200":
+                    description: OK
+                default:
+                    description: error
+    /v1/deployments/{id}/metrics/history:
+        get:
+            operationId: get/v1/deployments/{id}/metrics/history
+            responses:
+                "200":
+                    description: OK
+                default:
+                    description: error
+    /v1/deployments/{id}/redeploy:
+        post:
+            operationId: post/v1/deployments/{id}/redeploy
+            responses:
+                "200":
+                    description: OK
+                default:
+                    description: error
+    /v1/deployments/{id}/restart:
+        post:
+            operationId: post/v1/deployments/{id}/restart
+            responses:
+                "200":
+                    description: OK
+                default:
+                    description: error
+    /v1/deployments/{id}/start:
+        post:
+            operationId: post/v1/deployments/{id}/start
+            responses:
+                "200":
+                    description: OK
+                default:
+                    description: error
+    /v1/deployments/{id}/stop:
+        post:
+            operationId: post/v1/deployments/{id}/stop
+            responses:
+                "200":
+                    description: OK
+                default:
+                    description: error
+    /v1/events:
+        get:
+            operationId: get/v1/events
+            responses:
+                "200":
+                    description: OK
+                default:
+                    description: error
+    /v1/hostnames:
+        get:
+            operationId: get/v1/hostnames
+            responses:
+                "200":
+                    description: OK
+                default:
+                    description: error
+    /v1/hostnames/{name}:
+        get:
+            operationId: get/v1/hostnames/{name}
+            responses:
+                "200":
+                    description: OK
+                default:
+                    description: error
+    /v1/metrics/deployments:
+        get:
+            operationId: get/v1/metrics/deployments
+            responses:
+                "200":
+                    description: OK
+                default:
+                    description: error
+    /v1/metrics/host:
+        get:
+            operationId: get/v1/metrics/host
+            responses:
+                "200":
+                    description: OK
+                default:
+                    description: error
+    /v1/metrics/host/history:
+        get:
+            operationId: get/v1/metrics/host/history
+            responses:
+                "200":
+                    description: OK
+                default:
+                    description: error
+    /v1/metrics/prometheus:
+        get:
+            operationId: get/v1/metrics/prometheus
+            responses:
+                "200":
+                    description: OK
+                default:
+                    description: error
+    /v1/metrics/stream:
+        get:
+            operationId: get/v1/metrics/stream
+            responses:
+                "200":
+                    description: OK
+                default:
+                    description: error
+    /v1/operations/{id}:
+        get:
+            operationId: get/v1/operations/{id}
+            responses:
+                "200":
+                    description: OK
+                default:
+                    description: error

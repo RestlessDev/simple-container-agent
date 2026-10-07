@@ -46,16 +46,10 @@ func (c *Client) DiscoverBackups(ctx context.Context, target, prefix string) ([]
 }
 
 // DeleteBackup deletes a backup (guide §16.5).
-func (c *Client) DeleteBackup(ctx context.Context, id, target, deploymentID string) (*apitypes.Operation, error) {
-	q := url.Values{}
-	if target != "" {
-		q.Set("target", target)
-	}
-	if deploymentID != "" {
-		q.Set("deployment_id", deploymentID)
-	}
+// DeleteBackup deletes a deployment's backup (guide §16.5).
+func (c *Client) DeleteBackup(ctx context.Context, id, backupID string) (*apitypes.Operation, error) {
 	var out apitypes.Operation
-	if err := c.do(ctx, "DELETE", "/v1/backups/"+id, q, nil, &out); err != nil {
+	if err := c.do(ctx, "DELETE", "/v1/deployments/"+id+"/backups/"+backupID, nil, nil, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil

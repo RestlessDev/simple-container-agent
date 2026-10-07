@@ -16,16 +16,20 @@ import (
 
 	"github.com/RestlessDev/simple-container-agent/internal/apiserver"
 	"github.com/RestlessDev/simple-container-agent/internal/apiserver/agentapi"
+	"github.com/RestlessDev/simple-container-agent/internal/apiserver/backupapi"
 	"github.com/RestlessDev/simple-container-agent/internal/apiserver/deployments"
 	"github.com/RestlessDev/simple-container-agent/internal/apiserver/eventsapi"
+	"github.com/RestlessDev/simple-container-agent/internal/apiserver/fleetapi"
 	"github.com/RestlessDev/simple-container-agent/internal/apiserver/logsapi"
 	"github.com/RestlessDev/simple-container-agent/internal/apiserver/metricsapi"
+	"github.com/RestlessDev/simple-container-agent/internal/backup"
 	"github.com/RestlessDev/simple-container-agent/internal/capacity"
 	"github.com/RestlessDev/simple-container-agent/internal/crypto/sign"
 	"github.com/RestlessDev/simple-container-agent/internal/engine"
 	"github.com/RestlessDev/simple-container-agent/internal/events"
 	"github.com/RestlessDev/simple-container-agent/internal/ops"
 	"github.com/RestlessDev/simple-container-agent/internal/podman"
+	"github.com/RestlessDev/simple-container-agent/internal/state"
 	"github.com/RestlessDev/simple-container-agent/internal/sys"
 	"github.com/RestlessDev/simple-container-agent/internal/testutil"
 	"github.com/RestlessDev/simple-container-agent/internal/wireguard"
@@ -121,6 +125,26 @@ func newTestServer(t *testing.T) *testServer {
 		DeploymentExists: func(ctx context.Context, depID string) (bool, error) { return true, nil },
 		Subscribe:        func() chan apitypes.DeploymentSample { return make(chan apitypes.DeploymentSample) },
 		Unsubscribe:      func(ch chan apitypes.DeploymentSample) {},
+	})
+	fleetapi.Register(s, fleetapi.Deps{
+		Apply: func(ctx context.Context, raw []byte, source string) (int64, bool, error) {
+			return 0, false, nil
+		},
+		ApplyNetworkOnly: func(ctx context.Context, raw []byte) (int64, bool, error) {
+			return 0, false, nil
+		},
+		Log: testLogger(),
+	})
+	backupapi.Register(s, backupapi.Deps{
+		Backup:   &fakeBackupRunner{},
+		Ops:      opsSvc,
+		State:    &fakeDeploymentState{},
+		Targets:  &fakeTargetStore{},
+		Verifier: &fakeVerifier{},
+		Restorer: &fakeRestorer{},
+		Open: func(sv apitypes.SealedValue, aad []byte) ([]byte, error) {
+			return []byte("key"), nil
+		},
 	})
 	ts.api = s
 
@@ -300,4 +324,43 @@ func (f *fakeState) List(ctx context.Context, fl deployments.ListFilter) ([]apit
 }
 func (f *fakeState) Get(ctx context.Context, id string, refresh bool) (apitypes.Deployment, error) {
 	return apitypes.Deployment{}, nil
+}
+
+// ---- backupapi fakes ----
+
+type fakeBackupRunner struct{}
+
+func (f *fakeBackupRunner) RunToBackup(ctx context.Context, req backup.BackupRequest) (*backup.BackupResult, error) {
+	return &backup.BackupResult{BackupID: "bk-" + req.Target}, nil
+}
+
+type fakeVerifier struct{}
+
+func (f *fakeVerifier) Verify(ctx context.Context, req backup.VerifyRequest) (*backup.VerifyResult, error) {
+	return &backup.VerifyResult{OK: true}, nil
+}
+
+type fakeRestorer struct{}
+
+func (f *fakeRestorer) Restore(ctx context.Context, req backup.RestoreRequest, ov *apitypes.RestoreOverrides) (*apitypes.Deployment, error) {
+	return &apitypes.Deployment{}, nil
+}
+
+type fakeTargetStore struct{}
+
+func (f *fakeTargetStore) Get(ctx context.Context, name string) (backup.Target, error) {
+	return backup.Target{Name: name}, nil
+}
+func (f *fakeTargetStore) All(ctx context.Context) ([]backup.Target, error) { return nil, nil }
+func (f *fakeTargetStore) Put(ctx context.Context, name string, t backup.Target, sealed apitypes.SealedValue) error {
+	return nil
+}
+
+type fakeDeploymentState struct{}
+
+func (f *fakeDeploymentState) GetDeployment(ctx context.Context, id string) (state.Deployment, error) {
+	return state.Deployment{ID: id}, nil
+}
+func (f *fakeDeploymentState) SetLastBackupAt(ctx context.Context, depID string, at time.Time) error {
+	return nil
 }
