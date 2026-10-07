@@ -227,6 +227,65 @@ func TestAdminConfig(t *testing.T) {
 	}
 }
 
+// TestAdminCodes issues setup codes via POST /admin/codes and checks the
+// returned code is a sca1. code carrying the configured public URL (the way
+// vm-test.sh and the e2e suite enroll an agent).
+func TestAdminCodes(t *testing.T) {
+	s, hsrv := newTestServer(t)
+	s.publicURL = "https://10.0.2.2:19443"
+
+	resp, err := http.Post(hsrv.URL+"/admin/codes", "application/json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+	var out struct {
+		Code    string `json:"code"`
+		Expires string `json:"expires"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(out.Code, "sca1.") {
+		t.Fatalf("code = %q, want sca1. prefix", out.Code)
+	}
+	if !strings.Contains(out.Code, "aHR0cHM6Ly8xMC4wLjIuMjo") { // base64url of "https://10.0.2.2:"
+		t.Fatalf("code does not embed the public URL: %q", out.Code)
+	}
+	if out.Expires == "" {
+		t.Fatal("missing expires")
+	}
+
+	// The issued code must be usable (not already refused) — it should be
+	// listed as unconsumed in the store, i.e. a second POST returns a
+	// different code.
+	resp2, err := http.Post(hsrv.URL+"/admin/codes", "application/json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp2.Body.Close()
+	var out2 struct{ Code string `json:"code"` }
+	if err := json.NewDecoder(resp2.Body).Decode(&out2); err != nil {
+		t.Fatal(err)
+	}
+	if out2.Code == out.Code {
+		t.Fatal("backend reissued the same setup code")
+	}
+
+	// GET must be rejected (POST only).
+	g, err := http.Get(hsrv.URL + "/admin/codes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.Body.Close()
+	if g.StatusCode != http.StatusMethodNotAllowed {
+		t.Fatalf("GET status = %d, want 405", g.StatusCode)
+	}
+}
+
 func TestAdminWebhookDelivery(t *testing.T) {
 	s, hsrv := newTestServer(t)
 	agentID, _ := registerAgent(t, s, hsrv)

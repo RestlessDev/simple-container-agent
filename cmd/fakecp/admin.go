@@ -18,7 +18,34 @@ func (s *server) adminHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/admin/agents", s.adminAgents)
 	mux.HandleFunc("/admin/agents/", s.adminAgent)
+	mux.HandleFunc("/admin/codes", s.adminCodes)
 	return mux
+}
+
+// adminCodes handles POST /admin/codes: issue a fresh, unused setup code
+// (guide §4. omnibus; the harness and e2e use it to enroll an agent). The
+// optional JSON body may set a TTL; the CP's publicURL is embedded as the
+// code's u field.
+func (s *server) adminCodes(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeErr(w, http.StatusMethodNotAllowed, "POST required")
+		return
+	}
+	ttl := time.Hour
+	if r.Body != nil {
+		var body struct {
+			TTL time.Duration `json:"ttl"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err == nil && body.TTL > 0 {
+			ttl = body.TTL
+		}
+	}
+	code, exp, err := s.codes.Issue(context.Background(), cpkit.IssueOptions{TTL: ttl, BaseURL: s.publicURL})
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "codes: "+err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"code": code, "expires": exp.Format(time.RFC3339)})
 }
 
 // adminAgents handles GET /admin/agents (list) and DELETE /admin/agents/{id}.

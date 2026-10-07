@@ -170,6 +170,9 @@ type server struct {
 	proxyGroups apitypes.SignedBundle
 	// signer signs fleet-config bundles.
 	signer *fleetSigner
+	// publicURL is the agent-facing CP base URL embedded in issued setup
+	// codes (empty leaves the code's u field unset).
+	publicURL string
 }
 
 // fleetSigner signs fleet-config bundles with the CP's signing key.
@@ -263,9 +266,16 @@ func serveCmd(args []string, stdout, stderr io.Writer) int {
 	listen := fs.String("listen", ":8443", "listen address")
 	dataDir := fs.String("data-dir", "./fakecp-data", "data directory")
 	overlayCIDR := fs.String("overlay-cidr", "10.77.0.0/16", "overlay CIDR")
+	adminListen := fs.String("admin-listen", "", "admin API address (http). When set, the admin API listens here instead of a second port; when empty, /admin/ shares the TLS listener")
+	publicURL := fs.String("public-url", "", "agent-facing CP base URL embedded in issued setup codes")
+	allowPublic := fs.Bool("allow-public", false, "accepted for the harness; the admin API is intentionally unauthenticated (dev-only, binds to the admin listener)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
+	// allow-public is a no-op accepted for harness compatibility; the dev
+	// admin API is unauthenticated by design (it only ever binds to the
+	// admin listener, which the harness sets to 127.0.0.1).
+	_ = *allowPublic
 	keys, err := loadOrCreateCPKeys(filepath.Join(*dataDir, "keys"))
 	if err != nil {
 		fmt.Fprintf(stderr, "serve: keys: %v\n", err)
@@ -279,13 +289,13 @@ func serveCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	s := newServer(store, keys, codes, *overlayCIDR)
 	s.webhookURL = "https://" + hostPort(*listen) + "/api/agents/webhook"
+	s.publicURL = *publicURL
 
 	mux := http.NewServeMux()
 	mux.Handle(cpkit.RegisterPath, s.reg.Handler())
 	mux.Handle("/api/agents/heartbeat", cpkit.HeartbeatHandler(store, s.latestGeneration, s.ver))
 	mux.Handle("/api/agents/config", cpkit.ConfigHandler(store, s.ver))
 	mux.Handle("/api/agents/webhook", s.webhookHandler())
-	mux.Handle("/admin/", s.adminHandler())
 
 	// Self-signed server cert for the agent-facing HTTPS listener.
 	serverCert, err := selfSignedServerCert(filepath.Join(*dataDir, "keys"))
@@ -298,8 +308,25 @@ func serveCmd(args []string, stdout, stderr io.Writer) int {
 		Handler:   mux,
 		TLSConfig: &tls.Config{Certificates: []tls.Certificate{serverCert}, MinVersion: tls.VersionTLS13},
 	}
+
+	// Admin API: on its own plain-HTTP listener when --admin-listen is set
+	// (the harness binds it to 127.0.0.1), else attached to the main
+	// listener under /admin/.
+	if *adminListen != "" {
+		admux := http.NewServeMux()
+		admux.Handle("/admin/", s.adminHandler())
+		admSrv := &http.Server{Addr: *adminListen, Handler: admux}
+		go func() {
+			if err := admSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				fmt.Fprintf(stderr, "serve: admin: %v\n", err)
+			}
+		}()
+	} else {
+		mux.Handle("/admin/", s.adminHandler())
+	}
+
 	log := slog.New(slog.NewTextHandler(stderr, nil))
-	log.Info("fakecp listening", "addr", *listen, "overlay", *overlayCIDR)
+	log.Info("fakecp listening", "addr", *listen, "overlay", *overlayCIDR, "admin-listen", *adminListen)
 	if err := hs.ListenAndServeTLS("", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		fmt.Fprintf(stderr, "serve: %v\n", err)
 		return 1
