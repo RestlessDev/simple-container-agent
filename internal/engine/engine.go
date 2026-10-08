@@ -42,6 +42,10 @@ type Deps struct {
 	Cap      *capacity.Ledger
 	Sealer   Opener
 	AtRest   *atrest.Box
+	// EncPub is the agent's X25519 encryption public key. The restore
+	// reseal path seals the portable backup secrets to it, so restore
+	// never needs the CP to re-seal secrets for the new deployment.
+	EncPub []byte
 	Clock    sys.Clock
 	Rand     io.Reader
 	Cfg      config.Config

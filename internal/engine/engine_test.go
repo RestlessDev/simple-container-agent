@@ -148,6 +148,8 @@ type testEnv struct {
 // engineOpts tweaks the standard test engine.
 type engineOpts struct {
 	diskPct float64 // free-disk percentage reported by the probe
+	sealer  Opener  // non-nil replaces the scripted fakeSealer
+	encPub  []byte  // non-nil wires Deps.EncPub (restore reseal tests)
 }
 
 // newTestEngine builds an engine over a temp store with fakes.
@@ -163,6 +165,14 @@ func newTestEngineOpts(t *testing.T, o engineOpts) *testEnv {
 	st := testutil.TempStoreClock(t, clk)
 	fake := podman.NewFake(clk)
 	sealer := &fakeSealer{values: map[string][]byte{}}
+	var opener Opener = sealer
+	if o.sealer != nil {
+		opener = o.sealer
+	}
+	var encPub []byte
+	if len(o.encPub) > 0 {
+		encPub = o.encPub
+	}
 	box := atrest.NewBox([32]byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32})
 	cfg := config.Default()
 	rnd := rand.New(rand.NewSource(1))
@@ -186,8 +196,8 @@ func newTestEngineOpts(t *testing.T, o engineOpts) *testEnv {
 	fw := &fakeFirewall{}
 	e := New(Deps{
 		Store: st, Podman: fake, Ops: opsSvc, Ports: alloc, Cap: ledger,
-		Sealer: sealer, AtRest: box, Clock: clk, Rand: rnd, Cfg: cfg,
-		Quota: quotaFake, Firewall: fw,
+		Sealer: opener, AtRest: box, Clock: clk, Rand: rnd, Cfg: cfg,
+		Quota: quotaFake, Firewall: fw, EncPub: encPub,
 	})
 	t.Cleanup(func() { e.Shutdown(context.Background()) })
 	return &testEnv{e: e, fake: fake, sealer: sealer, st: st, clk: clk, quota: quotaFake, fw: fw, alloc: alloc, ledger: ledger, diskPct: &diskPct}
