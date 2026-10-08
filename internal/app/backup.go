@@ -328,6 +328,10 @@ func registerBackup(s *apiserver.Server, d registerDeps, b backupConfig) deploym
 		AgentVersion:       version.String(),
 		Logger:             d.log,
 		ResolveCredentials: targets.Credentials,
+		// The backup upload path refuses plain-HTTP S3 endpoints unless
+		// allowed (test mirrors / MinIO in development); mirror the
+		// restorer's knob (task 47a scenario 12).
+		AllowInsecure: b.allowInsecure,
 	}
 
 	return backupapi.Register(s, backupapi.Deps{

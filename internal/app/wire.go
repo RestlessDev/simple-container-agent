@@ -174,6 +174,9 @@ func NewProduction(cfg config.Config, log *slog.Logger) (*App, error) {
 		Ops: opsSvc, Reconciler: rec, Run: &sys.ExecRunner{},
 		BinDir: "/usr/local/bin", StagingDir: "/var/tmp/scagent",
 		Log: log, Clk: clk,
+		// The spec flow ends with systemctl restart scagent; the new
+		// process completes the journaled operation (task 46).
+		RestartAfterSwap:      true,
 		AllowedHosts:          upAllowedHosts,
 		AllowInsecureEndpoint: upInsecure,
 		ExtraKeys:             upExtraKeys,

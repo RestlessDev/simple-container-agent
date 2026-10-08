@@ -146,17 +146,17 @@ func (u *Upgrader) newUpdater() *selfupdate.Updater {
 		drainTimeout = 60 * time.Second
 	}
 	return &selfupdate.Updater{
-		Runner:              upgradeRunner{u},
-		Run:                 u.Run.Run,
-		BinDir:              u.BinDir,
-		StagingDir:          u.StagingDir,
-		HTTP:                u.HTTP,
-		AllowedHosts:        u.AllowedHosts,
+		Runner:                upgradeRunner{u},
+		Run:                   u.Run.Run,
+		BinDir:                u.BinDir,
+		StagingDir:            u.StagingDir,
+		HTTP:                  u.HTTP,
+		AllowedHosts:          u.AllowedHosts,
 		AllowInsecureEndpoint: u.AllowInsecureEndpoint,
-		WaitInFlightTimeout: drainTimeout,
-		RestartAfterSwap:    u.RestartAfterSwap,
-		RestartFn:           u.Restart,
-		ExtraKeys:           u.ExtraKeys,
+		WaitInFlightTimeout:   drainTimeout,
+		RestartAfterSwap:      u.RestartAfterSwap,
+		RestartFn:             u.Restart,
+		ExtraKeys:             u.ExtraKeys,
 	}
 }
 
