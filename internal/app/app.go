@@ -159,6 +159,11 @@ type Deps struct {
 	MetricsPush MetricsPusher
 	Server      APIServer
 
+	// RecoverUpgrade finishes an interrupted agent.upgrade operation in
+	// the process that restarts after the binary swap (task 46). It runs
+	// after the healthy-start steps; nil skips it (unit tests).
+	RecoverUpgrade func(ctx context.Context) error
+
 	// Notify sends a systemd readiness notification (sd_notify); nil
 	// disables it (tests, non-systemd runs).
 	Notify func(state string) error
@@ -259,6 +264,17 @@ func (a *App) Start(ctx context.Context) error {
 	// Step 7: quota supported check (degrade, do not stop).
 	if ok, why := a.deps.Quota.Supported(ctx); !ok {
 		a.log.Warn("quota not supported; deployments without disk quotas will fail", "reason", why)
+	}
+	// Step 7b: finish an interrupted agent.upgrade operation if this
+	// process is the one the binary swap started (task 46). It only runs
+	// after the state DB, podman and firewall steps above succeeded, so
+	// "mark succeeded" is the self-tested-healthy verdict. Best-effort:
+	// a failure here must not take the agent down (the operation stays
+	// visible and can be retried).
+	if a.deps.RecoverUpgrade != nil {
+		if err := a.deps.RecoverUpgrade(ctx); err != nil {
+			a.log.Error("upgrade recovery", "err", err)
+		}
 	}
 	// Step 8: background loops.
 	loopCtx, cancel := context.WithCancel(ctx)

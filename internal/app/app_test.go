@@ -727,6 +727,17 @@ func TestApp_SIGHUPReloadsLogLevelOnly(t *testing.T) {
 	if !e.order.waitFor("reconciler.run", 2*time.Second) {
 		t.Fatalf("reconciler never started: %v", e.order.order())
 	}
+	// The background loops start on goroutines; wait until every
+	// startup component has logged so the before/after snapshot is
+	// stable (a stray late-starting loop makes the comparison flaky).
+	for _, comp := range []string{
+		"metrics.run", "metrics.run", "webhooks.run", "heartbeat.run",
+		"configpull.run", "metricspush.run",
+	} {
+		if !e.order.waitFor(comp, 2*time.Second) {
+			t.Fatalf("startup component %s never started: %v", comp, e.order.order())
+		}
+	}
 	before := e.order.order()
 	t.Setenv("SCA_LOG_LEVEL", "debug")
 	e.hup <- os.Interrupt

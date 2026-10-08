@@ -5,6 +5,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"time"
@@ -40,8 +41,17 @@ type Upgrader struct {
 	DrainTimeout time.Duration
 	// HTTP client for the tarball download (nil → pinned-host default).
 	HTTP *http.Client
+	// AllowedHosts overrides the download/redirect host allowlist
+	// (test mirrors; defaults to github.com/githubusercontent.com).
+	AllowedHosts []string
+	// AllowInsecureEndpoint relaxes the https-only download rule for
+	// test servers / local mirrors. Never enable in production.
+	AllowInsecureEndpoint bool
 	// ExtraKeys are additional operator-approved release public keys.
 	ExtraKeys [][]byte
+	// JournalPath overrides the upgrade journal location. Defaults to
+	// <StagingDir>/upgrade-journal.json (tests only).
+	JournalPath string
 }
 
 // upgradeRunner adapts the app seams to selfupdate.Runner.
@@ -89,13 +99,22 @@ func (r upgradeRunner) Restart(ctx context.Context) error {
 func (r upgradeRunner) Health(ctx context.Context) bool { return true }
 
 // Upgrade validates synchronously (returning a coded 400 for a bad
-// field) and starts an agent.upgrade operation (guide §10.7 / §18.1),
-// returning it so the handler answers 202 + Location.
+// field or a release signature that does not verify) and starts an
+// agent.upgrade operation (guide §10.7 / §18.1), returning it so the
+// handler answers 202 + Location.
 func (u *Upgrader) Upgrade(ctx context.Context, req apitypes.UpgradeRequest) (apitypes.Operation, error) {
 	sreq := pubReq(req)
 	up := u.newUpdater()
 	if err := up.Validate(sreq); err != nil {
 		return apitypes.Operation{}, mapValidationError(err)
+	}
+	// The release signature is part of the synchronous contract: an
+	// upgrade whose signature does not verify against the embedded or an
+	// operator-approved key is a 400 invalid_request (parameter
+	// "signature") before any operation starts or anything is downloaded.
+	if err := up.VerifySignature(sreq); err != nil {
+		return apitypes.Operation{}, mapValidationError(
+			&selfupdate.ErrInvalidRequest{Parameter: "signature", Reason: err.Error()})
 	}
 	// Reject overlapping upgrades (guide §10.7: 409 operation_in_progress).
 	if _, running, err := u.Ops.InFlight(ctx, ""); err != nil {
@@ -107,6 +126,15 @@ func (u *Upgrader) Upgrade(ctx context.Context, req apitypes.UpgradeRequest) (ap
 		"verify", "download", "install", "drain", "swap", "restart")
 	if err != nil {
 		return apitypes.Operation{}, err
+	}
+	// Journal the operation across the systemd restart so whichever
+	// process ends up running after the binary swap can complete it
+	// (task 46).
+	if err := writeUpgradeJournal(u.journalPath(), upgradeJournal{
+		OpID: op.ID, From: u.versionFrom(), To: sreq.Version,
+	}); err != nil {
+		_ = u.Ops.Fail(ctx, op.ID, err)
+		return apitypes.Operation{}, fmt.Errorf("app: upgrade journal: %w", err)
 	}
 	go u.run(ctx, op.ID, up, sreq)
 	return op, nil
@@ -123,6 +151,8 @@ func (u *Upgrader) newUpdater() *selfupdate.Updater {
 		BinDir:              u.BinDir,
 		StagingDir:          u.StagingDir,
 		HTTP:                u.HTTP,
+		AllowedHosts:        u.AllowedHosts,
+		AllowInsecureEndpoint: u.AllowInsecureEndpoint,
 		WaitInFlightTimeout: drainTimeout,
 		RestartAfterSwap:    u.RestartAfterSwap,
 		RestartFn:           u.Restart,
@@ -130,9 +160,17 @@ func (u *Upgrader) newUpdater() *selfupdate.Updater {
 	}
 }
 
+// versionFrom returns the currently running agent version for the
+// upgrade bookkeeping. The production runner reports version.Version
+// (see upgradeRunner); tests share the same convention.
+func (u *Upgrader) versionFrom() string {
+	return version.Version
+}
+
 func (u *Upgrader) run(ctx context.Context, opID string, up *selfupdate.Updater, req selfupdate.Request) {
 	res, err := up.Update(ctx, req)
 	if err != nil {
+		_ = clearUpgradeJournal(u.journalPath(), opID)
 		if res != nil && res.RolledBack {
 			_ = u.Ops.FailWithResult(ctx, opID, err, map[string]any{"rolled_back": true})
 			return
@@ -140,7 +178,13 @@ func (u *Upgrader) run(ctx context.Context, opID string, up *selfupdate.Updater,
 		_ = u.Ops.Fail(ctx, opID, err)
 		return
 	}
+	// The binary swap (and restart) completed. Record it before marking
+	// the operation so a restarted process that finds this operation
+	// still unfinished can distinguish "rolled back" from "never
+	// swapped" (task 46).
+	_ = setJournalSwapped(u.journalPath(), opID)
 	_ = u.Ops.Succeed(ctx, opID, res)
+	_ = clearUpgradeJournal(u.journalPath(), opID)
 }
 
 // pubReq maps the API request to the selfupdate request type.

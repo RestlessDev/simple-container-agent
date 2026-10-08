@@ -1,9 +1,9 @@
 [Unit]
-Description=simple-container-agent self-update
+Description=simple-container-agent upgrade watchdog (rollback)
 Documentation=https://github.com/RestlessDev/simple-container-agent
-After=network-online.target
-Wants=network-online.target
-
+# Started by OnFailure= on scagent.service when the post-upgrade binary
+# fails to come up: mark the interrupted agent.upgrade operation failed
+# with details.rolled_back, restore scagent.prev and restart (task 46).
 [Service]
 Type=oneshot
-ExecStart=/usr/local/bin/scagent update --check
+ExecStart=/usr/local/bin/scagent update --rollback

@@ -5,6 +5,7 @@ package app
 import (
 	"bufio"
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -162,6 +163,22 @@ func NewProduction(cfg config.Config, log *slog.Logger) (*App, error) {
 		Firewall: fw, Clock: clk, Cfg: cfg, Log: log,
 	})
 
+	// Upgrader (task 46). Test/mirror affordances come from the
+	// environment (never on by default): SCA_UPDATE_INSECURE allows
+	// plain-HTTP release mirrors, SCA_UPDATE_ALLOWED_HOSTS overrides the
+	// download host allowlist, and SCA_UPDATE_EXTRA_KEYS adds
+	// comma-separated base64 release public keys. Production installs set
+	// none of these.
+	upAllowedHosts, upInsecure, upExtraKeys := updateEnvKnobs()
+	upgrader := &Upgrader{
+		Ops: opsSvc, Reconciler: rec, Run: &sys.ExecRunner{},
+		BinDir: "/usr/local/bin", StagingDir: "/var/tmp/scagent",
+		Log: log, Clk: clk,
+		AllowedHosts:          upAllowedHosts,
+		AllowInsecureEndpoint: upInsecure,
+		ExtraKeys:             upExtraKeys,
+	}
+
 	// Metrics collectors (tasks 32, 33).
 	hostStore := host.NewStore(st)
 	hostCol := host.NewCollector(realFS{}, clk, hostStore, host.Options{
@@ -256,6 +273,7 @@ func NewProduction(cfg config.Config, log *slog.Logger) (*App, error) {
 		hostStore: hostStore, contStore: contStore, contHub: contHub,
 		hostCol: hostCol, contCol: contCol, pusher: pusher, hi: hi,
 		cfg: cfg, clk: clk, log: log, ops: opsSvc, keys: keys, fw: fw,
+		upgrader: upgrader,
 	})
 
 	// The app's fleet adapter applies the persisted last-good bundle.
@@ -289,7 +307,31 @@ func NewProduction(cfg config.Config, log *slog.Logger) (*App, error) {
 		DirectMode:  cfg.Wireguard.AllowDirect,
 		Runner:      &sys.ExecRunner{},
 		Disk:        hi,
+		// The restarted process completes a journaled agent.upgrade
+		// operation once its healthy-start steps have run (task 46).
+		RecoverUpgrade: func(ctx context.Context) error {
+			return recoverUpgrade(ctx, opsSvc, bus, upgrader.journalPath(),
+				version.Version, log)
+		},
 	}), nil
+}
+
+// updateEnvKnobs reads the SCA_UPDATE_* test/mirror affordances. All
+// default to safe values; production installs never set them.
+func updateEnvKnobs() (allowedHosts []string, insecure bool, extraKeys [][]byte) {
+	for _, h := range strings.Split(os.Getenv("SCA_UPDATE_ALLOWED_HOSTS"), ",") {
+		if h = strings.TrimSpace(h); h != "" {
+			allowedHosts = append(allowedHosts, h)
+		}
+	}
+	insecure = os.Getenv("SCA_UPDATE_INSECURE") == "1"
+	for _, k := range strings.Split(os.Getenv("SCA_UPDATE_EXTRA_KEYS"), ",") {
+		kb, err := base64.StdEncoding.DecodeString(strings.TrimSpace(k))
+		if err == nil && len(kb) == ed25519.PublicKeySize {
+			extraKeys = append(extraKeys, kb)
+		}
+	}
+	return allowedHosts, insecure, extraKeys
 }
 
 // registerDeps carries everything the route registration needs.
@@ -318,6 +360,7 @@ type registerDeps struct {
 	ops       *ops.Service
 	keys      *sign.KeySet
 	fw        *firewall.Applier
+	upgrader  *Upgrader
 }
 
 // registerRoutes wires every API package onto the server.
@@ -331,7 +374,7 @@ func registerRoutes(s *apiserver.Server, d registerDeps) {
 		Logs:         agentLogs{path: filepath.Join(d.cfg.Agent.DataDir, "agent.log")},
 		Rotator:      keyRotator{ident: d.ident, clk: d.clk},
 		Decommission: &Decommissioner{Store: d.st, Engine: d.eng, Podman: d.pod, Firewall: d.fw, WG: d.wg, Identity: d.ident, Reg: d.reg, Ops: d.ops, DataDir: d.cfg.Agent.DataDir, Log: d.log},
-		Upgrader:     &Upgrader{Ops: d.ops, Reconciler: d.rec, Run: &sys.ExecRunner{}, BinDir: "/usr/local/bin", StagingDir: "/var/tmp/scagent", Log: d.log, Clk: d.clk},
+		Upgrader:     d.upgrader,
 		Features:     featureSource{cfg: d.cfg},
 		Clock:        d.clk,
 		Version:      version.String(),
@@ -343,7 +386,7 @@ func registerRoutes(s *apiserver.Server, d registerDeps) {
 		Ops:   d.ops,
 		// Restore is wired by registerBackup (task 45): the backupapi
 		// handlers drive the full restore pipeline on the engine.
-		Restore:   registerBackup(s, d, backupConfig{}),
+		Restore:   registerBackup(s, d, backupConfig{allowInsecure: os.Getenv("SCA_BACKUP_ALLOW_INSECURE") == "1"}),
 		Hostnames: hostnameIndex{st: d.st},
 		Features:  featureSource{cfg: d.cfg},
 		Clock:     d.clk,

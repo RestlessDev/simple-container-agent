@@ -548,7 +548,6 @@ sca_render() {
 sca_install_units() {
 	sca_run install -m 0644 "$sca_units_dir/scagent.service" "${sca_root:-}/etc/systemd/system/scagent.service"
 	sca_run install -m 0644 "$sca_units_dir/scagent-firewall.service" "${sca_root:-}/etc/systemd/system/scagent-firewall.service"
-	sca_run install -m 0644 "$sca_units_dir/scagent-update.timer" "${sca_root:-}/etc/systemd/system/scagent-update.timer"
 	sca_run install -m 0644 "$sca_units_dir/scagent-update.service" "${sca_root:-}/etc/systemd/system/scagent-update.service"
 	sca_run systemctl daemon-reload
 	sca_run systemctl enable scagent-firewall.service

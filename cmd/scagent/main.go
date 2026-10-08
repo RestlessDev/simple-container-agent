@@ -26,6 +26,8 @@ func main() {
 		os.Exit(configCmd(os.Args[2:]))
 	case "admin-key":
 		os.Exit(adminKeyCmd(os.Args[2:]))
+	case "update":
+		os.Exit(updateCmd(os.Args[2:]))
 	default:
 		usage()
 	}
@@ -33,6 +35,6 @@ func main() {
 
 func usage() {
 	fmt.Fprintln(os.Stderr, "usage: scagent <command>")
-	fmt.Fprintln(os.Stderr, "commands: run, register, doctor, version, config check, admin-key add")
+	fmt.Fprintln(os.Stderr, "commands: run, register, doctor, version, config check, admin-key add, update")
 	os.Exit(2)
 }

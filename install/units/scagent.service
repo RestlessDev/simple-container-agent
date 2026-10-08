@@ -4,6 +4,9 @@ Documentation=https://github.com/RestlessDev/simple-container-agent
 After=network-online.target podman.socket nftables.service scagent-firewall.service
 Wants=network-online.target
 Requires=podman.socket
+# Upgrade watchdog: when the post-upgrade binary fails to come up, the
+# scagent-update.service restores scagent.prev and restarts (task 46).
+OnFailure=scagent-update.service
 
 [Service]
 Type=simple

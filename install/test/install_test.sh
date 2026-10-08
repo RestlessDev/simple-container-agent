@@ -554,6 +554,27 @@ test_provision_subid_writes_ranges_and_is_idempotent() {
 	sca_teardown
 }
 
+test_upgrade_watchdog_units_installed() {
+	sca_begin test_upgrade_watchdog_units_installed
+	sca_sandbox
+	sca_stub systemctl
+	sca_source_lib
+	# Install the systemd units into the sandbox (task 46 watchdog
+	# wiring: scagent.service OnFailure= → scagent-update.service
+	# restores scagent.prev and restarts).
+	mkdir -p "$sca_sandbox/etc/systemd/system"
+	sca_install_units
+	sca_assert_contains \
+		"$(cat "$sca_sandbox/etc/systemd/system/scagent.service")" \
+		"OnFailure=scagent-update.service"
+	sca_assert_contains \
+		"$(cat "$sca_sandbox/etc/systemd/system/scagent-update.service")" \
+		"scagent update --rollback"
+	sca_assert_no_file "$sca_sandbox/etc/systemd/system/scagent-update.timer"
+	sca_ok
+	sca_teardown
+}
+
 test_preflight_rejects_non_root
 test_preflight_rejects_cgroup_v1
 test_preflight_rejects_old_kernel
@@ -575,6 +596,7 @@ test_flags_and_env_parsing
 test_ubuntu2204_old_podman_message
 test_rerun_is_idempotent
 test_provision_subid_writes_ranges_and_is_idempotent
+test_upgrade_watchdog_units_installed
 
 printf '\n%d tests, %d failed\n' "$sca_tests_run" "$sca_tests_failed"
 [ "$sca_tests_failed" -eq 0 ]
