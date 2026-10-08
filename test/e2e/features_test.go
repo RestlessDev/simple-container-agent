@@ -14,11 +14,7 @@ import (
 
 // task 47a scenario 16: hostnames + endpoints, wildcard, no-restart update.
 func TestE2E_HostnamesEndpoints(t *testing.T) {
-	// TODO(47a-16): PutHostnames is an async operation and the hostname
-	// binding did not become resolvable within the poll window on the VM;
-	// needs either waiting on the patch op or investigating the binding.
 	requireVM(t)
-	t.Skip("scenario 16 in-progress: hostname binding not observed on VM")
 	registerAgent(t)
 	c := newClient(t, env.AgentURL())
 
@@ -40,8 +36,8 @@ func TestE2E_HostnamesEndpoints(t *testing.T) {
 	host := "app-" + randSuffix() + ".example.test"
 	if err := c.PutHostnames(context.Background(), id, apitypes.HostnamesRequest{
 		Hostnames: []string{host},
-	}); err != nil {
-		t.Fatalf("put hostnames: %v", err)
+	}, client.WithWait()); err != nil {
+		t.Fatalf("put hostnames (wait): %v", err)
 	}
 
 	// Exact + wildcard resolution. The hostname→port binding is applied by a
@@ -61,10 +57,15 @@ func TestE2E_HostnamesEndpoints(t *testing.T) {
 		t.Fatalf("hostname %q -> deployment %q, want %q", host, row.DeploymentID, id)
 	}
 
-	// Wildcard: *.example.test resolves too (registered below breaks it; here
-	// we use the fact that app-<suffix>.example.test has depth-1 wildcard).
-	// A wildcard *.example.test matches <label>.example.test.
-	wc, err := c.GetHostname(context.Background(), "x."+host)
+	// Register a depth-1 wildcard and assert it resolves a concrete name.
+	wildcard := "*.app-" + randSuffix() + ".example.test"
+	if err := c.PutHostnames(context.Background(), id, apitypes.HostnamesRequest{
+		Hostnames: []string{wildcard},
+	}, client.WithWait()); err != nil {
+		t.Fatalf("put wildcard hostname (wait): %v", err)
+	}
+	concrete := strings.Replace(wildcard, "*", "svc", 1)
+	wc, err := c.GetHostname(context.Background(), concrete)
 	if err != nil {
 		t.Fatalf("wildcard hostname lookup: %v", err)
 	}
@@ -72,19 +73,20 @@ func TestE2E_HostnamesEndpoints(t *testing.T) {
 		t.Fatalf("wildcard -> %q, want %q", wc.DeploymentID, id)
 	}
 
-	// Listed.
+	// Listed. PUT replaces the set (merge-patch semantics, guide §11.3), so
+	// the wildcard put above replaced host; the current set is the wildcard.
 	rows, err := c.ListHostnames(context.Background())
 	if err != nil {
 		t.Fatalf("list hostnames: %v", err)
 	}
 	found := false
 	for _, r := range rows {
-		if r.Hostname == host {
+		if r.Hostname == wildcard {
 			found = true
 		}
 	}
 	if !found {
-		t.Fatalf("hostname %q not listed", host)
+		t.Fatalf("hostname %q not listed", wildcard)
 	}
 
 	// Unknown -> 404 not_found.

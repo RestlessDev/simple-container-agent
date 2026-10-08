@@ -280,7 +280,7 @@ func TestGetHostname_RequestShape(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotPath = r.URL.Path
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"hostname":"a.example.com","deployment_id":"d1"}`))
+		_, _ = w.Write([]byte(`{"items":[{"hostname":"a.example.com","deployment_id":"d1"}]}`))
 	}))
 	defer srv.Close()
 	c, _ := New(Options{BaseURL: srv.URL})

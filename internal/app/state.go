@@ -295,31 +295,23 @@ func (h hostnameIndex) All(ctx context.Context) ([]apitypes.HostnameRow, error) 
 		if len(hostnames) == 0 {
 			continue
 		}
-		var spec apitypes.DeploymentRequest
-		if err := json.Unmarshal(d.SpecJSON, &spec); err != nil {
-			continue
-		}
+		// Published ports carry the entries: a compose-defined deployment's
+		// services live in the ports table, not in spec.Services.
 		alloc, err := h.st.ListPortAllocations(ctx, d.ID)
 		if err != nil {
 			return nil, err
 		}
-		hostPort := map[string]int{}
-		for _, a := range alloc {
-			hostPort[a.Service+"/"+a.Protocol+"/"+strconv.Itoa(a.ContainerPort)] = a.HostPort
-		}
 		for _, hn := range hostnames {
-			for svc, ovr := range spec.Services {
-				for _, p := range ovr.Ports {
-					rows = append(rows, apitypes.HostnameRow{
-						Hostname:      hn,
-						DeploymentID:  d.ID,
-						Service:       svc,
-						ContainerPort: p.ContainerPort,
-						Protocol:      p.Protocol,
-						HostIP:        h.tunnelIP(ctx),
-						HostPort:      hostPort[svc+"/"+p.Protocol+"/"+strconv.Itoa(p.ContainerPort)],
-					})
-				}
+			for _, a := range alloc {
+				rows = append(rows, apitypes.HostnameRow{
+					Hostname:      hn,
+					DeploymentID:  d.ID,
+					Service:       a.Service,
+					ContainerPort: a.ContainerPort,
+					Protocol:      a.Protocol,
+					HostIP:        h.tunnelIP(ctx),
+					HostPort:      a.HostPort,
+				})
 			}
 		}
 	}

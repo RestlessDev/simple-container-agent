@@ -100,9 +100,9 @@ func (fa *fakeAgent) serve(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(r.URL.Path, "/v1/deployments/") && r.Method == http.MethodGet:
 		writeJSONResp(w, http.StatusOK, map[string]any{"deployment_id": "demo", "state": "running"})
 	case r.URL.Path == "/v1/hostnames" && r.Method == http.MethodGet:
-		writeJSONResp(w, http.StatusOK, map[string]any{"items": []any{map[string]any{"name": "demo.example.com", "deployment_id": "demo"}}, "next_cursor": ""})
+		writeJSONResp(w, http.StatusOK, map[string]any{"items": []any{map[string]any{"hostname": "demo.example.com", "deployment_id": "demo"}}, "next_cursor": ""})
 	case strings.HasPrefix(r.URL.Path, "/v1/hostnames/") && r.Method == http.MethodGet:
-		writeJSONResp(w, http.StatusOK, map[string]any{"name": "demo.example.com", "deployment_id": "demo"})
+		writeJSONResp(w, http.StatusOK, map[string]any{"items": []any{map[string]any{"hostname": "demo.example.com", "deployment_id": "demo"}}})
 	case r.URL.Path == "/v1/metrics/host" && r.Method == http.MethodGet:
 		writeJSONResp(w, http.StatusOK, map[string]any{"time": time.Now(), "memory_bytes": 100})
 	case strings.HasPrefix(r.URL.Path, "/v1/deployments/") && strings.HasSuffix(r.URL.Path, "/metrics"):

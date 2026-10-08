@@ -4,6 +4,7 @@ package client
 
 import (
 	"context"
+	"errors"
 	"net/url"
 	"time"
 
@@ -110,9 +111,18 @@ func (c *Client) PatchDeployment(ctx context.Context, id string, patch apitypes.
 	return &out, nil
 }
 
-// PutHostnames sets a deployment's hostnames (guide §11.3).
-func (c *Client) PutHostnames(ctx context.Context, id string, req apitypes.HostnamesRequest) error {
-	return c.do(ctx, "PUT", "/v1/deployments/"+id+"/hostnames", nil, req, nil)
+// PutHostnames sets a deployment's hostnames (guide §11.3). With
+// WithWait(), the patch operation runs to completion before returning.
+func (c *Client) PutHostnames(ctx context.Context, id string, req apitypes.HostnamesRequest, opts ...CallOption) error {
+	q := url.Values{}
+	co := &callOpts{}
+	for _, o := range opts {
+		o(co)
+	}
+	if co.wait {
+		q.Set("wait", "true")
+	}
+	return c.do(ctx, "PUT", "/v1/deployments/"+id+"/hostnames", q, req, nil)
 }
 
 // StartDeployment starts a deployment or one service (guide §11.4).
@@ -201,13 +211,18 @@ func (c *Client) ListHostnames(ctx context.Context) ([]apitypes.HostnameRow, err
 	return out.Items, nil
 }
 
-// GetHostname resolves one hostname (guide §11.3).
+// GetHostname resolves one hostname (guide §11.3). The response is a
+// list so the client can forward-match into it and return the exact row.
 func (c *Client) GetHostname(ctx context.Context, name string) (*apitypes.HostnameRow, error) {
-	var out apitypes.HostnameRow
-	if err := c.do(ctx, "GET", "/v1/hostnames/"+name, nil, nil, &out); err != nil {
+	var list apitypes.List[apitypes.HostnameRow]
+	if err := c.do(ctx, "GET", "/v1/hostnames/"+name, nil, nil, &list); err != nil {
 		return nil, err
 	}
-	return &out, nil
+	if len(list.Items) == 0 {
+		return nil, errors.New("client: no matching hostname row")
+	}
+	row := list.Items[0]
+	return &row, nil
 }
 
 // WaitOperation polls an operation until it reaches a terminal state
