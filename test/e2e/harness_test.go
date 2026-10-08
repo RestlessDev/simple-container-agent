@@ -280,7 +280,25 @@ func cleanupForward() {
 	if agentForward.cmd != nil {
 		_ = agentForward.cmd.Process.Kill()
 		_ = agentForward.cmd.Wait()
+		agentForward.cmd = nil
+		agentForward.url = ""
 	}
+}
+
+// resetForward tears down and clears the cached SSH port-forward so the next
+// AgentURL() call re-establishes it. Used after a VM reboot, which kills the
+// orphaned ssh session. Returns true if there was an active forward.
+func resetForward() bool {
+	agentForward.Lock()
+	defer agentForward.Unlock()
+	if agentForward.cmd == nil {
+		return false
+	}
+	_ = agentForward.cmd.Process.Kill()
+	_ = agentForward.cmd.Wait()
+	agentForward.cmd = nil
+	agentForward.url = ""
+	return true
 }
 
 // waitFor polls f until it returns true or d elapses.
