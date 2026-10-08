@@ -69,18 +69,35 @@ func TestE2E_RebootPersistence(t *testing.T) {
 	}
 
 	// The VM reboot killed the package-global SSH port-forward. Re-establish
-	// it so the agent API is reachable again through the tunnel.
-	resetForward()
-
-	// Wait for the agent to come back healthy and re-register.
-	agentOK := waitFor(t, 120*time.Second, func() bool {
-		c2 := newClient(t, env.AgentURL())
-		info, err := c2.AgentInfo(context.Background())
-		return err == nil && info.AgentID != "" // non-empty agent id => API is back
-	})
-	if !agentOK {
-		t.Fatal("agent did not come back healthy after reboot")
+	// it so the agent API is reachable again through the tunnel. The SSH
+	// session may still be settling, so confirm the agent is actually serving
+	// via ssh first, then recreate the forward and let AgentURL retry.
+	agentUp := false
+	agentDeadline := time.Now().Add(120 * time.Second)
+	for time.Now().Before(agentDeadline) && !agentUp {
+		out, err := sshAllowFail(t, "sudo systemctl is-active scagent >/dev/null 2>&1 && sudo ss -ltn | grep -q ':8443 ' && echo up")
+		if err == nil && strings.TrimSpace(out) == "up" {
+			agentUp = true
+		} else {
+			time.Sleep(2 * time.Second)
+		}
 	}
+	if !agentUp {
+		t.Fatal("agent service did not come back (or 8443 not listening) after reboot")
+	}
+
+	// The agent is serving; now (re)establish the tunnel. If a forward exists
+	// it is stale (killed by the reboot) - clear it so AgentURL rebuilds it.
+	resetForward()
+	// Confirm the API is reachable through a freshly built tunnel. The agent
+	// is already confirmed serving via ssh, so a single client call is enough
+	// (AgentURL panics if the forward cannot be established, which would fail
+	// the test - matching the harness contract elsewhere).
+	cpost := newClient(t, env.AgentURL())
+	if info, err := cpost.AgentInfo(context.Background()); err != nil || info.AgentID == "" {
+		t.Fatalf("agent API not reachable after reboot (err=%v)", err)
+	}
+	t.Log("agent API back after reboot")
 
 	// nftables table (the fail-closed firewall) must be back in place.
 	fwOK := waitFor(t, 90*time.Second, func() bool {
@@ -136,10 +153,15 @@ func TestE2E_ProxyGroupUpdate(t *testing.T) {
 	}()
 
 	// base config mirrors what the fakecp provisions (minimal but valid).
+	// Rail 9 requires the signer to appear in cp_keys, so include it.
+	cpPub := signKey.Public().(ed25519.PublicKey)
 	base := apitypes.FleetConfig{
 		Generation: 9000,
 		DataPath:   "direct",
 		Overlay:    apitypes.Overlay{CIDR: "10.0.0.0/16", ListenPort: 0},
+		CPKeys: []apitypes.CPKey{
+			{ID: signID, Ed25519: base64.StdEncoding.EncodeToString(cpPub), Role: "admin"},
+		},
 		APISources: []apitypes.APISource{{CIDR: "10.0.0.0/16"}},
 		ProxyGroups: map[string][]apitypes.ProxyEntry{
 			"default": {{CIDR: "10.0.0.0/16"}},
