@@ -228,6 +228,10 @@ func TestE2E_DiskQuotaEnforced(t *testing.T) {
 	if strings.Contains(pre, "not available when disk quotas are not enabled") {
 		t.Skip("host lacks XFS prjquota; disk quotas are a no-op")
 	}
+	// If a prior scenario (e.g. RebootPersistence) rebooted the VM, the
+	// package-global SSH forward is stale; rebuild it so newClient reaches
+	// the agent with a valid tunnel.
+	resetForward()
 	registerAgent(t)
 	c := newClient(t, env.AgentURL())
 
