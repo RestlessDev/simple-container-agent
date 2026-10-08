@@ -85,6 +85,9 @@ type RestoreEngine interface {
 // Restorer runs the restore and verify pipelines (guide §16.5/16.6). It
 // is HTTP-free; the backupapi package wires it to the engine, the target
 // store and the operation recorder.
+// Restorer restores deployments from backups (guide §16.6) and verifies
+// them end to end (guide §16.6/§16.7). Production instances are built
+// with NewRestorer; tests build them in-package.
 type Restorer struct {
 	Store                 Store
 	AllowInsecureEndpoint bool
@@ -95,6 +98,13 @@ type Restorer struct {
 	engine RestoreEngine
 	// newClient is an override hook for tests; nil builds a real client.
 	newClient func(ctx context.Context, t Target) (*s3.Client, error)
+}
+
+// NewRestorer returns a Restorer wired to the engine's restore adapter
+// (the production RestoreEngine implementation of this package's
+// RestoreEngine interface, task 45).
+func NewRestorer(engine RestoreEngine) *Restorer {
+	return &Restorer{engine: engine}
 }
 
 func (r *Restorer) logger() *slog.Logger {
@@ -173,7 +183,7 @@ func (r *Restorer) Restore(ctx context.Context, req RestoreRequest, overrides *a
 	if err != nil {
 		return nil, err
 	}
-	if err := r.stageVolumes(ctx, client, base, v, mounts, idMapBase); err != nil {
+	if err := r.stageVolumes(ctx, client, base, v, req.DeploymentID, mounts, idMapBase); err != nil {
 		_ = r.engine.DeleteSkeleton(ctx, req.DeploymentID)
 		return nil, err
 	}
@@ -357,7 +367,7 @@ func (r *Restorer) buildCreateReq(req RestoreRequest, overrides *apitypes.Restor
 // deployment's id-map base), then asks the engine to atomically swap it
 // in (guide §16.6: "extracts into a temporary directory and swaps it in
 // only when complete"). A volume without an archive stream stays empty.
-func (r *Restorer) stageVolumes(ctx context.Context, client *s3.Client, base string, v *manifestHandle, mounts map[string]string, idMapBase int) error {
+func (r *Restorer) stageVolumes(ctx context.Context, client *s3.Client, base string, v *manifestHandle, depID string, mounts map[string]string, idMapBase int) error {
 	staged := make(map[string]string, len(mounts)) // vol base -> staged dir
 	cleanup := func() {
 		for _, dir := range staged {
@@ -394,7 +404,7 @@ func (r *Restorer) stageVolumes(ctx context.Context, client *s3.Client, base str
 	if len(staged) == 0 {
 		return nil
 	}
-	if err := r.engine.SwapInVolumes(ctx, v.m.DeploymentID, staged); err != nil {
+	if err := r.engine.SwapInVolumes(ctx, depID, staged); err != nil {
 		cleanup()
 		return err
 	}

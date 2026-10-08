@@ -25,6 +25,7 @@ type fakeRestoreEngine struct {
 	idMapBase   int
 	mounts      map[string]string // vol base -> mountpoint
 	skeletonReq *apitypes.DeploymentRequest
+	swapDep     string
 	swapLog     map[string]string // vol base -> staged dir
 	resealed    []byte
 	depResult   *apitypes.Deployment
@@ -44,6 +45,7 @@ func (f *fakeRestoreEngine) SwapInVolumes(ctx context.Context, depID string, sta
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.order = append(f.order, "swap")
+	f.swapDep = depID
 	f.swapLog = staged
 	return f.failSwap
 }
@@ -201,6 +203,9 @@ func TestRestore_ReconstructsRequestAndRunsEnginePipeline(t *testing.T) {
 	}
 	if eng.skeletonReq.Start == nil || *eng.skeletonReq.Start {
 		t.Fatal("skeleton must be start:false")
+	}
+	if eng.swapDep != "app-7f3a9c-new" {
+		t.Fatalf("swap must target the NEW deployment id (got %q)", eng.swapDep)
 	}
 	if len(eng.swapLog) != 1 {
 		t.Fatalf("expected 1 staged volume, got %d", len(eng.swapLog))
