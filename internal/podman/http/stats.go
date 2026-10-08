@@ -40,17 +40,34 @@ func (c *Client) Stats(ctx context.Context, id string) (podman.ContainerStats, e
 	}
 	var raw struct {
 		Error *string `json:"Error"`
-		Stats []struct {
-			CPUNano     int64 `json:"CPUNano"`
-			SystemNano  int64 `json:"SystemNano"`
-			MemUsage    int64 `json:"MemUsage"`
-			MemLimit    int64 `json:"MemLimit"`
-			NetInput    int64 `json:"NetInput"`
-			NetOutput   int64 `json:"NetOutput"`
-			BlockInput  int64 `json:"BlockInput"`
-			BlockOutput int64 `json:"BlockOutput"`
-			PIDs        int   `json:"PIDs"`
-		} `json:"Stats"`
+		// Non-streaming (stream=false) podman stats put the per-container
+		// counters in top-level fields; the array-based `Stats` envelope
+		// only exists in streaming mode.
+		CPU struct {
+			Usage struct {
+				Total  int64 `json:"total_usage"`
+				Kernel int64 `json:"usage_in_kernelmode"`
+				User   int64 `json:"usage_in_usermode"`
+			} `json:"cpu_usage"`
+			SystemCPU int64 `json:"system_cpu_usage"`
+		} `json:"cpu_stats"`
+		Memory struct {
+			Usage int64 `json:"usage"`
+			Limit int64 `json:"limit"`
+		} `json:"memory_stats"`
+		PIDs struct {
+			Current int `json:"current"`
+		} `json:"pids_stats"`
+		Networks map[string]struct {
+			RxBytes int64 `json:"rx_bytes"`
+			TxBytes int64 `json:"tx_bytes"`
+		} `json:"networks"`
+		Blkio struct {
+			IOServiceBytes []struct {
+				Op    string `json:"op"`
+				Value int64  `json:"value"`
+			} `json:"io_service_bytes_recursive"`
+		} `json:"blkio_stats"`
 	}
 	if err := json.Unmarshal(body, &raw); err != nil {
 		return podman.ContainerStats{}, err
@@ -58,20 +75,32 @@ func (c *Client) Stats(ctx context.Context, id string) (podman.ContainerStats, e
 	if raw.Error != nil && *raw.Error != "" {
 		return podman.ContainerStats{}, fmt.Errorf("%w: %s", podman.ErrNotRunning, *raw.Error)
 	}
-	if len(raw.Stats) == 0 {
-		return podman.ContainerStats{}, fmt.Errorf("podman: stats: empty Stats array")
+	// net rx/tx across all interfaces.
+	var netRx, netTx int64
+	for _, n := range raw.Networks {
+		netRx += n.RxBytes
+		netTx += n.TxBytes
 	}
-	s := raw.Stats[0]
+	// blkio read/write across all devices (op = "read"/"write").
+	var blockRead, blockWrite int64
+	for _, io := range raw.Blkio.IOServiceBytes {
+		switch io.Op {
+		case "read":
+			blockRead += io.Value
+		case "write":
+			blockWrite += io.Value
+		}
+	}
 	return podman.ContainerStats{
 		Time:           c.clk.Now(),
-		CPUTotalNanos:  s.CPUNano,
-		CPUSystemNanos: s.SystemNano,
-		MemUsage:       s.MemUsage,
-		MemLimit:       s.MemLimit,
-		NetRx:          s.NetInput,
-		NetTx:          s.NetOutput,
-		BlockRead:      s.BlockInput,
-		BlockWrite:     s.BlockOutput,
-		PIDs:           s.PIDs,
+		CPUTotalNanos:  raw.CPU.Usage.Total,
+		CPUSystemNanos: raw.CPU.SystemCPU,
+		MemUsage:       raw.Memory.Usage,
+		MemLimit:       raw.Memory.Limit,
+		NetRx:          netRx,
+		NetTx:          netTx,
+		BlockRead:      blockRead,
+		BlockWrite:     blockWrite,
+		PIDs:           raw.PIDs.Current,
 	}, nil
 }

@@ -133,10 +133,7 @@ func TestE2E_ExecDisabledByDefault(t *testing.T) {
 
 // task 47a scenario 4: QoS memory limits enforced (container OOM-killed).
 func TestE2E_LimitsEnforced(t *testing.T) {
-	// TODO(47a-4): memory_limit_bytes never reported even with mem_limit in
-	// the compose; deferred until the metrics/limit wiring is investigated.
 	requireVM(t)
-	t.Skip("scenario 4 in-progress: service memory limit not surfaced in metrics")
 	registerAgent(t)
 	c := newClient(t, env.AgentURL())
 
@@ -159,10 +156,9 @@ func TestE2E_LimitsEnforced(t *testing.T) {
 	if op.State != apitypes.OpSucceeded {
 		t.Fatalf("create op = %q, want succeeded (error %v)", op.State, op.Error)
 	}
-
-	// The deployment reports memory_limit_bytes once the sample window is
-	// open (up to 5 s), so poll for a non-zero limit.
-	if !waitFor(t, 30*time.Second, func() bool {
+	// Web container's memory limit surfaced in the metrics sample (the
+	// agent reports the limit it enforced on the container).
+	if !waitFor(t, 40*time.Second, func() bool {
 		s, err := c.DeploymentMetrics(context.Background(), id)
 		if err != nil || s == nil {
 			return false
@@ -174,6 +170,8 @@ func TestE2E_LimitsEnforced(t *testing.T) {
 		}
 		return false
 	}) {
-		t.Fatalf("no memory limit reported for %s", id)
+		// Fall back to the real podman HostConfig.Memory on the VM.
+		out, _ := sshAllowFail(t, "sudo podman inspect --format '{{.HostConfig.Memory}}' scagent-"+id+"-web-1 2>/dev/null")
+		t.Fatalf("memory limit not reported via API; container HostConfig.Memory=%q (want %d)", strings.TrimSpace(out), 64*1024*1024)
 	}
 }

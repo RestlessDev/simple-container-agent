@@ -1,18 +1,37 @@
 {
   "Error": null,
-  "Stats": [
-    {
-      "Id": "abc123",
-      "Name": "web",
-      "CPUNano": 123456789,
-      "SystemNano": 987654321,
-      "MemUsage": 1048576,
-      "MemLimit": 1073741824,
-      "NetInput": 1000,
-      "NetOutput": 2000,
-      "BlockInput": 3000,
-      "BlockOutput": 4000,
-      "PIDs": 5
-    }
-  ]
+  "Id": "abc123",
+  "name": "web",
+  "cpu_stats": {
+    "cpu_usage": {
+      "total_usage": 123456789,
+      "usage_in_kernelmode": 111,
+      "usage_in_usermode": 222
+    },
+    "system_cpu_usage": 987654321,
+    "online_cpus": 1,
+    "throttling_data": {}
+  },
+  "memory_stats": {
+    "usage": 1048576,
+    "limit": 1073741824
+  },
+  "pids_score": {},
+  "pids_stats": {
+    "current": 5
+  },
+  "blkio_stats": {
+    "io_service_bytes_recursive": [
+      {"major": 1, "minor": 0, "op": "read", "value": 3000},
+      {"major": 1, "minor": 0, "op": "write", "value": 4000}
+    ]
+  },
+  "networks": {
+    "eth0": {"rx_bytes": 500, "tx_bytes": 800},
+    "lo":   {"rx_bytes": 500, "tx_bytes": 1200}
+  },
+  "num_procs": 0,
+  "storage_stats": {},
+  "read": "2026-01-01T00:00:00Z",
+  "preread": "0001-01-01T00:00:00Z"
 }
