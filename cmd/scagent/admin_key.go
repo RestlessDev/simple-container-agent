@@ -22,16 +22,28 @@ import (
 // on a stopped agent (guide §7.3, direct-admin mode). It is a doctor
 // sibling: it runs against the agent's data dir, not the running daemon.
 func adminKeyCmd(args []string) int {
+	// Go's flag package stops parsing at the first non-flag argument, and
+	// the usage spells `admin-key add --id ...`. Accept the `add` token at
+	// either the front (documented) or the back (flag-parseable) by pulling
+	// it out of the flag list first.
+	parsed := args
+	haveAdd := false
+	for i, a := range args {
+		if a == "add" {
+			haveAdd = true
+			parsed = append(append([]string{}, args[:i]...), args[i+1:]...)
+			break
+		}
+	}
 	fs := flag.NewFlagSet("admin-key", flag.ContinueOnError)
 	configPath := fs.String("config", "/etc/scagent/config.yaml", "config file path")
 	id := fs.String("id", "", "key id")
 	ed25519B64 := fs.String("ed25519", "", "Ed25519 public key, base64")
 	role := fs.String("role", "admin", "key role: admin|read-only")
-	if err := fs.Parse(args); err != nil {
+	if err := fs.Parse(parsed); err != nil {
 		return 2
 	}
-	rest := fs.Args()
-	if len(rest) != 1 || rest[0] != "add" {
+	if len(fs.Args()) != 0 || !haveAdd {
 		fmt.Fprintln(os.Stderr, "usage: scagent admin-key add --id ID --ed25519 PUBB64 [--role admin]")
 		return 2
 	}
