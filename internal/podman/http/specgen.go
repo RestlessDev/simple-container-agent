@@ -76,22 +76,11 @@ func buildSpecGenerator(s podman.ContainerSpec) map[string]any {
 	for _, m := range s.Mounts {
 		switch m.Type {
 		case "volume":
-			// libpod's pecAPI containers/create parses structured mounts from
-			// the `mounts` key; the legacy `volumes` key is a map[string]string
-			// and is not accepted as an array. Sending {Name,Dest} there made
-			// podman ignore/mis-parse the mount, and the container then failed
-			// at start ("wrong fs type, bad option" on an empty source).
-			mo := map[string]any{"Type": "volume", "Source": m.Source, "Destination": m.Target}
+			v := map[string]any{"Name": m.Source, "Dest": m.Target}
 			if m.ReadOnly {
-				mo["ReadOnly"] = true
+				v["Options"] = []string{"ro"}
 			}
-			if len(m.Options) > 0 {
-				mo["Options"] = m.Options
-			}
-			mounts = append(mounts, mo)
-			// Also register the volume name in `volumes` for libpod to resolve
-			// it as a named volume on start.
-			vols = append(vols, map[string]any{"Name": m.Source, "Dest": m.Target})
+			vols = append(vols, v)
 		case "tmpfs", "bind":
 			mo := map[string]any{"Type": m.Type, "Source": m.Source, "Destination": m.Target}
 			if m.ReadOnly {

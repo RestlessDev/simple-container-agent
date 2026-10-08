@@ -62,12 +62,6 @@
   },
   "mounts": [
     {
-      "Destination": "/data",
-      "ReadOnly": true,
-      "Source": "data",
-      "Type": "volume"
-    },
-    {
       "Destination": "/tmp",
       "Options": [
         "size=64m"
@@ -145,7 +139,10 @@
   "volumes": [
     {
       "Dest": "/data",
-      "Name": "data"
+      "Name": "data",
+      "Options": [
+        "ro"
+      ]
     }
   ],
   "work_dir": "/app"
