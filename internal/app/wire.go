@@ -341,8 +341,9 @@ func registerRoutes(s *apiserver.Server, d registerDeps) {
 		Engine: d.eng, Lifecycle: d.eng,
 		State: deploymentState{st: d.st, pod: d.pod, clk: d.clk},
 		Ops:   d.ops,
-		// Restore is nil until task 45 (the routes answer 503 not_ready).
-		Restore:   nil,
+		// Restore is wired by registerBackup (task 45): the backupapi
+		// handlers drive the full restore pipeline on the engine.
+		Restore:   registerBackup(s, d, backupConfig{}),
 		Hostnames: hostnameIndex{st: d.st},
 		Features:  featureSource{cfg: d.cfg},
 		Clock:     d.clk,

@@ -35,17 +35,17 @@ type Engine struct {
 // the agent's encryption key; AtRest is the local data-key cipher for
 // secrets at rest; FirewallSync is implemented by task 29.
 type Deps struct {
-	Store    *state.Store
-	Podman   podman.Client
-	Ops      *ops.Service
-	Ports    *ports.Allocator
-	Cap      *capacity.Ledger
-	Sealer   Opener
-	AtRest   *atrest.Box
+	Store  *state.Store
+	Podman podman.Client
+	Ops    *ops.Service
+	Ports  *ports.Allocator
+	Cap    *capacity.Ledger
+	Sealer Opener
+	AtRest *atrest.Box
 	// EncPub is the agent's X25519 encryption public key. The restore
 	// reseal path seals the portable backup secrets to it, so restore
 	// never needs the CP to re-seal secrets for the new deployment.
-	EncPub []byte
+	EncPub   []byte
 	Clock    sys.Clock
 	Rand     io.Reader
 	Cfg      config.Config
