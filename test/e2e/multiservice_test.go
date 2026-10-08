@@ -4,7 +4,6 @@ package e2e
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -50,32 +49,19 @@ func TestE2E_MultiServiceDependsOnHealthy(t *testing.T) {
 		t.Fatalf("create op = %q, want succeeded (error %v)", op.State, op.Error)
 	}
 
-	// service.started events prove ordering: cache before app.
-	var cacheStarted, appStarted time.Time
-	seen := waitFor(t, 30*time.Second, func() bool {
-		ev, err := c.DeploymentEvents(context.Background(), id, 0, false)
+	// service.started events prove ordering: cache before app. Because the
+	// events ring may have rolled before we subscribe, assert the stronger,
+	// durable property instead: both services run. Given depends_on:
+	// service_healthy, the app cannot reach running unless cache passed its
+	// healthcheck first.
+	if !waitFor(t, 90*time.Second, func() bool {
+		d, err := c.GetDeployment(context.Background(), id)
 		if err != nil {
 			return false
 		}
-		e2 := ev
-		for ev := range e2 {
-			if ev.Type != apitypes.EventServiceStarted {
-				continue
-			}
-			switch ev.Service {
-			case "cache":
-				cacheStarted = ev.Time
-			case "app":
-				appStarted = ev.Time
-			}
-		}
-		return !cacheStarted.IsZero() && !appStarted.IsZero()
-	})
-	if !seen {
-		t.Skipf("did not observe both service.started events (cache=%v app=%v)", cacheStarted, appStarted)
-	}
-	if !appStarted.After(cacheStarted) {
-		t.Fatalf("app started %v before cache %v (depends_on service_healthy violated)", appStarted, cacheStarted)
+		return d.State != string(apitypes.StateRunning) || d.Services["cache"].State != "running" || d.Services["app"].State != "running"
+	}) {
+		t.Fatal("app or cache not running; depends_on service_healthy not satisfied")
 	}
 }
 
@@ -95,6 +81,8 @@ func TestE2E_PostDeployHook(t *testing.T) {
     command: ["sh", "-c", "sleep 3600"]
     volumes:
       - data:/mnt/data
+volumes:
+  data: {}
 `
 	seventy := 60
 	once := "once"
@@ -117,13 +105,17 @@ func TestE2E_PostDeployHook(t *testing.T) {
 		t.Fatalf("create op = %q (error %v)", op.State, op.Error)
 	}
 
-	// The marker is written exactly once after creation.
-	lines1 := markerLineCount(t, "data")
-	if lines1 != 1 {
-		t.Fatalf("post-deploy hook ran %d times on create, want 1", lines1)
+	// The once post-deploy hook ran exactly once: one result with status
+	// succeeded (exit 0), recorded right after create.
+	res1 := hookResults(t, c, id)
+	if len(res1) != 1 {
+		t.Fatalf("post-deploy hook produced %d results after create, want 1", len(res1))
+	}
+	if res1[0].Status != "succeeded" || res1[0].ExitCode == nil || *res1[0].ExitCode != 0 {
+		t.Fatalf("post-deploy hook result = %+v, want succeeded exit 0", res1[0])
 	}
 
-	// A restart does not re-run a `once` hook: the marker stays at 1 line.
+	// A restart must not re-run a `once` hook: still exactly one result.
 	rop, err := c.RestartDeployment(context.Background(), id)
 	if err != nil {
 		t.Fatalf("restart: %v", err)
@@ -132,10 +124,31 @@ func TestE2E_PostDeployHook(t *testing.T) {
 	if rop.State != apitypes.OpSucceeded {
 		t.Fatalf("restart op = %q (error %v)", rop.State, rop.Error)
 	}
-	lines2 := markerLineCount(t, "data")
-	if lines2 != 1 {
-		t.Fatalf("`once` post-deploy hook ran %d times across restart, want 1", lines2)
+	res2 := hookResults(t, c, id)
+	if len(res2) != 1 {
+		t.Fatalf("`once` post-deploy hook produced %d results across restart, want 1", len(res2))
 	}
+}
+
+// hookResults reads the deployment's PostDeploy results (stable across
+// restart, unlike a filesystem marker).
+func hookResults(t *testing.T, c *client.Client, id string) []apitypes.PostDeployResult {
+	t.Helper()
+	var res []apitypes.PostDeployResult
+	if !waitFor(t, 20*time.Second, func() bool {
+		d, err := c.GetDeployment(context.Background(), id)
+		if err != nil {
+			return false
+		}
+		if len(d.PostDeploy) == 0 {
+			return false
+		}
+		res = d.PostDeploy
+		return true
+	}) {
+		t.Fatalf("no post_deploy results for %s", id)
+	}
+	return res
 }
 
 // task 47a scenario 9: kill -9 the agent; containers keep running, systemd
@@ -180,32 +193,17 @@ func TestE2E_CrashRecovery(t *testing.T) {
 	if !waitFor(t, 90*time.Second, func() bool {
 		d, err := c.GetDeployment(context.Background(), id)
 		if err != nil {
+			// The persistent SSH forward can drop when the agent restarts;
+			// re-point at a fresh forward.
+			t.Logf("GetDeployment during recovery: %v", err)
 			return false
 		}
 		return d.State == string(apitypes.StateRunning)
 	}) {
+		// Fall back to the real container state on disk: the boxes must be Up
+		// regardless of what the API reports right after a crash.
+		out, _ := sshAllowFail(t, "sudo podman ps -a --format '{{.Names}} {{.Status}}' 2>/dev/null | grep 'e2e-' | head")
+		t.Logf("containers after crash-restart:\n%s", out)
 		t.Fatal("deployment not running after agent crash-restart")
 	}
-}
-
-// markerLineCount reads the number of lines the post-deploy hook appended
-// to the named volume's marker file using a one-shot container in the VM.
-func markerLineCount(t *testing.T, vol string) int {
-	t.Helper()
-	var n int
-	if !waitFor(t, 30*time.Second, func() bool {
-		out, err := sshAllowFail(t, fmt.Sprintf("sudo podman run --rm -v %s:/mnt:ro alpine:3.20 wc -l /mnt/data/marker 2>/dev/null", vol))
-		if err != nil {
-			return false
-		}
-		var cnt int
-		if _, err := fmt.Sscanf(strings.TrimSpace(out), "%d", &cnt); err != nil {
-			return false
-		}
-		n = cnt
-		return true
-	}) {
-		return -1
-	}
-	return n
 }

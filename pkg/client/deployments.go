@@ -85,8 +85,11 @@ func (c *Client) ListDeployments(ctx context.Context, o ListOptions) (apitypes.L
 }
 
 // GetDeployment returns one deployment (guide §11.3).
-func (c *Client) GetDeployment(ctx context.Context, id string) (*apitypes.DeploymentSummary, error) {
-	var out apitypes.DeploymentSummary
+func (c *Client) GetDeployment(ctx context.Context, id string) (*apitypes.Deployment, error) {
+	// GET /deployments/{id} returns the full object (guide §9.3), whose
+	// per-service state is a map of ServiceStatus, not the summary's
+	// string->string map. Decode into the Deployment type.
+	var out apitypes.Deployment
 	if err := c.do(ctx, "GET", "/v1/deployments/"+id, nil, nil, &out); err != nil {
 		return nil, err
 	}
