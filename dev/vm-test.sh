@@ -283,7 +283,11 @@ host_ip_for_vm() { # host address on the libvirt network (gateway of the VM)
 start_fakecp() {
   [ -x "$BIN_DIR/host-fakecp" ] || return 1
   stop_fakecp; mkdir -p "$FAKECP_DIR"
-  "$BIN_DIR/host-fakecp" serve --data-dir "$FAKECP_DIR" --listen "0.0.0.0:$FAKECP_PORT" \
+  # setsid detaches the fakecp from the harness's process group so it survives
+  # independently of the shell that launched it (else the harness teardown
+  # reaps it mid-e2e, the agent sees the CP vanish copy "not registered", and
+  # every deployment POST fails).
+  setsid "$BIN_DIR/host-fakecp" serve --data-dir "$FAKECP_DIR" --listen "0.0.0.0:$FAKECP_PORT" \
      --admin-listen "127.0.0.1:$FAKECP_ADMIN_PORT" --public-url "https://$(host_ip_for_vm):$FAKECP_PORT" --api-sources "${SCA_API_SOURCES:-192.168.122.0/24}" --allow-public >"$STATE_DIR/fakecp.log" 2>&1 &
   echo $! > "$FAKECP_PID"
   wait_for 30 "fakecp admin API" curl -fsS "http://127.0.0.1:$FAKECP_ADMIN_PORT/admin/agents"
