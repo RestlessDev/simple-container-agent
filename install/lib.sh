@@ -403,14 +403,45 @@ sca_fstab_add() {
 # --- podman config -----------------------------------------------------
 
 # sca_configure_podman writes the containers.conf and storage.conf
-# fragments and enables podman.socket.
+# fragments, provisions subordinate UID/GID ranges for the container
+# user (needed for user-namespace idmapped volume mounts), and enables
+# podman.socket.
 sca_configure_podman() {
 	mkdir -p "${sca_root:-}/etc/containers/containers.conf.d" "${sca_root:-}/etc/containers/storage.conf.d"
 	sca_render "${sca_root:-}/etc/containers/containers.conf.d/scagent.conf" \
 		"$sca_etc_dir/containers.conf.tmpl"
 	sca_render "${sca_root:-}/etc/containers/storage.conf.d/scagent.conf" \
 		"$sca_etc_dir/storage.conf.tmpl"
+	sca_provision_subid
 	sca_run systemctl enable --now podman.socket
+}
+
+# sca_provision_subid ensures the 'containers' user exists with a
+# subordinate UID/GID range in /etc/subuid and /etc/subgid. The agent runs
+# workloads with user-namespace idmapping; without these ranges, podman
+# cannot mount a named volume into an idmapped container and container
+# creation fails ('wrong fs type, bad option' from the volume mount).
+sca_provision_subid() {
+	local range_start=200000 range_size=65536
+	if [ "$sca_dry_run" -eq 1 ]; then
+		sca_log "  would provision containers subuid/subgid range"
+		return 0
+	fi
+	if ! id -u containers >/dev/null 2>&1; then
+		sca_run useradd -r -M -u 65534 -s /usr/sbin/nologin containers 2>/dev/null || \
+			sca_run useradd -r -M -s /usr/sbin/nologin containers
+	fi
+	# Insert (or refresh) the containers range in subuid/subgid.
+	local subuid="${sca_root:-}/etc/subuid" subgid="${sca_root:-}/etc/subgid"
+	[ -f "$subuid" ] || : > "$subuid"
+	[ -f "$subgid" ] || : > "$subgid"
+	if ! grep -q "^containers:" "$subuid" 2>/dev/null; then
+		printf '%s\n' "containers:$range_start:$range_size" >> "$subuid"
+	fi
+	if ! grep -q "^containers:" "$subgid" 2>/dev/null; then
+		printf '%s\n' "containers:$range_start:$range_size" >> "$subgid"
+	fi
+	sca_log "provisioned containers subuid/subgid range $range_start:$range_size"
 }
 
 # --- kernel/sysctl -----------------------------------------------------

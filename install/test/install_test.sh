@@ -532,6 +532,28 @@ EOF
 
 # --- runner ------------------------------------------------------------
 
+test_provision_subid_writes_ranges_and_is_idempotent() {
+	sca_begin test_provision_subid_writes_ranges_and_is_idempotent
+	sca_sandbox
+	sca_stub useradd
+	sca_source_lib
+	sca_dry_run=0
+	sca_provision_subid
+	sca_assert_contains "$(cat "$sca_sandbox/etc/subuid")" "containers:200000:65536"
+	sca_assert_contains "$(cat "$sca_sandbox/etc/subgid")" "containers:200000:65536"
+	# Idempotent: a second call does not duplicate the range.
+	sca_provision_subid
+	count=$(grep -c "^containers:" "$sca_sandbox/etc/subuid")
+	sca_assert_eq "$count" "1"
+	# Dry-run must leave the sandbox untouched.
+	before=$(sort "$sca_sandbox/etc/subuid")
+	sca_dry_run=1
+	sca_provision_subid
+	sca_assert_eq "$(sort "$sca_sandbox/etc/subuid")" "$before"
+	sca_ok
+	sca_teardown
+}
+
 test_preflight_rejects_non_root
 test_preflight_rejects_cgroup_v1
 test_preflight_rejects_old_kernel
@@ -552,6 +574,7 @@ test_loopback_xfs_fallback_when_no_disk
 test_flags_and_env_parsing
 test_ubuntu2204_old_podman_message
 test_rerun_is_idempotent
+test_provision_subid_writes_ranges_and_is_idempotent
 
 printf '\n%d tests, %d failed\n' "$sca_tests_run" "$sca_tests_failed"
 [ "$sca_tests_failed" -eq 0 ]
