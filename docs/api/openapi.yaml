@@ -1,5 +1,5 @@
 info:
-    description: simple-container-agent REST API
+    description: simple-container-agent REST API (guide §9–§16; types mirror pkg/apitypes)
     title: simple-container-agent
     version: 0.1.0
 openapi: 3.1.0
@@ -7,338 +7,1597 @@ paths:
     /v1/agent/backup-targets:
         get:
             operationId: get/v1/agent/backup-targets
+            summary: List configured backup targets
             responses:
                 "200":
-                    description: OK
+                    description: Configured backup targets
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/BackupTargetsRequest"
                 default:
-                    description: error
+                    $ref: "#/components/responses/Error"
         put:
             operationId: put/v1/agent/backup-targets
+            summary: Set backup targets
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: "#/components/schemas/BackupTargetsRequest"
             responses:
                 "200":
-                    description: OK
+                    description: Targets accepted
                 default:
-                    description: error
+                    $ref: "#/components/responses/Error"
     /v1/agent/capacity:
         get:
             operationId: get/v1/agent/capacity
+            summary: Report host capacity and committed resources
             responses:
                 "200":
-                    description: OK
+                    description: Capacity snapshot
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/Capacity"
                 default:
-                    description: error
+                    $ref: "#/components/responses/Error"
     /v1/agent/config:
         put:
             operationId: put/v1/agent/config
+            summary: Apply a signed fleet-config bundle
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: "#/components/schemas/SignedBundle"
             responses:
                 "200":
-                    description: OK
+                    description: Config applied
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/ConfigApplied"
                 default:
-                    description: error
+                    $ref: "#/components/responses/Error"
     /v1/agent/decommission:
         post:
             operationId: post/v1/agent/decommission
+            summary: Decommission the agent
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: "#/components/schemas/DecommissionRequest"
             responses:
-                "200":
-                    description: OK
+                "202":
+                    description: Accepted (operation)
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/Operation"
                 default:
-                    description: error
+                    $ref: "#/components/responses/Error"
     /v1/agent/health:
         get:
             operationId: get/v1/agent/health
+            summary: Report health checks
             responses:
                 "200":
-                    description: OK
+                    description: Health snapshot
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/Health"
                 default:
-                    description: error
+                    $ref: "#/components/responses/Error"
     /v1/agent/info:
         get:
             operationId: get/v1/agent/info
+            summary: Report agent identity, keys and host facts
             responses:
                 "200":
-                    description: OK
+                    description: Agent information
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/AgentInfo"
                 default:
-                    description: error
+                    $ref: "#/components/responses/Error"
     /v1/agent/logs:
         get:
             operationId: get/v1/agent/logs
+            summary: Stream agent service logs
             responses:
                 "200":
-                    description: OK
+                    description: NDJSON log stream
                 default:
-                    description: error
+                    $ref: "#/components/responses/Error"
     /v1/agent/network:
         put:
             operationId: put/v1/agent/network
+            summary: Apply the WireGuard network bundle
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: "#/components/schemas/SignedBundle"
             responses:
                 "200":
-                    description: OK
+                    description: Network applied
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/ConfigApplied"
                 default:
-                    description: error
+                    $ref: "#/components/responses/Error"
     /v1/agent/rotate-key:
         post:
             operationId: post/v1/agent/rotate-key
+            summary: Rotate sign and encryption keys
             responses:
                 "200":
-                    description: OK
+                    description: New keys (effective at returned time)
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/RotateKeyResponse"
                 default:
-                    description: error
+                    $ref: "#/components/responses/Error"
     /v1/agent/upgrade:
         post:
             operationId: post/v1/agent/upgrade
+            summary: Start a self-update
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: "#/components/schemas/UpgradeRequest"
             responses:
-                "200":
-                    description: OK
+                "202":
+                    description: Accepted (operation)
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/Operation"
                 default:
-                    description: error
+                    $ref: "#/components/responses/Error"
     /v1/agent/webhooks:
         put:
             operationId: put/v1/agent/webhooks
+            summary: Set webhook endpoint and event subscription
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: "#/components/schemas/WebhooksRequest"
             responses:
                 "200":
-                    description: OK
+                    description: Webhook configured
                 default:
-                    description: error
+                    $ref: "#/components/responses/Error"
     /v1/agent/wireguard:
         get:
             operationId: get/v1/agent/wireguard
+            summary: Report WireGuard interface and peers
             responses:
                 "200":
-                    description: OK
+                    description: WireGuard status
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/WireGuardStatus"
                 default:
-                    description: error
+                    $ref: "#/components/responses/Error"
     /v1/compose/validate:
         post:
             operationId: post/v1/compose/validate
+            summary: Validate a compose file dry-run
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: "#/components/schemas/ComposeValidateRequest"
             responses:
                 "200":
-                    description: OK
+                    description: Validation result (no side effects)
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/DryRunResult"
                 default:
-                    description: error
+                    $ref: "#/components/responses/Error"
     /v1/deployments:
         get:
             operationId: get/v1/deployments
+            summary: List deployments
+            parameters:
+                - in: query
+                  name: limit
+                  schema:
+                      type: integer
+                - in: query
+                  name: next
+                  schema:
+                      type: string
             responses:
                 "200":
-                    description: OK
+                    description: Deployment list
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/DeploymentList"
                 default:
-                    description: error
+                    $ref: "#/components/responses/Error"
         post:
             operationId: post/v1/deployments
+            summary: Create or dry-run a deployment
+            parameters:
+                - in: query
+                  name: dry_run
+                  schema:
+                      type: boolean
+                - in: query
+                  name: wait
+                  schema:
+                      type: boolean
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: "#/components/schemas/DeploymentRequest"
             responses:
-                "200":
-                    description: OK
+                "201":
+                    description: Created (deployment) or dry-run result
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/DeploymentRequestResult"
                 default:
-                    description: error
+                    $ref: "#/components/responses/Error"
     /v1/deployments/{id}:
-        delete:
-            operationId: delete/v1/deployments/{id}
-            responses:
-                "200":
-                    description: OK
-                default:
-                    description: error
         get:
             operationId: get/v1/deployments/{id}
+            summary: Fetch one deployment
+            parameters:
+                - in: path
+                  name: id
+                  required: true
+                  schema:
+                      type: string
             responses:
                 "200":
-                    description: OK
+                    description: Full deployment object
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/Deployment"
                 default:
-                    description: error
-        patch:
-            operationId: patch/v1/deployments/{id}
-            responses:
-                "200":
-                    description: OK
-                default:
-                    description: error
+                    $ref: "#/components/responses/Error"
         put:
             operationId: put/v1/deployments/{id}
+            summary: Update (redeploy) a deployment
+            parameters:
+                - in: path
+                  name: id
+                  required: true
+                  schema:
+                      type: string
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: "#/components/schemas/DeploymentRequest"
             responses:
-                "200":
-                    description: OK
+                "202":
+                    description: Accepted (operation)
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/Operation"
                 default:
-                    description: error
+                    $ref: "#/components/responses/Error"
+        patch:
+            operationId: patch/v1/deployments/{id}
+            summary: JSON Merge Patch a deployment
+            parameters:
+                - in: path
+                  name: id
+                  required: true
+                  schema:
+                      type: string
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: "#/components/schemas/DeploymentPatch"
+            responses:
+                "202":
+                    description: Accepted (operation)
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/Operation"
+                default:
+                    $ref: "#/components/responses/Error"
+        delete:
+            operationId: delete/v1/deployments/{id}
+            summary: Delete a deployment
+            parameters:
+                - in: path
+                  name: id
+                  required: true
+                  schema:
+                      type: string
+                - in: query
+                  name: purge_volumes
+                  schema:
+                      type: boolean
+            responses:
+                "202":
+                    description: Accepted (operation)
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/Operation"
+                default:
+                    $ref: "#/components/responses/Error"
     /v1/deployments/{id}/backups:
         get:
             operationId: get/v1/deployments/{id}/backups
+            summary: List backups of a deployment
+            parameters:
+                - in: path
+                  name: id
+                  required: true
+                  schema:
+                      type: string
             responses:
                 "200":
-                    description: OK
+                    description: Backup list
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/BackupList"
                 default:
-                    description: error
+                    $ref: "#/components/responses/Error"
         post:
             operationId: post/v1/deployments/{id}/backups
+            summary: Create a backup
+            parameters:
+                - in: path
+                  name: id
+                  required: true
+                  schema:
+                      type: string
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: "#/components/schemas/BackupRequest"
             responses:
-                "200":
-                    description: OK
+                "202":
+                    description: Accepted (operation)
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/Operation"
                 default:
-                    description: error
+                    $ref: "#/components/responses/Error"
     /v1/deployments/{id}/backups/{backup_id}:
         delete:
             operationId: delete/v1/deployments/{id}/backups/{backup_id}
+            summary: Delete a backup
+            parameters:
+                - in: path
+                  name: id
+                  required: true
+                  schema:
+                      type: string
+                - in: path
+                  name: backup_id
+                  required: true
+                  schema:
+                      type: string
             responses:
-                "200":
-                    description: OK
+                "202":
+                    description: Accepted (operation)
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/Operation"
                 default:
-                    description: error
+                    $ref: "#/components/responses/Error"
     /v1/deployments/{id}/backups/verify:
         post:
             operationId: post/v1/deployments/{id}/backups/verify
+            summary: Verify a backup (parts and MAC)
+            parameters:
+                - in: path
+                  name: id
+                  required: true
+                  schema:
+                      type: string
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: "#/components/schemas/BackupRequest"
             responses:
-                "200":
-                    description: OK
+                "202":
+                    description: Accepted (operation)
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/Operation"
                 default:
-                    description: error
+                    $ref: "#/components/responses/Error"
     /v1/deployments/{id}/events:
         get:
             operationId: get/v1/deployments/{id}/events
+            summary: Fetch events for a deployment
+            parameters:
+                - in: path
+                  name: id
+                  required: true
+                  schema:
+                      type: string
             responses:
                 "200":
-                    description: OK
+                    description: Event batch
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/EventBatch"
                 default:
-                    description: error
+                    $ref: "#/components/responses/Error"
     /v1/deployments/{id}/exec:
         post:
             operationId: post/v1/deployments/{id}/exec
+            summary: Run a command in a service container
+            parameters:
+                - in: path
+                  name: id
+                  required: true
+                  schema:
+                      type: string
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: "#/components/schemas/ExecRequest"
             responses:
-                "200":
-                    description: OK
+                "202":
+                    description: Accepted (operation)
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/Operation"
                 default:
-                    description: error
+                    $ref: "#/components/responses/Error"
     /v1/deployments/{id}/hostnames:
         put:
             operationId: put/v1/deployments/{id}/hostnames
+            summary: Replace the hostname set of a deployment
+            parameters:
+                - in: path
+                  name: id
+                  required: true
+                  schema:
+                      type: string
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: "#/components/schemas/HostnamesRequest"
             responses:
-                "200":
-                    description: OK
+                "202":
+                    description: Accepted (operation)
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/Operation"
                 default:
-                    description: error
+                    $ref: "#/components/responses/Error"
     /v1/deployments/{id}/logs:
         get:
             operationId: get/v1/deployments/{id}/logs
+            summary: Stream deployment logs
+            parameters:
+                - in: path
+                  name: id
+                  required: true
+                  schema:
+                      type: string
             responses:
                 "200":
-                    description: OK
+                    description: NDJSON log stream
                 default:
-                    description: error
+                    $ref: "#/components/responses/Error"
     /v1/deployments/{id}/metrics:
         get:
             operationId: get/v1/deployments/{id}/metrics
+            summary: Latest per-deployment metrics
+            parameters:
+                - in: path
+                  name: id
+                  required: true
+                  schema:
+                      type: string
             responses:
                 "200":
-                    description: OK
+                    description: Metrics sample
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/DeploymentSample"
                 default:
-                    description: error
+                    $ref: "#/components/responses/Error"
     /v1/deployments/{id}/metrics/history:
         get:
             operationId: get/v1/deployments/{id}/metrics/history
+            summary: Historical per-deployment metrics
+            parameters:
+                - in: path
+                  name: id
+                  required: true
+                  schema:
+                      type: string
             responses:
                 "200":
-                    description: OK
+                    description: Metrics history
                 default:
-                    description: error
+                    $ref: "#/components/responses/Error"
     /v1/deployments/{id}/redeploy:
         post:
             operationId: post/v1/deployments/{id}/redeploy
+            summary: Redeploy a deployment
+            parameters:
+                - in: path
+                  name: id
+                  required: true
+                  schema:
+                      type: string
+            requestBody:
+                required: false
+                content:
+                    application/json:
+                        schema:
+                            $ref: "#/components/schemas/RedeployRequest"
             responses:
-                "200":
-                    description: OK
+                "202":
+                    description: Accepted (operation)
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/Operation"
                 default:
-                    description: error
+                    $ref: "#/components/responses/Error"
     /v1/deployments/{id}/restart:
         post:
             operationId: post/v1/deployments/{id}/restart
+            summary: Restart a deployment
+            parameters:
+                - in: path
+                  name: id
+                  required: true
+                  schema:
+                      type: string
             responses:
-                "200":
-                    description: OK
+                "202":
+                    description: Accepted (operation)
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/Operation"
                 default:
-                    description: error
+                    $ref: "#/components/responses/Error"
     /v1/deployments/{id}/start:
         post:
             operationId: post/v1/deployments/{id}/start
+            summary: Start a deployment
+            parameters:
+                - in: path
+                  name: id
+                  required: true
+                  schema:
+                      type: string
             responses:
-                "200":
-                    description: OK
+                "202":
+                    description: Accepted (operation)
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/Operation"
                 default:
-                    description: error
+                    $ref: "#/components/responses/Error"
     /v1/deployments/{id}/stop:
         post:
             operationId: post/v1/deployments/{id}/stop
+            summary: Stop a deployment
+            parameters:
+                - in: path
+                  name: id
+                  required: true
+                  schema:
+                      type: string
+            requestBody:
+                required: false
+                content:
+                    application/json:
+                        schema:
+                            $ref: "#/components/schemas/StopRequest"
             responses:
-                "200":
-                    description: OK
+                "202":
+                    description: Accepted (operation)
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/Operation"
                 default:
-                    description: error
+                    $ref: "#/components/responses/Error"
     /v1/events:
         get:
             operationId: get/v1/events
+            summary: Stream agent events
             responses:
                 "200":
-                    description: OK
+                    description: Event stream
                 default:
-                    description: error
+                    $ref: "#/components/responses/Error"
     /v1/hostnames:
         get:
             operationId: get/v1/hostnames
+            summary: List all hostnames
             responses:
                 "200":
-                    description: OK
+                    description: Hostname rows
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/HostnameList"
                 default:
-                    description: error
+                    $ref: "#/components/responses/Error"
     /v1/hostnames/{name}:
         get:
             operationId: get/v1/hostnames/{name}
+            summary: Resolve one hostname
+            parameters:
+                - in: path
+                  name: name
+                  required: true
+                  schema:
+                      type: string
             responses:
                 "200":
-                    description: OK
+                    description: Matching hostname rows
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/HostnameList"
                 default:
-                    description: error
+                    $ref: "#/components/responses/Error"
     /v1/metrics/deployments:
         get:
             operationId: get/v1/metrics/deployments
+            summary: Latest metrics for all deployments
             responses:
                 "200":
-                    description: OK
+                    description: Per-deployment samples
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/DeploymentSampleList"
                 default:
-                    description: error
+                    $ref: "#/components/responses/Error"
     /v1/metrics/host:
         get:
             operationId: get/v1/metrics/host
+            summary: Latest host metrics
             responses:
                 "200":
-                    description: OK
+                    description: Host sample
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/HostSample"
                 default:
-                    description: error
+                    $ref: "#/components/responses/Error"
     /v1/metrics/host/history:
         get:
             operationId: get/v1/metrics/host/history
+            summary: Historical host metrics
             responses:
                 "200":
-                    description: OK
+                    description: Host metrics history
                 default:
-                    description: error
+                    $ref: "#/components/responses/Error"
     /v1/metrics/prometheus:
         get:
             operationId: get/v1/metrics/prometheus
+            summary: Prometheus text exposition
             responses:
                 "200":
-                    description: OK
+                    description: Prometheus metrics (text)
                 default:
-                    description: error
+                    $ref: "#/components/responses/Error"
     /v1/metrics/stream:
         get:
             operationId: get/v1/metrics/stream
+            summary: Stream host and deployment metrics
             responses:
                 "200":
-                    description: OK
+                    description: Metric stream
                 default:
-                    description: error
+                    $ref: "#/components/responses/Error"
     /v1/operations/{id}:
         get:
             operationId: get/v1/operations/{id}
+            summary: Fetch one operation
+            parameters:
+                - in: path
+                  name: id
+                  required: true
+                  schema:
+                      type: string
+                - in: query
+                  name: wait
+                  schema:
+                      type: boolean
             responses:
                 "200":
-                    description: OK
+                    description: Operation record
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/Operation"
                 default:
-                    description: error
+                    $ref: "#/components/responses/Error"
+
+components:
+    responses:
+        Error:
+            description: Non-2xx error
+            content:
+                application/json:
+                    schema:
+                        $ref: "#/components/schemas/ErrorBody"
+    schemas:
+        ErrorBody:
+            type: object
+            properties:
+                error:
+                    $ref: "#/components/schemas/ErrorDetail"
+            required: [error]
+        ErrorDetail:
+            type: object
+            properties:
+                code:
+                    type: string
+                    examples: ["invalid_request", "not_found", "policy_violation", "forbidden"]
+                message:
+                    type: string
+                details:
+                    type: object
+                    additionalProperties: true
+            required: [code, message]
+        Deployment:
+            type: object
+            properties:
+                deployment_id: {type: string}
+                state: {type: string, enum: [creating, running, stopped, updating, failed, deleting]}
+                revision: {type: integer}
+                services:
+                    type: object
+                    additionalProperties:
+                        $ref: "#/components/schemas/ServiceStatus"
+                ports:
+                    type: array
+                    items:
+                        $ref: "#/components/schemas/PortMapping"
+                hostnames: {type: array, items: {type: string}}
+                resources:
+                    $ref: "#/components/schemas/Resources"
+                disk:
+                    $ref: "#/components/schemas/DiskUsage"
+                post_deploy:
+                    type: array
+                    items:
+                        $ref: "#/components/schemas/PostDeployResult"
+                env:
+                    type: object
+                    additionalProperties: {type: string}
+                labels:
+                    type: object
+                    additionalProperties: {type: string}
+                backup:
+                    $ref: "#/components/schemas/BackupStatus"
+                last_error:
+                    type: [object, "null"]
+                created_at: {type: string, format: date-time}
+                updated_at: {type: string, format: date-time}
+            required: [deployment_id, state, revision, services, ports, hostnames, created_at, updated_at]
+        ServiceStatus:
+            type: object
+            properties:
+                state: {type: string}
+                container_id: {type: string}
+                image: {type: string}
+                image_digest: {type: string}
+                health: {type: string}
+                restart_count: {type: integer}
+                exit_code: {type: [integer, "null"]}
+                oom_killed: {type: boolean}
+                started_at: {type: [string, "null"], format: date-time}
+            required: [state, container_id, image, restart_count, oom_killed]
+        DeploymentSummary:
+            type: object
+            properties:
+                deployment_id: {type: string}
+                state: {type: string}
+                revision: {type: integer}
+                services:
+                    type: object
+                    additionalProperties: {type: string}
+                ports:
+                    type: array
+                    items:
+                        $ref: "#/components/schemas/PortMapping"
+                hostnames: {type: array, items: {type: string}}
+                labels:
+                    type: object
+                    additionalProperties: {type: string}
+                updated_at: {type: string, format: date-time}
+            required: [deployment_id, state, revision, services, ports, hostnames, updated_at]
+        DeploymentList:
+            type: object
+            properties:
+                items:
+                    type: array
+                    items:
+                        $ref: "#/components/schemas/DeploymentSummary"
+                next: {type: [string, "null"]}
+            required: [items, next]
+        PortMapping:
+            type: object
+            properties:
+                service: {type: string}
+                container_port: {type: integer}
+                protocol: {type: string}
+                kind: {type: string}
+                host_ip: {type: string}
+                host_port: {type: integer}
+                hostnames: {type: array, items: {type: string}}
+                groups: {type: array, items: {type: string}}
+            required: [service, container_port, protocol, kind, host_ip, host_port]
+        DeploymentRequest:
+            type: object
+            properties:
+                deployment_id:
+                    type: string
+                    pattern: "^[a-z0-9][a-z0-9-]{0,62}$"
+                compose: {type: string}
+                env:
+                    type: object
+                    additionalProperties: {type: string}
+                env_secret:
+                    $ref: "#/components/schemas/EnvSecret"
+                registry_auth:
+                    type: array
+                    items:
+                        $ref: "#/components/schemas/RegistryAuth"
+                resources:
+                    $ref: "#/components/schemas/Resources"
+                services:
+                    type: object
+                    additionalProperties: {type: object}
+                volumes:
+                    type: object
+                    additionalProperties: {type: object}
+                hostnames: {type: array, items: {type: string}}
+                network:
+                    $ref: "#/components/schemas/NetworkSettings"
+                post_deploy:
+                    type: array
+                    items:
+                        $ref: "#/components/schemas/PostDeployStep"
+                backup:
+                    $ref: "#/components/schemas/BackupSettings"
+                start: {type: [boolean, "null"]}
+                labels:
+                    type: object
+                    additionalProperties: {type: string}
+                restore_from:
+                    $ref: "#/components/schemas/RestoreFrom"
+                overrides:
+                    $ref: "#/components/schemas/RestoreOverrides"
+            required: [deployment_id]
+        DeploymentRequestResult:
+            oneOf:
+                - $ref: "#/components/schemas/DryRunResult"
+                - $ref: "#/components/schemas/Deployment"
+        DeploymentPatch:
+            type: object
+            properties:
+                resources: {type: [object, "null"]}
+                services: {type: [object, "null"]}
+                hostnames: {type: [array, "null"], items: {type: string}}
+                labels: {type: [object, "null"], additionalProperties: {type: string}}
+                backup: {type: [object, "null"]}
+                volumes: {type: [object, "null"]}
+                env: {type: [object, "null"], additionalProperties: {type: string}}
+            additionalProperties: false
+        ExecRequest:
+            type: object
+            properties:
+                service: {type: string}
+                cmd: {type: array, items: {type: string}}
+                timeout_s: {type: integer}
+                max_output_bytes: {type: integer}
+            required: [service, cmd]
+        ExecResult:
+            type: object
+            properties:
+                exit_code: {type: integer}
+                stdout: {type: string}
+                stderr: {type: string}
+                truncated: {type: boolean}
+                timed_out: {type: boolean}
+            required: [exit_code, stdout, stderr, truncated, timed_out]
+        StopRequest:
+            type: object
+            properties:
+                timeout_s: {type: integer, maximum: 300}
+        RedeployRequest:
+            type: object
+            properties:
+                pull: {type: boolean}
+        HostnamesRequest:
+            type: object
+            properties:
+                hostnames: {type: array, items: {type: string}}
+                services:
+                    type: object
+                    additionalProperties:
+                        $ref: "#/components/schemas/HostnamesServiceOverlay"
+        HostnamesServiceOverlay:
+            type: object
+            properties:
+                ports:
+                    type: array
+                    items:
+                        $ref: "#/components/schemas/PortHostnames"
+        PortHostnames:
+            type: object
+            properties:
+                container_port: {type: integer}
+                protocol: {type: string}
+                hostnames: {type: array, items: {type: string}}
+            required: [container_port, protocol]
+        HostnameRow:
+            type: object
+            properties:
+                hostname: {type: string}
+                deployment_id: {type: string}
+                service: {type: string}
+                container_port: {type: integer}
+                protocol: {type: string}
+                host_ip: {type: string}
+                host_port: {type: integer}
+            required: [hostname, deployment_id, service, container_port, protocol, host_ip, host_port]
+        HostnameList:
+            type: object
+            properties:
+                items:
+                    type: array
+                    items:
+                        $ref: "#/components/schemas/HostnameRow"
+                next: {type: [string, "null"]}
+            required: [items, next]
+        DryRunResult:
+            type: object
+            properties:
+                valid: {type: boolean}
+                violations:
+                    type: array
+                    items:
+                        $ref: "#/components/schemas/Violation"
+                normalized: {type: [object, "null"]}
+                budget:
+                    $ref: "#/components/schemas/DryRunBudget"
+                ports: {type: integer}
+                warnings: {type: array, items: {type: string}}
+                capacity:
+                    type: object
+                    properties:
+                        fits: {type: boolean}
+                    required: [fits]
+            required: [valid, normalized, budget, ports, capacity]
+        DryRunBudget:
+            type: object
+            properties:
+                memory_bytes: {type: integer}
+                cpu_millicores: {type: integer}
+                disk_bytes: {type: integer}
+            required: [memory_bytes, cpu_millicores, disk_bytes]
+        Violation:
+            type: object
+            properties:
+                rule: {type: string}
+                service: {type: string}
+                path: {type: string}
+                message: {type: string}
+            required: [rule, path, message]
+        ComposeValidateRequest:
+            type: object
+            properties:
+                compose: {type: string}
+                env:
+                    type: object
+                    additionalProperties: {type: string}
+            required: [compose]
+        Resources:
+            type: object
+            properties:
+                memory_bytes: {type: integer}
+                cpu_millicores: {type: integer}
+                disk_bytes: {type: integer}
+        DiskUsage:
+            type: object
+            properties:
+                used_bytes: {type: integer}
+                quota_bytes: {type: integer}
+            required: [used_bytes, quota_bytes]
+        PostDeployStep:
+            type: object
+            properties:
+                service: {type: string}
+                cmd: {type: array, items: {type: string}}
+                once: {type: boolean}
+                timeout_s: {type: integer}
+        PostDeployResult:
+            type: object
+            properties:
+                service: {type: string}
+                status: {type: string}
+                exit_code: {type: [integer, "null"]}
+            required: [service, status]
+        NetworkSettings:
+            type: object
+            properties:
+                mode: {type: string}
+                dns: {type: array, items: {type: string}}
+        BackupSettings:
+            type: object
+            properties:
+                target: {type: string}
+                schedule: {type: string}
+                retention: {type: integer}
+        BackupStatus:
+            type: object
+            properties:
+                target: {type: string}
+                schedule: {type: string}
+                last_backup_at: {type: [string, "null"], format: date-time}
+            required: [target]
+        EnvSecret:
+            type: object
+            properties:
+                sealed:
+                    $ref: "#/components/schemas/SealedValue"
+            required: [sealed]
+        SealedValue:
+            type: object
+            properties:
+                data: {type: string}
+                nonce: {type: string}
+                aad: {type: string}
+            required: [data, nonce, aad]
+        RegistryAuth:
+            type: object
+            properties:
+                server: {type: string}
+                sealed:
+                    $ref: "#/components/schemas/SealedValue"
+            required: [server, sealed]
+        Operation:
+            type: object
+            properties:
+                id: {type: string}
+                kind: {type: string}
+                deployment_id: {type: string}
+                state: {type: string, enum: [pending, running, succeeded, failed]}
+                created_at: {type: string, format: date-time}
+                updated_at: {type: string, format: date-time}
+                steps:
+                    type: array
+                    items:
+                        $ref: "#/components/schemas/OpStep"
+                result: {type: [object, "null"]}
+                error: {type: [object, "null"]}
+            required: [id, kind, state, created_at, updated_at, steps, result, error]
+        OpStep:
+            type: object
+            properties:
+                name: {type: string}
+                state: {type: string}
+                detail: {type: string}
+                started_at: {type: [string, "null"], format: date-time}
+                finished_at: {type: [string, "null"], format: date-time}
+            required: [name, state]
+        AgentInfo:
+            type: object
+            properties:
+                agent_id: {type: string}
+                version: {type: string}
+                api_versions: {type: array, items: {type: string}}
+                time: {type: string, format: date-time}
+                uptime_s: {type: integer}
+                labels:
+                    type: object
+                    additionalProperties: {type: string}
+                public_keys:
+                    $ref: "#/components/schemas/PublicKeys"
+                tunnel:
+                    $ref: "#/components/schemas/TunnelInfo"
+                capabilities:
+                    type: object
+                    additionalProperties: {type: boolean}
+                features: {type: array, items: {type: string}}
+                host:
+                    $ref: "#/components/schemas/HostFacts"
+                applied_generation: {type: integer}
+            required: [agent_id, version, time, uptime_s, public_keys, tunnel, host, applied_generation]
+        PublicKeys:
+            type: object
+            properties:
+                sign: {type: string}
+                enc: {type: string}
+                wg: {type: string}
+                tls_spki: {type: string}
+            required: [sign, enc]
+        TunnelInfo:
+            type: object
+            properties:
+                mode: {type: string, enum: [wireguard, direct]}
+                ip: {type: string}
+            required: [mode, ip]
+        HostFacts:
+            type: object
+            properties:
+                hostname: {type: string}
+                public_ips: {type: array, items: {type: string}}
+                private_ips: {type: array, items: {type: string}}
+                cpu_count: {type: integer}
+                memory_bytes: {type: integer}
+                disk_bytes: {type: integer}
+                os: {type: string}
+                kernel: {type: string}
+                arch: {type: string}
+                podman_version: {type: string}
+                provider: {type: string}
+                capabilities:
+                    type: object
+                    additionalProperties: {type: boolean}
+        Health:
+            type: object
+            properties:
+                status: {type: string, enum: [ok, degraded, failing]}
+                checks:
+                    type: object
+                    additionalProperties:
+                        $ref: "#/components/schemas/HealthCheck"
+                degraded_reasons: {type: array, items: {type: string}}
+            required: [status, checks, degraded_reasons]
+        HealthCheck:
+            type: object
+            properties:
+                ok: {type: boolean}
+                version: {type: string}
+                backend: {type: string}
+                last_handshake: {type: [string, "null"], format: date-time}
+                applied_generation: {type: [integer, "null"]}
+                skew_ms: {type: [integer, "null"]}
+            required: [ok]
+        WireGuardStatus:
+            type: object
+            properties:
+                interface: {type: string}
+                tunnel_ip: {type: string}
+                mtu: {type: integer}
+                listen_port: {type: integer}
+                peers:
+                    type: array
+                    items:
+                        $ref: "#/components/schemas/WGPeerStatus"
+            required: [interface, tunnel_ip, mtu, listen_port, peers]
+        WGPeerStatus:
+            type: object
+            properties:
+                name: {type: string}
+                public_key: {type: string}
+                tunnel_ip: {type: string}
+                api: {type: boolean}
+                endpoint: {type: string}
+                last_handshake: {type: [string, "null"], format: date-time}
+                rx_bytes: {type: integer}
+                tx_bytes: {type: integer}
+            required: [name, public_key, tunnel_ip, rx_bytes, tx_bytes]
+        RotateKeyResponse:
+            type: object
+            properties:
+                tls_spki: {type: string}
+                public_keys:
+                    $ref: "#/components/schemas/PublicKeys"
+                effective_at: {type: string, format: date-time}
+            required: [tls_spki, public_keys, effective_at]
+        UpgradeRequest:
+            type: object
+            properties:
+                version: {type: string}
+                url: {type: string}
+                sha256: {type: string}
+                signature: {type: string}
+                allow_downgrade: {type: boolean}
+            required: [version, url, sha256, signature]
+        DecommissionRequest:
+            type: object
+            properties:
+                confirm: {type: string}
+            required: [confirm]
+        WebhooksRequest:
+            type: object
+            properties:
+                url: {type: string}
+                events: {type: array, items: {type: string}}
+            required: [url]
+        ConfigApplied:
+            type: object
+            properties:
+                applied_generation: {type: integer}
+                changed: {type: boolean}
+            required: [applied_generation, changed]
+        SignedBundle:
+            type: object
+            description: A signed fleet-config bundle (guide §17.1)
+            properties:
+                generation: {type: integer}
+                issued_at: {type: string, format: date-time}
+                cp_keys:
+                    type: array
+                    items:
+                        $ref: "#/components/schemas/CPKey"
+                cp_tls_client_spki: {type: array, items: {type: string}}
+                data_path: {type: string}
+                overlay:
+                    type: object
+                    properties:
+                        cidr: {type: string}
+                        listen_port: {type: integer}
+                core_endpoint: {type: string}
+                proxy_groups:
+                    type: object
+                    additionalProperties:
+                        type: array
+                        items:
+                            $ref: "#/components/schemas/ProxyEntry"
+                api_sources:
+                    type: array
+                    items:
+                        $ref: "#/components/schemas/APISource"
+                heartbeat_interval_s: {type: integer}
+                min_agent_version: {type: string}
+                webhook_url: {type: string}
+                metrics_url: {type: [string, "null"]}
+                backup_targets:
+                    type: object
+                    additionalProperties:
+                        $ref: "#/components/schemas/BackupTarget"
+                feature_flags:
+                    type: object
+                    additionalProperties: {type: boolean}
+                signed_by: {type: string}
+                signature: {type: string}
+        CPKey:
+            type: object
+            properties:
+                id: {type: string}
+                ed25519: {type: string}
+                role: {type: string}
+            required: [id, ed25519, role]
+        ProxyEntry:
+            type: object
+            properties:
+                name: {type: string}
+                wg_public_key: {type: string}
+                tunnel_ip: {type: string}
+                api: {type: boolean}
+                cidr: {type: string}
+                host: {type: string}
+        APISource:
+            type: object
+            properties:
+                cidr: {type: string}
+            required: [cidr]
+        Capacity:
+            type: object
+            properties:
+                total: {$ref: "#/components/schemas/CapacityTotal"}
+                reserved: {$ref: "#/components/schemas/CapacityReserved"}
+                committed: {$ref: "#/components/schemas/CapacityCommitted"}
+                free: {$ref: "#/components/schemas/CapacityFree"}
+                deployments: {$ref: "#/components/schemas/CapacityDeployments"}
+            required: [total, reserved, committed, free, deployments]
+        CapacityTotal:
+            type: object
+            properties:
+                memory_bytes: {type: integer}
+                cpu_millicores: {type: integer}
+                disk_bytes: {type: integer}
+                ports: {type: integer}
+            required: [memory_bytes, cpu_millicores, disk_bytes, ports]
+        CapacityReserved:
+            type: object
+            properties:
+                memory_bytes: {type: integer}
+                cpu_millicores: {type: integer}
+                disk_bytes: {type: integer}
+            required: [memory_bytes, cpu_millicores, disk_bytes]
+        CapacityCommitted:
+            type: object
+            properties:
+                running: {$ref: "#/components/schemas/CapacityCommittedRunning"}
+                disk: {$ref: "#/components/schemas/CapacityCommittedDisk"}
+                ports: {type: integer}
+            required: [running, disk, ports]
+        CapacityCommittedRunning:
+            type: object
+            properties:
+                memory_bytes: {type: integer}
+                cpu_millicores: {type: integer}
+                deployments: {type: integer}
+            required: [memory_bytes, cpu_millicores, deployments]
+        CapacityCommittedDisk:
+            type: object
+            properties:
+                running_bytes: {type: integer}
+                stopped_bytes: {type: integer}
+            required: [running_bytes, stopped_bytes]
+        CapacityFree:
+            type: object
+            properties:
+                memory_bytes: {type: integer}
+                cpu_millicores: {type: integer}
+                disk_bytes: {type: integer}
+                ports: {type: integer}
+            required: [memory_bytes, cpu_millicores, disk_bytes, ports]
+        CapacityDeployments:
+            type: object
+            properties:
+                total: {type: integer}
+                running: {type: integer}
+                stopped: {type: integer}
+                max: {type: integer}
+            required: [total, running, stopped, max]
+        HostSample:
+            type: object
+            properties:
+                time: {type: string, format: date-time}
+                cpu: {$ref: "#/components/schemas/HostCPU"}
+                memory: {$ref: "#/components/schemas/HostMemory"}
+                disks: {type: array, items: {$ref: "#/components/schemas/HostDisk"}}
+                network: {$ref: "#/components/schemas/HostNetwork"}
+                tunnel: {$ref: "#/components/schemas/HostTunnel"}
+                allocated: {$ref: "#/components/schemas/HostAllocated"}
+                containers: {$ref: "#/components/schemas/HostContainers"}
+            required: [time, cpu, memory, disks, network, tunnel, allocated, containers]
+        HostCPU:
+            type: object
+            properties:
+                percent: {type: number}
+                per_core: {type: array, items: {type: number}}
+                load1: {type: number}
+                load5: {type: number}
+                load15: {type: number}
+            required: [percent, per_core]
+        HostMemory:
+            type: object
+            properties:
+                total_bytes: {type: integer}
+                used_bytes: {type: integer}
+                available_bytes: {type: integer}
+                swap_used_bytes: {type: integer}
+            required: [total_bytes, used_bytes, available_bytes, swap_used_bytes]
+        HostDisk:
+            type: object
+            properties:
+                mount: {type: string}
+                total_bytes: {type: integer}
+                used_bytes: {type: integer}
+                inodes_used: {type: integer}
+                inodes_total: {type: integer}
+            required: [mount, total_bytes, used_bytes]
+        HostNetwork:
+            type: object
+            properties:
+                rx_bytes: {type: integer}
+                tx_bytes: {type: integer}
+                rx_bps: {type: number}
+                tx_bps: {type: number}
+            required: [rx_bytes, tx_bytes]
+        HostTunnel:
+            type: object
+            properties:
+                rx_bytes: {type: integer}
+                tx_bytes: {type: integer}
+            required: [rx_bytes, tx_bytes]
+        HostAllocated:
+            type: object
+            properties:
+                memory_bytes: {type: integer}
+                cpu_millicores: {type: integer}
+                disk_bytes: {type: integer}
+                ports: {type: integer}
+            required: [memory_bytes, cpu_millicores, disk_bytes, ports]
+        HostContainers:
+            type: object
+            properties:
+                running: {type: integer}
+                stopped: {type: integer}
+                unhealthy: {type: integer}
+            required: [running, stopped, unhealthy]
+        DeploymentSample:
+            type: object
+            properties:
+                deployment_id: {type: string}
+                time: {type: string, format: date-time}
+                services:
+                    type: object
+                    additionalProperties:
+                        $ref: "#/components/schemas/ServiceSample"
+                disk: {$ref: "#/components/schemas/DeploymentSampleDisk"}
+            required: [deployment_id, time, services, disk]
+        ServiceSample:
+            type: object
+            properties:
+                state: {type: string}
+                cpu_percent: {type: number}
+                memory_bytes: {type: integer}
+                memory_limit_bytes: {type: integer}
+                net_rx_bytes: {type: integer}
+                net_tx_bytes: {type: integer}
+                block_read_bytes: {type: integer}
+                block_write_bytes: {type: integer}
+                pids: {type: integer}
+                restarts: {type: integer}
+                oom_killed: {type: boolean}
+                health: {type: string}
+            required: [state, cpu_percent, memory_bytes, memory_limit_bytes, pids]
+        DeploymentSampleDisk:
+            type: object
+            properties:
+                used_bytes: {type: integer}
+                quota_bytes: {type: integer}
+            required: [used_bytes, quota_bytes]
+        DeploymentSampleList:
+            type: object
+            properties:
+                items:
+                    type: array
+                    items:
+                        $ref: "#/components/schemas/DeploymentSample"
+                next: {type: [string, "null"]}
+            required: [items, next]
+        ConfigAppliedList:
+            type: object
+            properties:
+                items:
+                    type: array
+                    items:
+                        $ref: "#/components/schemas/ConfigApplied"
+        Event:
+            type: object
+            properties:
+                seq: {type: integer}
+                type:
+                    type: string
+                    examples: ["deployment.created", "deployment.state_changed", "config.applied"]
+                time: {type: string, format: date-time}
+                deployment_id: {type: string}
+                service: {type: string}
+                data: {type: [object, "null"]}
+            required: [seq, type, time, deployment_id, service]
+        EventBatch:
+            type: object
+            properties:
+                agent_id: {type: string}
+                events:
+                    type: array
+                    items:
+                        $ref: "#/components/schemas/Event"
+            required: [agent_id, events]
+        LogLine:
+            type: object
+            properties:
+                ts: {type: string, format: date-time}
+                service: {type: string}
+                stream: {type: string}
+                line: {type: string}
+            required: [ts, service, stream, line]
+        BackupTarget:
+            type: object
+            properties:
+                endpoint: {type: string}
+                region: {type: string}
+                bucket: {type: string}
+                prefix: {type: string}
+                path_style: {type: boolean}
+                sealed_credentials: {$ref: "#/components/schemas/SealedValue"}
+                recipients: {type: array, items: {$ref: "#/components/schemas/Recipient"}}
+            required: [endpoint, bucket, recipients]
+        Recipient:
+            type: object
+            properties:
+                kid: {type: string}
+                public_key: {type: string}
+            required: [kid, public_key]
+        BackupTargetsRequest:
+            type: object
+            properties:
+                targets:
+                    type: object
+                    additionalProperties:
+                        $ref: "#/components/schemas/BackupTarget"
+            required: [targets]
+        BackupRequest:
+            type: object
+            properties:
+                target: {type: string}
+                consistency: {type: string, enum: [stop, hooks, live]}
+                recipients: {type: array, items: {$ref: "#/components/schemas/Recipient"}}
+                note: {type: string}
+            required: [target]
+        BackupInfo:
+            type: object
+            properties:
+                deployment_id: {type: string}
+                backup_id: {type: string}
+                created_at: {type: string, format: date-time}
+                bytes: {type: integer}
+                target: {type: string}
+            required: [deployment_id, backup_id, created_at, bytes, target]
+        BackupList:
+            type: object
+            properties:
+                items:
+                    type: array
+                    items:
+                        $ref: "#/components/schemas/BackupInfo"
+                next: {type: [string, "null"]}
+            required: [items, next]
+        RestoreFrom:
+            type: object
+            properties:
+                target: {type: string}
+                prefix: {type: string}
+                backup_id: {type: string}
+                sealed_key: {type: string}
+            required: [backup_id, sealed_key]
+        RestoreOverrides:
+            type: object
+            additionalProperties: true
