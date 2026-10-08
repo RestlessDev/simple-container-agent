@@ -49,10 +49,11 @@ func NewRestoreEngine(e *Engine) *RestoreEngine {
 // CreateSkeleton creates the deployment with start:false, empty
 // quota'd volumes, the networks, the firewall and allocated ports and
 // id-map slot — but no containers, no pulled images and no secret
-// objects (guide §16.6 step 7). It returns the id-map base (0: no
-// per-deployment uid shift for now) and the volume mountpoints keyed by
-// base name. The skeleton is the swap's staging target and the base the
-// build phase completes; a failure tears it all down.
+// objects (guide §16.6 step 7). It returns the id-map base of the
+// allocated slot (1_000_000 + index*65536, A1) and the volume
+// mountpoints keyed by base name. The skeleton is the swap's staging
+// target and the base the build phase completes; a failure tears it
+// all down.
 func (r *RestoreEngine) CreateSkeleton(ctx context.Context, req apitypes.DeploymentRequest) (int, map[string]string, error) {
 	e := r.e
 	// A skeleton is never started, whatever the backup's start flag
@@ -104,7 +105,12 @@ func (r *RestoreEngine) CreateSkeleton(ctx context.Context, req apitypes.Deploym
 	if err != nil {
 		return 0, nil, err
 	}
-	return 0, mounts, nil
+	dep, err := e.deps.Store.GetDeployment(ctx, skr.depID)
+	if err != nil {
+		return 0, nil, err
+	}
+	base := HostBaseForIndex(dep.IDMapIndex)
+	return base, mounts, nil
 }
 
 // SwapInVolumes atomically replaces each skeleton volume's contents

@@ -246,11 +246,19 @@ func (o backupEngineOps) waitOp(ctx context.Context, opID string) error {
 }
 
 // VolumeReaders streams every managed volume of the deployment as a
-// tar.zst stream, keyed by base name (guide §16.2).
+// tar.zst stream, keyed by base name (guide §16.2). Ownership is
+// normalized to container-relative uids (host_uid - host_base) so a
+// restore on any host shifts the files into the new deployment's
+// idmap slot (A1, task 45): a deployment without a userns map keeps
+// absolute uids.
 func (o backupEngineOps) VolumeReaders(ctx context.Context, depID string) ([]backup.VolumeReader, error) {
 	vols, err := o.e.VolumeMounts(ctx, depID)
 	if err != nil {
 		return nil, err
+	}
+	offset := 0
+	if dep, err := o.st.GetDeployment(ctx, depID); err == nil {
+		offset = engine.HostBaseForIndex(dep.IDMapIndex)
 	}
 	out := make([]backup.VolumeReader, 0, len(vols))
 	for base, mnt := range vols {
@@ -261,7 +269,7 @@ func (o backupEngineOps) VolumeReaders(ctx context.Context, depID string) ([]bac
 			Open: func(ctx context.Context) (io.ReadCloser, error) {
 				pr, pw := io.Pipe()
 				go func() {
-					err := archive.TarVolume(ctx, dir, pw, archive.TarOptions{})
+					err := archive.TarVolume(ctx, dir, pw, archive.TarOptions{UIDOffset: -offset, GIDOffset: -offset})
 					_ = pw.CloseWithError(err)
 				}()
 				return pr, nil

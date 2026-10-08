@@ -13,6 +13,7 @@ import (
 	"github.com/RestlessDev/simple-container-agent/internal/capacity"
 	"github.com/RestlessDev/simple-container-agent/internal/compose"
 	"github.com/RestlessDev/simple-container-agent/internal/compose/translate"
+	"github.com/RestlessDev/simple-container-agent/internal/podman"
 	"github.com/RestlessDev/simple-container-agent/internal/ports"
 	"github.com/RestlessDev/simple-container-agent/internal/state"
 	"github.com/RestlessDev/simple-container-agent/pkg/apitypes"
@@ -64,6 +65,7 @@ type run struct {
 	willRun  bool
 	specHash string
 	revision int
+	idMap    podman.IDMap // per-deployment userns map (persist sets it)
 
 	project        *compose.Project
 	envVars        map[string]string

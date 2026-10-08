@@ -169,6 +169,11 @@ func (e *Engine) stepPersist(ctx context.Context, r *run) error {
 	}); err != nil {
 		return err
 	}
+	// The store allocates the idmap index; the plan steps translate the
+	// deployment's userns map into every container spec (A1).
+	if dep, err := e.deps.Store.GetDeployment(ctx, r.depID); err == nil {
+		r.idMap = IDMapForIndex(dep.IDMapIndex)
+	}
 	allocs, err := e.deps.Ports.Allocate(ctx, r.depID, portRequests(r.project))
 	if err != nil {
 		return err
@@ -251,8 +256,14 @@ func (e *Engine) stepEnsureNetworks(ctx context.Context, r *run) error {
 // stepVolumes creates the plan's volumes.
 func (e *Engine) stepVolumes(ctx context.Context, r *run) error {
 	for _, v := range r.plan.Volumes {
-		if _, err := e.deps.Podman.CreateVolume(ctx, v); err != nil {
+		info, err := e.deps.Podman.CreateVolume(ctx, v)
+		if err != nil {
 			return err
+		}
+		// Give the backing dir to the deployment's userns base so the
+		// container's root can write into the volume (A1, task 22).
+		if err := chownVolumeData(info.Mountpoint, r.idMap.HostBase); err != nil {
+			return fmt.Errorf("chown volume %s to %d: %w", volumeBaseName(v.Name), r.idMap.HostBase, err)
 		}
 	}
 	return nil
@@ -445,6 +456,10 @@ func (e *Engine) demandPlan(r *run) (*translate.Plan, error) {
 // realPlan builds the plan used for the side-effect steps: allocated
 // host ports and digest-pinned images.
 func (e *Engine) realPlan(r *run) (*translate.Plan, error) {
+	idMap := r.idMap
+	if idMap.Size == 0 {
+		idMap = e.deployIDMap(r.ctx, r.depID)
+	}
 	return translate.Translate(translate.Input{
 		DeploymentID:   r.depID,
 		Revision:       1,
@@ -454,6 +469,7 @@ func (e *Engine) realPlan(r *run) (*translate.Plan, error) {
 		ResolvedImages: r.resolvedImages,
 		Defaults:       e.deps.Cfg.Defaults,
 		Log:            e.deps.Cfg.Logs,
+		IDMap:          idMap,
 	})
 }
 

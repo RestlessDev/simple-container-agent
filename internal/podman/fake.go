@@ -812,6 +812,18 @@ func (f *Fake) ListContainers(ctx context.Context, labels map[string]string) ([]
 	return out, nil
 }
 
+// SpecFor returns the spec the fake was given for a named container
+// (test inspection of what the engine actually sent to podman).
+func (f *Fake) SpecFor(name string) (ContainerSpec, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	id, ok := f.byName[name]
+	if !ok {
+		return ContainerSpec{}, false
+	}
+	return f.containers[id].spec, true
+}
+
 // Logs returns the container's log lines honoring Tail, Since/Until and
 // Stdout/Stderr. With Follow the channel stays open until ctx is
 // cancelled or CloseLogs is called.

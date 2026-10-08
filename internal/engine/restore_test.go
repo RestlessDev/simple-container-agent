@@ -62,8 +62,10 @@ func TestRestoreEngine_CreateSkeletonCreatesEmptyStack(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateSkeleton: %v", err)
 	}
-	if idMap != 0 {
-		t.Fatalf("idMapBase = %d, want 0 (no per-deployment shift for now)", idMap)
+	// The skeleton allocates the deployment's idmap slot and reports its
+	// host base (A1): the first index maps to 1_000_000.
+	if idMap != 1_000_000 {
+		t.Fatalf("idMapBase = %d, want 1000000 (first idmap slot)", idMap)
 	}
 	mnt, ok := mounts["pgdata"]
 	if !ok {

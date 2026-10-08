@@ -306,6 +306,10 @@ cmd_unit() {
 cmd_integration() { # compile per-package test binaries on the host, run them as root in the VM
   have_go_code || { warn "no Go module yet - skipping integration"; return 0; }
   local pkgs pkg out n=0 rc=0
+  # The integration binaries drive rootful podman directly and create
+  # scagent-managed containers; the installed agent (if running) would
+  # reconcile those away mid-test, so stop it for the layer.
+  ssh_vm "sudo systemctl stop scagent 2>/dev/null || true"
   pkgs=$(cd "$CODE_DIR" && go list -f '{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}' -tags integration ./... 2>/dev/null || true)
   out="$STATE_DIR/itest"; rm -rf "$out"; mkdir -p "$out"
   for pkg in $pkgs; do

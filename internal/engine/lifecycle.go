@@ -580,6 +580,7 @@ func (e *Engine) lifecyclePlanImages(r *run, images map[string]string) (*transla
 		ResolvedImages: images,
 		Defaults:       e.deps.Cfg.Defaults,
 		Log:            e.deps.Cfg.Logs,
+		IDMap:          e.deployIDMap(r.ctx, r.depID),
 	})
 }
 
