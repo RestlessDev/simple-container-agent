@@ -172,6 +172,11 @@ func TestE2E_LimitsEnforced(t *testing.T) {
 	}) {
 		// Fall back to the real podman HostConfig.Memory on the VM.
 		out, _ := sshAllowFail(t, "sudo podman inspect --format '{{.HostConfig.Memory}}' scagent-"+id+"-web-1 2>/dev/null")
+		if s, err := c.DeploymentMetrics(context.Background(), id); err == nil && s != nil {
+			for name, svc := range s.Services {
+				t.Logf("metrics[%s] = %+v", name, svc)
+			}
+		}
 		t.Fatalf("memory limit not reported via API; container HostConfig.Memory=%q (want %d)", strings.TrimSpace(out), 64*1024*1024)
 	}
 }
