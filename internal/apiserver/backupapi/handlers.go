@@ -9,12 +9,15 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/RestlessDev/simple-container-agent/internal/apierr"
 	"github.com/RestlessDev/simple-container-agent/internal/apiserver"
 	"github.com/RestlessDev/simple-container-agent/internal/backup"
 	"github.com/RestlessDev/simple-container-agent/internal/backup/archive"
+	"github.com/RestlessDev/simple-container-agent/internal/backup/s3"
 	"github.com/RestlessDev/simple-container-agent/internal/crypto/seal"
 	"github.com/RestlessDev/simple-container-agent/internal/state"
 	"github.com/RestlessDev/simple-container-agent/pkg/apitypes"
@@ -31,6 +34,10 @@ type Deps struct {
 	Restorer RestoreRunner
 	Open     func(sv apitypes.SealedValue, aad []byte) ([]byte, error)
 	Log      *slog.Logger
+	// AllowInsecure relaxes the https-only S3 endpoint rule for backup
+	// discovery (test mirrors / MinIO in development), mirroring the
+	// orchestrator's and restorer's knob.
+	AllowInsecure bool
 }
 
 // BackupRunner performs a backup (the orchestrator in production).
@@ -63,6 +70,7 @@ type TargetStore interface {
 	Get(ctx context.Context, name string) (backup.Target, error)
 	All(ctx context.Context) ([]backup.Target, error)
 	Put(ctx context.Context, name string, t backup.Target, sealed apitypes.SealedValue) error
+	Credentials(ctx context.Context, name string) (backup.Credentials, error)
 }
 
 type handlers struct{ d Deps }
@@ -183,7 +191,7 @@ func (h *handlers) verify(w http.ResponseWriter, r *http.Request) {
 	}
 	dk, err := openRestoreKey(h.d.Open, req.SealedKey, id)
 	if err != nil {
-		apiserver.WriteError(w, r, apierr.NewCode(apierr.InvalidRequest,
+		apiserver.WriteError(w, r, apierr.NewCode(apierr.InvalidSealedValue,
 			"could not unseal sealed_key").WithDetails("parameter", "sealed_key"))
 		return
 	}
@@ -232,7 +240,7 @@ func openRestoreKey(open func(sv apitypes.SealedValue, aad []byte) ([]byte, erro
 	if err := json.Unmarshal(raw, &k); err != nil {
 		return archive.DataKey{}, err
 	}
-	b, err := base64.RawStdEncoding.DecodeString(k.DataKey)
+	b, err := decodeBase64(k.DataKey)
 	if err != nil || len(b) != 32 {
 		return archive.DataKey{}, errors.New("invalid restore data key plaintext")
 	}
@@ -241,11 +249,153 @@ func openRestoreKey(open func(sv apitypes.SealedValue, aad []byte) ([]byte, erro
 	return dk, nil
 }
 
-// list handles GET /v1/deployments/{id}/backups (guide §16.5). Object
-// discovery on the target is provided by task 45/46; until then 503.
+// list handles GET /v1/deployments/{id}/backups (guide §16.5): the
+// deployment's backups on one target (?target=) or, without it, on every
+// configured target, found under <target prefix>/<deployment_id>/.
 func (h *handlers) list(w http.ResponseWriter, r *http.Request) {
-	apiserver.WriteError(w, r, apierr.NewCode(apierr.NotReady,
-		"backup listing is not available yet"))
+	id, err := pathID(r)
+	if err != nil {
+		apiserver.WriteError(w, r, err)
+		return
+	}
+	var targets []backup.Target
+	if name := r.URL.Query().Get("target"); name != "" {
+		t, err := h.d.Targets.Get(r.Context(), name)
+		if err != nil {
+			apiserver.WriteError(w, r, targetErr(err))
+			return
+		}
+		targets = []backup.Target{t}
+	} else {
+		all, err := h.d.Targets.All(r.Context())
+		if err != nil {
+			apiserver.WriteError(w, r, err)
+			return
+		}
+		targets = all
+	}
+	items := []apitypes.BackupInfo{}
+	for _, t := range targets {
+		found, err := h.scanTarget(r.Context(), t, joinKey(t.Prefix, id)+"/", id)
+		if err != nil {
+			apiserver.WriteError(w, r, err)
+			return
+		}
+		items = append(items, found...)
+	}
+	sortBackups(items)
+	apiserver.WriteJSON(w, http.StatusOK, apitypes.List[apitypes.BackupInfo]{Items: items})
+}
+
+// discover handles GET /v1/backups?target=...&prefix=... (guide §16.5):
+// list/discover backups directly in a target bucket — how a CP finds
+// backups to restore on a different host. prefix is an object-key prefix
+// (e.g. "prod/app-7f3a9c/"); it defaults to the target's own prefix.
+// Every manifest.json under it is reported, whatever the key depth.
+func (h *handlers) discover(w http.ResponseWriter, r *http.Request) {
+	targetName := r.URL.Query().Get("target")
+	if targetName == "" {
+		apiserver.WriteError(w, r, apierr.NewCode(apierr.InvalidRequest,
+			"target query parameter is required").WithDetails("parameter", "target"))
+		return
+	}
+	t, err := h.d.Targets.Get(r.Context(), targetName)
+	if err != nil {
+		apiserver.WriteError(w, r, targetErr(err))
+		return
+	}
+	prefix := r.URL.Query().Get("prefix")
+	if prefix == "" {
+		prefix = t.Prefix
+	}
+	items, err := h.scanTarget(r.Context(), t, prefix, "")
+	if err != nil {
+		apiserver.WriteError(w, r, err)
+		return
+	}
+	if items == nil {
+		items = []apitypes.BackupInfo{}
+	}
+	sortBackups(items)
+	apiserver.WriteJSON(w, http.StatusOK, apitypes.List[apitypes.BackupInfo]{Items: items})
+}
+
+// scanTarget lists the target under prefix and summarizes every backup
+// manifest found. depID, when non-empty, keeps only that deployment's
+// backups. Unreadable or foreign manifest.json objects are skipped.
+func (h *handlers) scanTarget(ctx context.Context, t backup.Target, prefix, depID string) ([]apitypes.BackupInfo, error) {
+	creds, err := h.d.Targets.Credentials(ctx, t.Name)
+	if err != nil {
+		return nil, err
+	}
+	client, err := s3.New(s3.Options{
+		Endpoint:  t.Endpoint,
+		Region:    t.Region,
+		Bucket:    t.Bucket,
+		PathStyle: t.PathStyle,
+		AccessKey: creds.AccessKeyID,
+		SecretKey: &creds.SecretAccessKey,
+		Insecure:  h.d.AllowInsecure,
+	})
+	if err != nil {
+		return nil, err
+	}
+	objs, err := client.ListObjects(ctx, prefix)
+	if err != nil {
+		return nil, err
+	}
+	var items []apitypes.BackupInfo
+	for _, o := range objs {
+		if o.Key != "manifest.json" && !strings.HasSuffix(o.Key, "/manifest.json") {
+			continue
+		}
+		raw, err := client.GetObjectBytes(ctx, o.Key)
+		if err != nil {
+			continue
+		}
+		var m apitypes.Manifest
+		if err := json.Unmarshal(raw, &m); err != nil || m.BackupID == "" || m.DeploymentID == "" {
+			continue
+		}
+		if depID != "" && m.DeploymentID != depID {
+			continue
+		}
+		var n int64
+		for _, p := range m.Parts {
+			n += p.Size
+		}
+		items = append(items, apitypes.BackupInfo{
+			DeploymentID: m.DeploymentID,
+			BackupID:     m.BackupID,
+			CreatedAt:    m.CreatedAt,
+			Bytes:        n,
+			Target:       t.Name,
+		})
+	}
+	return items, nil
+}
+
+// joinKey joins object-key segments with single slashes.
+func joinKey(prefix, seg string) string {
+	prefix = strings.TrimSuffix(prefix, "/")
+	if prefix == "" {
+		return seg
+	}
+	return prefix + "/" + seg
+}
+
+// sortBackups orders newest first, then by deployment and backup id.
+func sortBackups(items []apitypes.BackupInfo) {
+	sort.Slice(items, func(i, j int) bool {
+		a, b := items[i], items[j]
+		if !a.CreatedAt.Equal(b.CreatedAt) {
+			return a.CreatedAt.After(b.CreatedAt)
+		}
+		if a.DeploymentID != b.DeploymentID {
+			return a.DeploymentID < b.DeploymentID
+		}
+		return a.BackupID < b.BackupID
+	})
 }
 
 // delete handles DELETE /v1/deployments/{id}/backups/{backup_id}
@@ -287,10 +437,27 @@ func toArchiveRecipients(rs []apitypes.Recipient) []archive.Recipient {
 // A zero pub is deliberately kept: HPKE wrap then fails loudly instead
 // of silently producing an undecryptable manifest.
 func decodeRecipientPub(s string) (pub [32]byte) {
-	b, err := base64.RawStdEncoding.DecodeString(s)
+	b, err := decodeBase64(s)
 	if err != nil || len(b) != len(pub) {
 		return pub
 	}
 	copy(pub[:], b)
 	return pub
+}
+
+// decodeBase64 accepts the base64 forms a CP may reasonably send for a
+// key ("base64" in the guide): standard or URL alphabet, padded or not.
+func decodeBase64(s string) ([]byte, error) {
+	var lastErr error
+	for _, enc := range []*base64.Encoding{
+		base64.StdEncoding, base64.RawStdEncoding,
+		base64.URLEncoding, base64.RawURLEncoding,
+	} {
+		b, err := enc.DecodeString(s)
+		if err == nil {
+			return b, nil
+		}
+		lastErr = err
+	}
+	return nil, lastErr
 }

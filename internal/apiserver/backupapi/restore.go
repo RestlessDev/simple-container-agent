@@ -40,7 +40,7 @@ func (h *handlers) Restore(ctx context.Context, req apitypes.DeploymentRequest) 
 
 	dk, err := openRestoreKey(h.d.Open, rf.SealedKey, req.DeploymentID)
 	if err != nil {
-		return apitypes.Operation{}, apierr.NewCode(apierr.InvalidRequest,
+		return apitypes.Operation{}, apierr.NewCode(apierr.InvalidSealedValue,
 			"could not unseal sealed_key").WithDetails("parameter", "restore_from.sealed_key")
 	}
 
@@ -59,25 +59,62 @@ func (h *handlers) Restore(ctx context.Context, req apitypes.DeploymentRequest) 
 
 func (h *handlers) runRestoreOp(bctx context.Context, op apitypes.Operation, req apitypes.DeploymentRequest, dk archive.DataKey) {
 	rf := req.RestoreFrom
-	overrides := &apitypes.RestoreOverrides{
-		Hostnames: req.Hostnames,
-		Resources: req.Resources,
-		Env:       req.Env,
-	}
 	dep, rerr := h.d.Restorer.Restore(bctx, backup.RestoreRequest{
 		DeploymentID:       req.DeploymentID,
 		SourceDeploymentID: rf.SourceDeploymentID,
 		Target:             rf.Target,
 		BackupID:           rf.BackupID,
 		DataKey:            dk,
-		Start:              req.Start != nil && *req.Start,
-	}, overrides)
+		// guide §11.1: start defaults to true; a restore is a create.
+		Start: req.Start == nil || *req.Start,
+	}, restoreOverrides(req))
 	if rerr != nil {
+		if h.d.Log != nil {
+			h.d.Log.Error("restore failed", "op", op.ID, "deployment", req.DeploymentID, "err", rerr)
+		}
 		_ = h.d.Ops.Fail(bctx, op.ID, rerr)
 		return
 	}
-	_ = h.d.Ops.Succeed(bctx, op.ID, map[string]any{
-		"deployment_id": dep.DeploymentID,
-		"state":         dep.State,
-	})
+	// guide §16.6: "The result carries the new ports for you to route
+	// to" — the full deployment object, like a create's result.
+	_ = h.d.Ops.Succeed(bctx, op.ID, dep)
+}
+
+// restoreOverrides returns the hostnames/resources/env overrides of a
+// restore (guide §16.6). The guide's form is the "overrides" object; the
+// top-level hostnames/resources/env of the create body are accepted as
+// a fallback for the same three fields, with "overrides" winning per
+// field. Nil when nothing is overridden.
+func restoreOverrides(req apitypes.DeploymentRequest) *apitypes.RestoreOverrides {
+	out := apitypes.RestoreOverrides{
+		Hostnames: req.Hostnames,
+		Resources: req.Resources,
+		Env:       req.Env,
+	}
+	if o := req.Overrides; o != nil {
+		if o.Hostnames != nil {
+			out.Hostnames = o.Hostnames
+		}
+		if o.Resources != nil {
+			out.Resources = o.Resources
+		}
+		if o.Env != nil {
+			if out.Env == nil {
+				out.Env = map[string]string{}
+			} else {
+				merged := make(map[string]string, len(out.Env)+len(o.Env))
+				for k, v := range out.Env {
+					merged[k] = v
+				}
+				out.Env = merged
+			}
+			for k, v := range o.Env {
+				out.Env[k] = v
+			}
+		}
+	}
+	if out.Hostnames == nil && out.Resources == nil && out.Env == nil {
+		return nil
+	}
+	return &out
 }

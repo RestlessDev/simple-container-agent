@@ -5,9 +5,11 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"sort"
 	"strconv"
 
+	"github.com/RestlessDev/simple-container-agent/internal/apierr"
 	"github.com/RestlessDev/simple-container-agent/internal/apiserver/deployments"
 	"github.com/RestlessDev/simple-container-agent/internal/compose"
 	"github.com/RestlessDev/simple-container-agent/internal/podman"
@@ -66,6 +68,10 @@ func (s deploymentState) List(ctx context.Context, f deployments.ListFilter) ([]
 // Get returns one deployment; refresh=true overlays Podman state.
 func (s deploymentState) Get(ctx context.Context, id string, refresh bool) (apitypes.Deployment, error) {
 	dep, err := s.st.GetDeployment(ctx, id)
+	if errors.Is(err, state.ErrNotFound) {
+		return apitypes.Deployment{}, apierr.NewCode(apierr.NotFound, "deployment not found").
+			WithDetails("deployment_id", id)
+	}
 	if err != nil {
 		return apitypes.Deployment{}, err
 	}

@@ -13,6 +13,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/RestlessDev/simple-container-agent/internal/apierr"
 	"github.com/RestlessDev/simple-container-agent/internal/backup/archive"
 	"github.com/RestlessDev/simple-container-agent/pkg/apitypes"
 )
@@ -70,6 +71,17 @@ func (f *fakeRestoreEngine) ResealSecrets(ctx context.Context, depID string, sec
 	f.order = append(f.order, "reseal")
 	f.resealed = secrets
 	return nil
+}
+
+func (f *fakeRestoreEngine) Lock(depID string) func() {
+	f.mu.Lock()
+	f.order = append(f.order, "lock")
+	f.mu.Unlock()
+	return func() {
+		f.mu.Lock()
+		f.order = append(f.order, "unlock")
+		f.mu.Unlock()
+	}
 }
 
 func (f *fakeRestoreEngine) DeleteSkeleton(ctx context.Context, depID string) error {
@@ -165,8 +177,63 @@ func TestRestore_VerifiesMACAndRejectsTamperedManifest(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected verify to reject a wrong data key")
 	}
-	if !strings.Contains(err.Error(), "manifest mac") {
+	if !errors.Is(err, archive.ErrManifestMAC) {
 		t.Fatalf("expected manifest mac error, got %v", err)
+	}
+	if ae := apierr.From(err); ae.Code != apierr.BackupVerificationFailed {
+		t.Fatalf("code = %s, want backup_verification_failed", ae.Code)
+	}
+}
+
+// A part whose bytes no longer match the manifest fails verification
+// with the canonical backup_verification_failed code (guide §20).
+func TestVerify_CorruptPartIsBackupVerificationFailed(t *testing.T) {
+	dep := &fakeDeployment{vols: []VolumeReader{{
+		Name: "pgdata",
+		Open: func(ctx context.Context) (io.ReadCloser, error) {
+			return io.NopCloser(tarVolumeFor(t, "db-data-hello")), nil
+		},
+	}}}
+	o, f, stores := newOrchestrator(t, dep, nil)
+	res, err := o.RunToBackup(context.Background(), BackupRequest{
+		DeploymentID: "app-7f3a9c", Target: "b2", Consistency: "stop",
+		Recipients: []archive.Recipient{{KeyID: "app-1", Pub: pub32(1)}},
+	})
+	if err != nil {
+		t.Fatalf("backup: %v", err)
+	}
+	dk, _ := archive.NewDataKey(bytes.NewReader(bytes.Repeat([]byte{7}, 400)))
+	r := &Restorer{
+		Store: stores,
+		ResolveCredentials: func(ctx context.Context, name string) (Credentials, error) {
+			return Credentials{AccessKeyID: "AKIDEXAMPLE", SecretAccessKey: "x"}, nil
+		},
+		AllowInsecureEndpoint: true,
+	}
+	f.mu.Lock()
+	corrupted := false
+	for k, v := range f.objects {
+		if strings.HasSuffix(k, "pgdata.tar.zst.enc.000") {
+			v[len(v)-1] ^= 0xff
+			corrupted = true
+		}
+	}
+	f.mu.Unlock()
+	if !corrupted {
+		t.Fatal("no volume part to corrupt")
+	}
+	_, err = r.Verify(context.Background(), VerifyRequest{
+		Target: "b2", DeploymentID: "app-7f3a9c", BackupID: res.BackupID, DataKey: dk,
+	})
+	if err == nil {
+		t.Fatal("verify accepted a corrupt part")
+	}
+	ae := apierr.From(err)
+	if ae.Code != apierr.BackupVerificationFailed {
+		t.Fatalf("code = %s (%v), want backup_verification_failed", ae.Code, err)
+	}
+	if ae.Details["part"] != "volumes/pgdata.tar.zst.enc.000" {
+		t.Fatalf("details = %v, want the corrupt part named", ae.Details)
 	}
 }
 
@@ -190,7 +257,8 @@ func TestRestore_ReconstructsRequestAndRunsEnginePipeline(t *testing.T) {
 	}
 	eng.mu.Lock()
 	defer eng.mu.Unlock()
-	wantOrder := []string{"skeleton", "swap", "reseal", "build"}
+	// The whole pipeline runs under the per-deployment lock.
+	wantOrder := []string{"lock", "skeleton", "swap", "reseal", "build", "unlock"}
 	got := append([]string(nil), eng.order...)
 	if !equalStrings(got, wantOrder) {
 		t.Fatalf("order = %v, want %v", got, wantOrder)

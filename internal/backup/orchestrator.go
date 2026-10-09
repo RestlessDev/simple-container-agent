@@ -218,13 +218,14 @@ func (o *Orchestrator) run(ctx context.Context, req BackupRequest, target Target
 		}
 		defer restart()
 
-		staging := &stagingSink{dir: o.StagingDir}
+		staging := &stagingSink{parent: o.StagingDir}
+		defer staging.cleanup()
 		if err := o.writeAll(ctx, req.DeploymentID, backupID, vols, dk, staging, &parts, &totalBytes); err != nil {
 			return result, err
 		}
 		restart()
 		result.Restarted = restarted
-		if err := o.uploadStaged(ctx, client, base, staging, &totalBytes); err != nil {
+		if err := o.uploadStaged(ctx, client, base, staging); err != nil {
 			return result, err
 		}
 		_ = parts
@@ -254,16 +255,22 @@ func (o *Orchestrator) writeAll(ctx context.Context, depID, backupID string, vol
 	if err != nil {
 		return err
 	}
-	for name, payload := range map[string][]byte{
-		"spec.json.enc":    spec,
-		"secrets.json.enc": secrets,
+	// guide §16.2: the AEAD stream ids are "spec" and "secrets" (key info
+	// "scagent-part-v1|<stream>", AAD "<backup_id>|<stream>|M/F"); the
+	// part names are spec.json.enc.NNN / secrets.json.enc.NNN.
+	for _, st := range []struct {
+		stream, partBase string
+		payload          []byte
+	}{
+		{"spec", "spec.json.enc", spec},
+		{"secrets", "secrets.json.enc", secrets},
 	} {
-		p, size, err := archive.EncryptStream(dk, backupID, name, name, bytes.NewReader(payload), sink, archive.Options{})
+		p, _, err := archive.EncryptStream(dk, backupID, st.stream, st.partBase, bytes.NewReader(st.payload), sink, archive.Options{})
 		if err != nil {
 			return err
 		}
 		*parts = append(*parts, p...)
-		*total += size
+		*total += partsBytes(p)
 	}
 	for _, v := range vols {
 		rc, err := v.Open(ctx)
@@ -271,7 +278,7 @@ func (o *Orchestrator) writeAll(ctx context.Context, depID, backupID string, vol
 			return err
 		}
 		streamBase := "volumes/" + v.Name + ".tar.zst.enc"
-		p, size, err := archive.EncryptStream(dk, backupID, "volume:"+v.Name, streamBase, rc, sink, archive.Options{})
+		p, _, err := archive.EncryptStream(dk, backupID, "volume:"+v.Name, streamBase, rc, sink, archive.Options{})
 		cerr := rc.Close()
 		if err != nil {
 			return err
@@ -280,7 +287,7 @@ func (o *Orchestrator) writeAll(ctx context.Context, depID, backupID string, vol
 			return cerr
 		}
 		*parts = append(*parts, p...)
-		*total += size
+		*total += partsBytes(p)
 	}
 	return nil
 }
@@ -291,21 +298,21 @@ func (o *Orchestrator) uploadManifest(ctx context.Context, client *s3.Client, dk
 }
 
 // uploadStaged uploads temp-staged parts from a stop-mode backup.
-func (o *Orchestrator) uploadStaged(ctx context.Context, client *s3.Client, base string, staging *stagingSink, total *int64) error {
-	names := staging.names()
-	sort.Strings(names)
-	partBuf := make([]byte, staging.maxPart)
-	for _, name := range names {
-		data, err := os.ReadFile(filepath.Join(staging.dir, name))
+// uploadStaged uploads the parts this backup staged, in part order,
+// removing each local file once stored. The byte total was already
+// accounted when the parts were written.
+func (o *Orchestrator) uploadStaged(ctx context.Context, client *s3.Client, base string, staging *stagingSink) error {
+	parts := append([]stagedPart(nil), staging.parts...)
+	sort.Slice(parts, func(i, j int) bool { return parts[i].name < parts[j].name })
+	for _, p := range parts {
+		data, err := os.ReadFile(p.file)
 		if err != nil {
 			return err
 		}
-		if err := client.PutObject(ctx, base+"/"+name, data); err != nil {
+		if err := client.PutObject(ctx, objectKey(base, p.name), data); err != nil {
 			return err
 		}
-		*total += int64(len(data))
-		_ = partBuf
-		_ = os.Remove(filepath.Join(staging.dir, name))
+		_ = os.Remove(p.file)
 	}
 	return nil
 }
@@ -363,34 +370,56 @@ func (o *Orchestrator) secretBytes(ctx context.Context, depID string) ([]byte, e
 
 // ---- sinks ----
 
-// stagingSink writes each part to a local temp file (stop mode).
+// stagingSink writes each part to a local file (stop mode) in a private
+// per-backup directory created under the configured staging dir (or the
+// system temp dir). Only the parts this backup wrote are uploaded, and
+// the directory is removed when the backup finishes.
 type stagingSink struct {
-	dir     string
+	parent  string // configured staging dir ("" = system temp dir)
+	dir     string // this backup's private dir, created on first part
+	parts   []stagedPart
 	maxPart int
+}
+
+// stagedPart maps a local staging file to its manifest part name.
+type stagedPart struct {
+	file string
+	name string
 }
 
 func (s *stagingSink) NewPart(name string) (io.WriteCloser, error) {
 	if s.dir == "" {
-		s.dir = os.TempDir()
+		if s.parent != "" {
+			if err := os.MkdirAll(s.parent, 0o700); err != nil {
+				return nil, err
+			}
+		}
+		dir, err := os.MkdirTemp(s.parent, "scagent-backup-")
+		if err != nil {
+			return nil, err
+		}
+		s.dir = dir
 	}
-	_ = os.MkdirAll(s.dir, 0o700)
-	f, err := os.Create(filepath.Join(s.dir, safeName(name)))
+	file := filepath.Join(s.dir, safeName(name))
+	f, err := os.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return nil, err
 	}
+	s.parts = append(s.parts, stagedPart{file: file, name: name})
 	return &countingWriter{w: f, up: &s.maxPart}, nil
 }
 
-func (s *stagingSink) names() []string {
-	entries, _ := os.ReadDir(s.dir)
-	var out []string
-	for _, e := range entries {
-		out = append(out, e.Name())
+// cleanup removes this backup's staging directory.
+func (s *stagingSink) cleanup() {
+	if s.dir != "" {
+		_ = os.RemoveAll(s.dir)
 	}
-	return out
 }
 
-// objectSink uploads each part straight to the object store.
+// objectSink uploads each part straight to the object store. Close
+// blocks until the part's upload has completed and returns its error, so
+// the manifest (the commit point) is only written after every part is
+// durably stored.
 type objectSink struct {
 	client *s3.Client
 	ctx    context.Context
@@ -400,13 +429,21 @@ type objectSink struct {
 
 func (s *objectSink) NewPart(name string) (io.WriteCloser, error) {
 	pr, pw := io.Pipe()
+	done := make(chan error, 1)
 	go func() {
-		err := s.client.UploadStream(s.ctx, s.base+"/"+name, pr)
-		if err != nil {
-			_ = pr.CloseWithError(err)
-		}
+		err := s.client.UploadStream(s.ctx, objectKey(s.base, name), pr)
+		// Unblock the writer if the upload stopped reading early.
+		_ = pr.CloseWithError(err)
+		done <- err
 	}()
-	return &pipeWriter{pw: pw}, nil
+	return &pipeWriter{pw: pw, done: done}, nil
+}
+
+// objectKey is the object key of one backup part: the guide §16.2
+// layout, <prefix>/<deployment_id>/<backup_id>/<part name>, where volume
+// part names carry their "volumes/" directory.
+func objectKey(base, name string) string {
+	return base + "/" + name
 }
 
 // countingWriter tracks max written size and forwards writes to a sink.
@@ -424,13 +461,18 @@ func (c *countingWriter) Write(p []byte) (int, error) {
 }
 func (c *countingWriter) Close() error { return c.w.Close() }
 
-// pipeWriter forwards stream tees to a pipe and closes it on Close.
+// pipeWriter feeds an upload through a pipe; Close ends the stream and
+// waits for the upload's result.
 type pipeWriter struct {
-	pw *io.PipeWriter
+	pw   *io.PipeWriter
+	done chan error
 }
 
 func (p *pipeWriter) Write(b []byte) (int, error) { return p.pw.Write(b) }
-func (p *pipeWriter) Close() error                { return p.pw.Close() }
+func (p *pipeWriter) Close() error {
+	_ = p.pw.Close()
+	return <-p.done
+}
 
 // ---- helpers ----
 
@@ -514,4 +556,15 @@ func volumeNames(v []VolumeReader) []string {
 		out = append(out, x.Name)
 	}
 	return out
+}
+
+// partsBytes is the stored (ciphertext) size of a stream's parts: the
+// backup result's "bytes" and the discovery listing report what the
+// backup occupies on the target.
+func partsBytes(parts []archive.PartInfo) int64 {
+	var n int64
+	for _, p := range parts {
+		n += p.Size
+	}
+	return n
 }

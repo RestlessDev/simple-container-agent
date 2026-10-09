@@ -10,6 +10,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -296,3 +298,70 @@ func TestBackup_IDFormatUTC(t *testing.T) {
 
 var _ = base64.StdEncoding
 var _ = archive.Recipient{}
+
+// Stop mode stages into a private per-backup dir: unrelated files in the
+// staging parent are neither uploaded nor removed, the private dir is
+// gone afterwards, objects follow the guide §16.2 layout, and bytes are
+// counted once.
+func TestBackup_StopModeStagesPrivatelyAndUsesGuideLayout(t *testing.T) {
+	dep := &fakeDeployment{vols: []VolumeReader{{
+		Name: "pgdata",
+		Open: func(ctx context.Context) (io.ReadCloser, error) {
+			return io.NopCloser(strings.NewReader("volume-bytes")), nil
+		},
+	}}}
+	o, f, _ := newOrchestrator(t, dep, nil)
+	parent := t.TempDir()
+	o.StagingDir = parent
+	stranger := filepath.Join(parent, "unrelated.txt")
+	if err := os.WriteFile(stranger, []byte("not mine"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(parent, "a-dir"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	res, err := o.RunToBackup(context.Background(), BackupRequest{
+		DeploymentID: "app-1", Target: "b2", Consistency: "stop",
+		Recipients: []archive.Recipient{{KeyID: "k", Pub: pub32(1)}},
+	})
+	if err != nil {
+		t.Fatalf("backup: %v", err)
+	}
+	if _, err := os.Stat(stranger); err != nil {
+		t.Fatalf("unrelated staging-dir file was touched: %v", err)
+	}
+	ents, _ := os.ReadDir(parent)
+	if len(ents) != 2 {
+		t.Fatalf("staging parent = %v, want only the two pre-existing entries", ents)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	base := "prod/app-1/" + res.BackupID + "/"
+	var sum int64
+	want := map[string]bool{
+		base + "manifest.json":                  false,
+		base + "spec.json.enc.000":              false,
+		base + "secrets.json.enc.000":           false,
+		base + "volumes/pgdata.tar.zst.enc.000": false,
+	}
+	for k, v := range f.objects {
+		if strings.Contains(k, "unrelated") || strings.Contains(k, "a-dir") {
+			t.Fatalf("uploaded a file that is not part of the backup: %s", k)
+		}
+		if _, ok := want[k]; !ok {
+			t.Fatalf("unexpected object key %q (guide layout <prefix>/<dep>/<backup>/...)", k)
+		}
+		want[k] = true
+		if !strings.HasSuffix(k, "manifest.json") {
+			sum += int64(len(v))
+		}
+	}
+	for k, seen := range want {
+		if !seen {
+			t.Fatalf("missing object %q", k)
+		}
+	}
+	if res.Bytes != sum {
+		t.Fatalf("result bytes = %d, want %d (parts counted once)", res.Bytes, sum)
+	}
+}

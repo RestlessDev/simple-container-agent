@@ -39,7 +39,8 @@ func TestListBackups_RequestShape(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotPath = r.URL.Path
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`[]`))
+		// guide §16.5: items inside the usual {items,next} envelope.
+		_, _ = w.Write([]byte(`{"items":[{"deployment_id":"d1","backup_id":"2026-09-20T03-00-00Z","created_at":"2026-09-20T03:00:12Z","bytes":5,"target":"b2"}],"next":null}`))
 	}))
 	defer srv.Close()
 	c, _ := New(Options{BaseURL: srv.URL})
@@ -62,7 +63,7 @@ func TestDiscoverBackups_RequestShape(t *testing.T) {
 		gotPath = r.URL.Path
 		gotQuery = r.URL.RawQuery
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`[]`))
+		_, _ = w.Write([]byte(`{"items":[],"next":null}`))
 	}))
 	defer srv.Close()
 	c, _ := New(Options{BaseURL: srv.URL})

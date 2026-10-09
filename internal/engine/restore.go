@@ -138,22 +138,46 @@ func (r *RestoreEngine) SwapInVolumes(ctx context.Context, depID string, staged 
 	return nil
 }
 
-// swapTree renames mountpoint aside and staged into place, removing the
-// aside only once the staged tree is in. If the staged rename fails the
-// original is restored.
+// swapTree replaces the contents of mountpoint with the staged tree's
+// entries. The mountpoint directory itself is kept: it is the volume's
+// _data dir, whose owner (the deployment's id-map base, A1), mode and
+// XFS project id (the volume quota) were set up by the skeleton.
+// Renaming a freshly created staging dir over it would lose all three
+// (the restored container could no longer write its own volume, and
+// the quota would stop applying), so the entries are moved in instead.
+//
+// The Restorer stages INSIDE the mountpoint (see Restorer.stageVolumes)
+// so every move is a same-directory-tree rename that stays within the
+// volume's project (XFS refuses renames across project ids with
+// EXDEV). The skeleton volume is empty and no container exists yet, so
+// clearing it first is safe; staged may also live elsewhere on the same
+// filesystem.
 func swapTree(mountpoint, staged string) error {
-	aside := filepath.Join(filepath.Dir(mountpoint), ".scagent-aside-"+filepath.Base(mountpoint))
-	if err := os.RemoveAll(aside); err != nil {
+	mp := filepath.Clean(mountpoint)
+	st := filepath.Clean(staged)
+	old, err := os.ReadDir(mp)
+	if err != nil {
 		return err
 	}
-	if err := os.Rename(mountpoint, aside); err != nil {
+	for _, en := range old {
+		p := filepath.Join(mp, en.Name())
+		if p == st {
+			continue
+		}
+		if err := os.RemoveAll(p); err != nil {
+			return err
+		}
+	}
+	ents, err := os.ReadDir(st)
+	if err != nil {
 		return err
 	}
-	if err := os.Rename(staged, mountpoint); err != nil {
-		_ = os.Rename(aside, mountpoint)
-		return err
+	for _, en := range ents {
+		if err := os.Rename(filepath.Join(st, en.Name()), filepath.Join(mp, en.Name())); err != nil {
+			return err
+		}
 	}
-	return os.RemoveAll(aside)
+	return os.RemoveAll(st)
 }
 
 // backupSecretsFile is the portable secrets part (the plaintext of
@@ -330,9 +354,16 @@ func (r *RestoreEngine) BuildStack(ctx context.Context, depID string, start bool
 	if err := e.stepFinalize(ctx, br); err != nil {
 		return nil, fmt.Errorf("engine: restore build: finalize: %w", err)
 	}
+	// stepFinalize's result embeds post_deploy output as a generic map
+	// when hooks ran (resultWithHooks); the restore result is the plain
+	// deployment object (guide §16.6: it carries the new ports).
 	dep, ok := br.result.(apitypes.Deployment)
 	if !ok {
-		return nil, fmt.Errorf("engine: restore build: unexpected result %T", br.result)
+		final := apitypes.StateStopped
+		if start {
+			final = apitypes.StateRunning
+		}
+		dep = e.buildResult(br, final)
 	}
 	return &dep, nil
 }
@@ -382,6 +413,15 @@ func (r *RestoreEngine) DeleteSkeleton(ctx context.Context, depID string) error 
 		e.deps.Log.Error("restore teardown rollback", "deployment", depID, "err", err)
 	}
 	return e.deps.Store.DeleteDeployment(ctx, depID)
+}
+
+// Lock takes the engine's per-deployment lock (the one every lifecycle
+// operation holds) for the duration of a restore; the reconciler skips
+// locked deployments (task 31), so it never acts on a half-built
+// restore.
+func (r *RestoreEngine) Lock(depID string) func() {
+	r.e.locks.Lock(depID)
+	return func() { r.e.locks.Unlock(depID) }
 }
 
 // VolumeMounts returns the deployment's managed volume mountpoints

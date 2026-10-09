@@ -102,10 +102,10 @@ func (s *s3Stub) corruptFirstPart(t *testing.T, prefix string) bool {
 	t.Helper()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	// Corrupt the first part whose name contains ".1" (or any part of
-	// the data volume stream) under the prefix.
+	// Corrupt a part of the data volume stream under the prefix (guide
+	// §16.2 layout: <prefix>/volumes/<name>.tar.zst.enc.NNN).
 	for k, v := range s.objects {
-		if strings.HasPrefix(k, prefix) && strings.Contains(k, ".tar.zst.enc.1") {
+		if strings.HasPrefix(k, prefix) && strings.Contains(k, "/volumes/") && strings.Contains(k, ".tar.zst.enc.") {
 			v[len(v)-1] ^= 0xff
 			s.objects[k] = v
 			return true
@@ -156,6 +156,8 @@ func statefulCompose() string {
   web:
     image: docker.io/library/alpine:3.20
     command: ["sh", "-c", "sleep 3600"]
+    ports:
+      - "8080"
     volumes:
       - data:/mnt/data
 volumes:
@@ -175,7 +177,11 @@ func deployStateful(t *testing.T, c *client.Client, marker string) string {
 		Volumes:      map[string]apitypes.VolumeOverlay{"data": {}},
 		PostDeploy: []apitypes.PostDeployStep{
 			{Service: "web",
-				Script:   fmt.Sprintf(`sh -c 'echo %s >> /mnt/data/marker'`, marker),
+				// Idempotent: a restored deployment is a new deployment
+				// id, so its run:once hook runs again on first start
+				// (guide §11.1 run policy); it must not touch the
+				// restored data.
+				Script:   fmt.Sprintf(`sh -c '[ -s /mnt/data/marker ] || echo %s > /mnt/data/marker'`, marker),
 				TimeoutS: &seventy, OnFailure: "fail_deployment", Run: once},
 		},
 	}
@@ -362,13 +368,25 @@ func TestE2E_BackupRestoreMigration(t *testing.T) {
 	if got := volumeMarker(t, newID); got != srcMarker {
 		t.Fatalf("restored marker = %q, want %q", got, srcMarker)
 	}
+	// Ownership: the restored files are shifted into the new
+	// deployment's id-map slot, and the volume root keeps the skeleton's
+	// owner — so the marker (written by container root) and the volume
+	// root have the same host owner, and the restored container can
+	// write its own volume.
+	own, err := ssh(t, fmt.Sprintf(`sudo sh -c 'd=$(podman volume inspect -f "{{.Mountpoint}}" scagent-%s-data) && stat -c %%u "$d" "$d/marker"'`, newID))
+	if err != nil {
+		t.Fatalf("stat restored volume: %v", err)
+	}
+	if f := strings.Fields(own); len(f) != 2 || f[0] != f[1] {
+		t.Fatalf("restored ownership (volume root, marker) = %q, want equal uids", own)
+	}
 	sd, err := c.GetDeployment(context.Background(), srcID)
 	if err != nil {
 		t.Fatalf("get source: %v", err)
 	}
 	srcPort := deploymentPublishedPort(t, sd)
 	newPort := deploymentPublishedPort(t, rd)
-	if srcPort != 0 && newPort == srcPort {
+	if srcPort == 0 || newPort == 0 || newPort == srcPort {
 		t.Fatalf("restored deployment reused the source port %d (fresh ports required)", srcPort)
 	}
 	t.Logf("source port %d → restored port %d", srcPort, newPort)

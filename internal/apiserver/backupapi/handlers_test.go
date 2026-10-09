@@ -107,6 +107,9 @@ func (f *fakeTargets) Put(ctx context.Context, name string, t backup.Target, sea
 	f.put[name] = sealed
 	return nil
 }
+func (f *fakeTargets) Credentials(ctx context.Context, name string) (backup.Credentials, error) {
+	return backup.Credentials{AccessKeyID: "ak", SecretAccessKey: "sk"}, nil
+}
 
 func newHandlers(b *fakeBackup, o *fakeOps, tt *fakeTargets) *handlers {
 	return &handlers{d: Deps{

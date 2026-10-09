@@ -90,7 +90,7 @@ func (fa *fakeAgent) serve(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(r.URL.Path, "/v1/deployments/") && strings.HasSuffix(r.URL.Path, "/hostnames"):
 		w.WriteHeader(http.StatusNoContent)
 	case strings.HasPrefix(r.URL.Path, "/v1/deployments/") && strings.HasSuffix(r.URL.Path, "/backups") && r.Method == http.MethodGet:
-		writeJSONResp(w, http.StatusOK, []any{})
+		writeJSONResp(w, http.StatusOK, map[string]any{"items": []any{}, "next": nil}) // guide §16.5 envelope
 	case strings.HasPrefix(r.URL.Path, "/v1/deployments/") && strings.HasSuffix(r.URL.Path, "/backups") && r.Method == http.MethodPost:
 		writeJSONResp(w, http.StatusAccepted, opJSON("backup.create"))
 	case strings.HasPrefix(r.URL.Path, "/v1/deployments/") && strings.HasSuffix(r.URL.Path, "/backups/verify"):
@@ -118,7 +118,7 @@ func (fa *fakeAgent) serve(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == "/v1/agent/backup-targets" && r.Method == http.MethodPut:
 		w.WriteHeader(http.StatusNoContent)
 	case r.URL.Path == "/v1/backups" && r.Method == http.MethodGet:
-		writeJSONResp(w, http.StatusOK, []any{})
+		writeJSONResp(w, http.StatusOK, map[string]any{"items": []any{}, "next": nil}) // guide §16.5 envelope
 	case strings.HasPrefix(r.URL.Path, "/v1/backups/") && r.Method == http.MethodDelete:
 		writeJSONResp(w, http.StatusAccepted, opJSON("backup.delete"))
 	default:

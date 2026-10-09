@@ -342,6 +342,9 @@ func registerBackup(s *apiserver.Server, d registerDeps, b backupConfig) deploym
 		Verifier: restorer,
 		Restorer: restorer,
 		Log:      d.log,
+		// Discovery lists the target bucket directly (guide §16.5);
+		// mirror the orchestrator's insecure-endpoint knob.
+		AllowInsecure: b.allowInsecure,
 		Open: func(sv apitypes.SealedValue, aad []byte) ([]byte, error) {
 			return seal.Open(d.ident.EncPriv, sv, aad)
 		},

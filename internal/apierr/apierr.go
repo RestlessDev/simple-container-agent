@@ -43,6 +43,13 @@ func (e *Error) Error() string { return fmt.Sprintf("%s: %s", e.Code, e.Message)
 // Unwrap exposes the original error for logging (never sent to clients).
 func (e *Error) Unwrap() error { return e.cause }
 
+// WithCause records the underlying error (for logs and errors.Is/As;
+// never sent to clients) and returns the error for chaining.
+func (e *Error) WithCause(err error) *Error {
+	e.cause = err
+	return e
+}
+
 // WithDetails adds a detail key and returns the error for chaining.
 func (e *Error) WithDetails(k string, v any) *Error {
 	if e.Details == nil {

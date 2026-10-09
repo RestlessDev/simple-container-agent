@@ -17,6 +17,7 @@ type fakeRestorer struct {
 	mu   sync.Mutex
 	ran  bool
 	req  backup.RestoreRequest
+	ov   *apitypes.RestoreOverrides
 	dep  *apitypes.Deployment
 	err  error
 	done chan struct{}
@@ -33,6 +34,7 @@ func (f *fakeRestorer) Restore(ctx context.Context, req backup.RestoreRequest, o
 	f.mu.Lock()
 	f.ran = true
 	f.req = req
+	f.ov = overrides
 	f.mu.Unlock()
 	defer f.finish()
 	if f.err != nil {
@@ -119,5 +121,77 @@ func TestRestore_FailureFailsOp(t *testing.T) {
 	h := &handlers{d: Deps{Restorer: rr, Open: openOK, Ops: o, Targets: &fakeTargets{}}}
 	if _, err := h.Restore(context.Background(), newRestoreReq()); err != nil {
 		t.Fatalf("start should not error: %v", err)
+	}
+}
+
+// runRestore starts a restore with the fake restorer and waits for it.
+func runRestore(t *testing.T, req apitypes.DeploymentRequest) *fakeRestorer {
+	t.Helper()
+	rr := &fakeRestorer{done: make(chan struct{}), dep: &apitypes.Deployment{DeploymentID: req.DeploymentID}}
+	h := &handlers{d: Deps{Restorer: rr, Open: openOK, Ops: &fakeOps{}, Targets: &fakeTargets{}}}
+	if _, err := h.Restore(context.Background(), req); err != nil {
+		t.Fatalf("restore start: %v", err)
+	}
+	select {
+	case <-rr.done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("restore did not run")
+	}
+	return rr
+}
+
+// guide §11.1: start defaults to true, and a restore is a create.
+func TestRestore_StartDefaultsTrue(t *testing.T) {
+	rr := runRestore(t, newRestoreReq())
+	rr.mu.Lock()
+	defer rr.mu.Unlock()
+	if !rr.req.Start {
+		t.Fatal("restore without start must start the deployment (default true)")
+	}
+}
+
+func TestRestore_StartFalseHonored(t *testing.T) {
+	req := newRestoreReq()
+	no := false
+	req.Start = &no
+	rr := runRestore(t, req)
+	rr.mu.Lock()
+	defer rr.mu.Unlock()
+	if rr.req.Start {
+		t.Fatal("start:false must not start the restored deployment")
+	}
+}
+
+// guide §16.6: overrides travel in the "overrides" object.
+func TestRestore_OverridesObjectPassedThrough(t *testing.T) {
+	req := newRestoreReq()
+	req.Hostnames = nil
+	req.Env = map[string]string{"A": "top", "B": "top"}
+	req.Overrides = &apitypes.RestoreOverrides{
+		Hostnames: []string{"blog.example.com"},
+		Env:       map[string]string{"B": "ov"},
+	}
+	rr := runRestore(t, req)
+	rr.mu.Lock()
+	defer rr.mu.Unlock()
+	if rr.ov == nil {
+		t.Fatal("overrides not passed to the restorer")
+	}
+	if len(rr.ov.Hostnames) != 1 || rr.ov.Hostnames[0] != "blog.example.com" {
+		t.Fatalf("hostnames = %v", rr.ov.Hostnames)
+	}
+	if rr.ov.Env["A"] != "top" || rr.ov.Env["B"] != "ov" {
+		t.Fatalf("env = %v, want overrides object to win per key", rr.ov.Env)
+	}
+}
+
+func TestRestore_NoOverridesIsNil(t *testing.T) {
+	req := newRestoreReq()
+	req.Hostnames = nil
+	rr := runRestore(t, req)
+	rr.mu.Lock()
+	defer rr.mu.Unlock()
+	if rr.ov != nil {
+		t.Fatalf("overrides = %+v, want nil", rr.ov)
 	}
 }

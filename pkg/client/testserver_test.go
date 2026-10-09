@@ -355,6 +355,9 @@ func (f *fakeTargetStore) All(ctx context.Context) ([]backup.Target, error) { re
 func (f *fakeTargetStore) Put(ctx context.Context, name string, t backup.Target, sealed apitypes.SealedValue) error {
 	return nil
 }
+func (f *fakeTargetStore) Credentials(ctx context.Context, name string) (backup.Credentials, error) {
+	return backup.Credentials{AccessKeyID: "ak", SecretAccessKey: "sk"}, nil
+}
 
 type fakeDeploymentState struct{}
 

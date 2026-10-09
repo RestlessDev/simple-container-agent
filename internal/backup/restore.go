@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/RestlessDev/simple-container-agent/internal/apierr"
 	"github.com/RestlessDev/simple-container-agent/internal/backup/archive"
 	"github.com/RestlessDev/simple-container-agent/internal/backup/s3"
 	"github.com/RestlessDev/simple-container-agent/pkg/apitypes"
@@ -80,6 +81,13 @@ type RestoreEngine interface {
 	// DeleteSkeleton tears down everything the restore created, for the
 	// failed-restore path (guide §16.6 "leaves nothing behind").
 	DeleteSkeleton(ctx context.Context, depID string) error
+
+	// Lock holds the engine's per-deployment lock for the whole restore
+	// and returns its release. While held, the reconciler leaves the
+	// half-built deployment alone (it would otherwise stop the freshly
+	// started containers of a skeleton whose desired state is still
+	// "stopped", or recreate services mid-build).
+	Lock(depID string) (unlock func())
 }
 
 // Restorer runs the restore and verify pipelines (guide §16.5/16.6). It
@@ -118,6 +126,11 @@ func (r *Restorer) logger() *slog.Logger {
 // (guide §16.6). Every part is streamed through its sha256 and the
 // manifest MAC is checked.
 func (r *Restorer) Verify(ctx context.Context, req VerifyRequest) (*VerifyResult, error) {
+	res, err := r.verify(ctx, req)
+	return res, classifyIntegrity(err)
+}
+
+func (r *Restorer) verify(ctx context.Context, req VerifyRequest) (*VerifyResult, error) {
 	client, base, err := r.prepare(ctx, req.Target, req.DeploymentID, req.BackupID)
 	if err != nil {
 		return nil, err
@@ -145,9 +158,16 @@ func (r *Restorer) Verify(ctx context.Context, req VerifyRequest) (*VerifyResult
 // and volume data come from the backup; only hostnames, resources and env
 // may be overridden.
 func (r *Restorer) Restore(ctx context.Context, req RestoreRequest, overrides *apitypes.RestoreOverrides) (*apitypes.Deployment, error) {
+	dep, err := r.restore(ctx, req, overrides)
+	return dep, classifyIntegrity(err)
+}
+
+func (r *Restorer) restore(ctx context.Context, req RestoreRequest, overrides *apitypes.RestoreOverrides) (*apitypes.Deployment, error) {
 	if r.engine == nil {
 		return nil, errors.New("restore: no restore engine")
 	}
+	unlock := r.engine.Lock(req.DeploymentID)
+	defer unlock()
 	client, base, err := r.prepare(ctx, req.Target, req.SourceDeploymentID, req.BackupID)
 	if err != nil {
 		return nil, err
@@ -159,11 +179,11 @@ func (r *Restorer) Restore(ctx context.Context, req RestoreRequest, overrides *a
 
 	// The key handshake bound the data key to this deployment id; the
 	// backup's own deployment id is only informational for migration.
-	spec, err := r.decryptStream(ctx, client, base, v, "spec.json.enc", "spec.json.enc")
+	spec, err := r.decryptStream(ctx, client, base, v, "spec", "spec.json.enc")
 	if err != nil {
 		return nil, fmt.Errorf("restore: spec: %w", err)
 	}
-	secrets, err := r.decryptStream(ctx, client, base, v, "secrets.json.enc", "secrets.json.enc")
+	secrets, err := r.decryptStream(ctx, client, base, v, "secrets", "secrets.json.enc")
 	if err != nil {
 		return nil, fmt.Errorf("restore: secrets: %w", err)
 	}
@@ -245,14 +265,13 @@ func objBase(t Target, depID, backupID string) string {
 }
 
 // openObject returns a streaming reader for one part object under base.
-// Part names in the manifest may contain "/" (e.g. volumes/<name>), which
-// the writer flattens to "_" in the object key (see safeName); the reader
-// applies the same normalization.
+// Part names in the manifest may contain "/" (volumes/<name>...); the
+// object key is the guide §16.2 layout, see objectKey.
 func (r *Restorer) openObject(ctx context.Context, client *s3.Client, base, name string) (io.ReadCloser, error) {
 	pr, pw := io.Pipe()
 	go func() {
 		defer pw.Close()
-		if err := client.GetObject(ctx, base+"/"+safeName(name), pw, ""); err != nil {
+		if err := client.GetObject(ctx, objectKey(base, name), pw, ""); err != nil {
 			_ = pw.CloseWithError(err)
 		}
 	}()
@@ -305,7 +324,7 @@ func partIndex(name string) int {
 
 // decryptStream decrypts one archive stream to a buffer, streaming it
 // part by part from object storage. stream is the AEAD stream id used by
-// the writer ("spec.json.enc", "secrets.json.enc", or "volume:<name>");
+// the writer ("spec", "secrets", or "volume:<name>", guide §16.2);
 // streamBase is the part-naming prefix (identical to stream except for
 // volumes, where it is "volumes/<name>.tar.zst.enc").
 func (r *Restorer) decryptStream(ctx context.Context, client *s3.Client, base string, v *manifestHandle, stream, streamBase string) ([]byte, error) {
@@ -389,7 +408,11 @@ func (r *Restorer) stageVolumes(ctx context.Context, client *s3.Client, base str
 			}
 			parts = append(parts, rc)
 		}
-		staging := filepath.Join(filepath.Dir(mountpoint), ".scagent-restore-"+filepath.Base(mountpoint))
+		// Stage inside the (empty) skeleton volume: the extracted tree
+		// inherits the volume's filesystem and quota project, and the
+		// engine's swap moves its entries up into place (keeping the
+		// volume dir's owner/mode/project), see engine.swapTree.
+		staging := filepath.Join(mountpoint, restoreStagingDir)
 		_ = os.RemoveAll(staging)
 		if err := os.MkdirAll(staging, 0o700); err != nil {
 			cleanup()
@@ -430,3 +453,37 @@ func untarVolumeFromParts(ctx context.Context, v *manifestHandle, stream string,
 }
 
 func boolPtr(b bool) *bool { return &b }
+
+// restoreStagingDir is the per-volume extraction dir, created inside the
+// skeleton volume's mountpoint and removed once its entries are swapped
+// in.
+const restoreStagingDir = ".scagent-restore"
+
+// classifyIntegrity maps the archive's integrity failures — a part whose
+// size/sha256 does not match the manifest (or is missing), a manifest
+// whose MAC does not verify (tampered, or the wrong key), or a chunk that
+// fails AEAD authentication — to the canonical backup_verification_failed
+// error (guide §20), so verify and restore operations fail with a code a
+// CP can act on instead of "internal". Other errors pass through.
+func classifyIntegrity(err error) error {
+	if err == nil {
+		return nil
+	}
+	var ae *apierr.Error
+	if errors.As(err, &ae) {
+		return err
+	}
+	var pm archive.ErrPartMismatch
+	switch {
+	case errors.As(err, &pm):
+		return apierr.NewCode(apierr.BackupVerificationFailed,
+			"backup part is missing or corrupt").WithDetails("part", pm.Name).WithCause(err)
+	case errors.Is(err, archive.ErrManifestMAC):
+		return apierr.NewCode(apierr.BackupVerificationFailed,
+			"manifest authentication failed (tampered manifest or wrong key)").WithCause(err)
+	case errors.Is(err, archive.ErrDecrypt):
+		return apierr.NewCode(apierr.BackupVerificationFailed,
+			"backup data failed authentication").WithCause(err)
+	}
+	return err
+}

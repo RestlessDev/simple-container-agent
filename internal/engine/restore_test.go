@@ -416,3 +416,69 @@ func TestRestoreEngine_BackupSecretsOpensOwnValues(t *testing.T) {
 		t.Fatalf("secrets part missing env plaintext: %s", secrets)
 	}
 }
+
+// The swap must keep the volume's _data dir itself (owner = id-map
+// base, mode, XFS project id from the skeleton) and move the staged
+// entries into it; staging lives inside the mountpoint.
+func TestRestoreEngine_SwapInVolumesKeepsMountpointDir(t *testing.T) {
+	env := newRestoreTestEngine(t)
+	ad := NewRestoreEngine(env.e)
+	ctx := context.Background()
+
+	mnt := filepath.Join(t.TempDir(), "_data")
+	if err := os.MkdirAll(mnt, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(mnt, 0o751); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(mnt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	staged := filepath.Join(mnt, ".scagent-restore")
+	if err := os.MkdirAll(filepath.Join(staged, "sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(staged, "sub", "f.txt"), []byte("restored"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	ad.mounts = func(ctx context.Context, depID string) (map[string]string, error) {
+		return map[string]string{"pgdata": mnt}, nil
+	}
+	if err := ad.SwapInVolumes(ctx, "app-new", map[string]string{"pgdata": staged}); err != nil {
+		t.Fatalf("SwapInVolumes: %v", err)
+	}
+	after, err := os.Stat(mnt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(before, after) {
+		t.Fatal("mountpoint dir was replaced; owner/mode/quota project would be lost")
+	}
+	if after.Mode().Perm() != 0o751 {
+		t.Fatalf("mountpoint mode = %v, want 0751 kept", after.Mode().Perm())
+	}
+	b, err := os.ReadFile(filepath.Join(mnt, "sub", "f.txt"))
+	if err != nil || string(b) != "restored" {
+		t.Fatalf("restored content = %q (err %v)", b, err)
+	}
+	if _, err := os.Stat(staged); !os.IsNotExist(err) {
+		t.Fatalf("staging dir left behind (err %v)", err)
+	}
+}
+
+// A restore holds the per-deployment lock so the reconciler (which
+// skips Locked deployments) never touches the half-built stack.
+func TestRestoreEngine_LockMarksDeploymentLocked(t *testing.T) {
+	env := newRestoreTestEngine(t)
+	ad := NewRestoreEngine(env.e)
+	unlock := ad.Lock("app-new")
+	if !env.e.Locked("app-new") {
+		t.Fatal("deployment not locked during restore")
+	}
+	unlock()
+	if env.e.Locked("app-new") {
+		t.Fatal("deployment still locked after release")
+	}
+}

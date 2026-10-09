@@ -8,6 +8,8 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -52,6 +54,18 @@ type Fake struct {
 	stopTimes  map[string]int
 	events     []Event
 	eventSubs  []*sub[Event]
+	// volumeRoot, when set, backs each volume with a real directory
+	// (<root>/<name>/_data) so code that reads/writes volume data (backup
+	// archiving, restore extraction) can run against the fake.
+	volumeRoot string
+}
+
+// SetVolumeRoot backs volumes created from now on with real directories
+// under dir (<dir>/<name>/_data); RemoveVolume deletes them.
+func (f *Fake) SetVolumeRoot(dir string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.volumeRoot = dir
 }
 
 type fakeImage struct {
@@ -450,9 +464,16 @@ func (f *Fake) CreateVolume(ctx context.Context, s VolumeSpec) (VolumeInfo, erro
 	if _, ok := f.volumes[s.Name]; ok {
 		return VolumeInfo{}, f.conflict("volume name already exists: " + s.Name)
 	}
+	mountpoint := "/var/lib/containers/storage/volumes/" + s.Name + "/_data"
+	if f.volumeRoot != "" {
+		mountpoint = filepath.Join(f.volumeRoot, s.Name, "_data")
+		if err := os.MkdirAll(mountpoint, 0o755); err != nil {
+			return VolumeInfo{}, err
+		}
+	}
 	f.volumes[s.Name] = &fakeVolume{
 		spec:       s,
-		mountpoint: "/var/lib/containers/storage/volumes/" + s.Name + "/_data",
+		mountpoint: mountpoint,
 	}
 	f.recordLocked("CreateVolume", s.Name)
 	return VolumeInfo{
@@ -480,6 +501,9 @@ func (f *Fake) RemoveVolume(ctx context.Context, name string, force bool) error 
 				}
 			}
 		}
+	}
+	if f.volumeRoot != "" {
+		_ = os.RemoveAll(filepath.Join(f.volumeRoot, name))
 	}
 	delete(f.volumes, name)
 	f.recordLocked("RemoveVolume", name)

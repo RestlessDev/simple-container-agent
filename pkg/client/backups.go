@@ -22,11 +22,11 @@ func (c *Client) CreateBackup(ctx context.Context, id string, req apitypes.Backu
 
 // ListBackups lists a deployment's backups (guide §16.5).
 func (c *Client) ListBackups(ctx context.Context, id string) ([]apitypes.BackupInfo, error) {
-	var out []apitypes.BackupInfo
+	var out apitypes.List[apitypes.BackupInfo]
 	if err := c.do(ctx, "GET", "/v1/deployments/"+id+"/backups", nil, nil, &out); err != nil {
 		return nil, err
 	}
-	return out, nil
+	return out.Items, nil
 }
 
 // DiscoverBackups lists backups across targets (guide §16.5).
@@ -38,11 +38,11 @@ func (c *Client) DiscoverBackups(ctx context.Context, target, prefix string) ([]
 	if prefix != "" {
 		q.Set("prefix", prefix)
 	}
-	var out []apitypes.BackupInfo
+	var out apitypes.List[apitypes.BackupInfo]
 	if err := c.do(ctx, "GET", "/v1/backups", q, nil, &out); err != nil {
 		return nil, err
 	}
-	return out, nil
+	return out.Items, nil
 }
 
 // DeleteBackup deletes a backup (guide §16.5).

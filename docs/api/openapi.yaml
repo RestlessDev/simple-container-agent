@@ -353,6 +353,29 @@ paths:
                                 $ref: "#/components/schemas/Operation"
                 default:
                     $ref: "#/components/responses/Error"
+    /v1/backups:
+        get:
+            operationId: get/v1/backups
+            summary: List or discover backups in a target bucket (guide §16.5)
+            parameters:
+                - in: query
+                  name: target
+                  required: true
+                  schema:
+                      type: string
+                - in: query
+                  name: prefix
+                  schema:
+                      type: string
+            responses:
+                "200":
+                    description: Discovered backups
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/BackupList"
+                default:
+                    $ref: "#/components/responses/Error"
     /v1/deployments/{id}/backups:
         get:
             operationId: get/v1/deployments/{id}/backups

@@ -70,7 +70,7 @@ func (e *Engine) DryRun(ctx context.Context, req apitypes.DeploymentRequest) (ap
 		DiskBytes:     demand.DiskBytes,
 	}
 	res.Ports = demand.Ports
-	if err := e.deps.Cap.CheckAdmit(ctx, req.DeploymentID, demand, req.Start != nil && *req.Start); err != nil {
+	if err := e.deps.Cap.CheckAdmit(ctx, req.DeploymentID, demand, createWillRun(req)); err != nil {
 		var ae *apierr.Error
 		if errors.As(err, &ae) && ae.Code == apierr.InsufficientCapacity {
 			res.Capacity.Fits = false
