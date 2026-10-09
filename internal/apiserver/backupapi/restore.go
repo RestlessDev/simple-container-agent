@@ -53,7 +53,7 @@ func (h *handlers) Restore(ctx context.Context, req apitypes.DeploymentRequest) 
 		return apitypes.Operation{}, err
 	}
 
-	go h.runRestoreOp(ctx, op, req, dk)
+	go h.runRestoreOp(context.WithoutCancel(ctx), op, req, dk)
 	return op, nil
 }
 

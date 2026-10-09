@@ -104,7 +104,14 @@ func (h *handlers) create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	recipients := toArchiveRecipients(req.Recipients)
-	go h.runBackupOp(r.Context(), op, id, req, recipients)
+	// The op outlives the HTTP request: the handler returns 202 (accepted)
+	// immediately, so r.Context() is cancelled long before the backup
+	// finishes. Running the work on the request context would both abort
+	// the snapshot mid-flight AND make the terminal Ops.Fail/Succeed write
+	// fail silently, stranding the op in "pending" forever while clients
+	// poll. Detach the context so the backup runs to completion.
+	opCtx := context.WithoutCancel(r.Context())
+	go h.runBackupOp(opCtx, op, id, req, recipients)
 
 	writeOperation(w, r, op)
 }
@@ -181,7 +188,7 @@ func (h *handlers) verify(w http.ResponseWriter, r *http.Request) {
 		apiserver.WriteError(w, r, err)
 		return
 	}
-	go h.runVerifyOp(r.Context(), op, id, req, dk)
+	go h.runVerifyOp(context.WithoutCancel(r.Context()), op, id, req, dk)
 	writeOperation(w, r, op)
 }
 

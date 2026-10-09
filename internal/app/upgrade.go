@@ -136,7 +136,10 @@ func (u *Upgrader) Upgrade(ctx context.Context, req apitypes.UpgradeRequest) (ap
 		_ = u.Ops.Fail(ctx, op.ID, err)
 		return apitypes.Operation{}, fmt.Errorf("app: upgrade journal: %w", err)
 	}
-	go u.run(ctx, op.ID, up, sreq)
+	// The upgrade op outlives the HTTP request (202 accepted); a detached
+	// context keeps the binary swap and its terminal op write alive after
+	// the handler returns (same class as the backup op fix).
+	go u.run(context.WithoutCancel(ctx), op.ID, up, sreq)
 	return op, nil
 }
 

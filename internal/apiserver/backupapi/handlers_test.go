@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -43,6 +44,7 @@ type fakeOps struct {
 	started []string
 	succeed bool
 	failed  bool
+	failCtx context.Context
 	err     error
 }
 
@@ -65,6 +67,7 @@ func (f *fakeOps) Succeed(ctx context.Context, id string, result any) error {
 func (f *fakeOps) Fail(ctx context.Context, id string, err error) error {
 	f.mu.Lock()
 	f.failed = true
+	f.failCtx = ctx
 	f.mu.Unlock()
 	return nil
 }
@@ -169,6 +172,45 @@ func TestBackup_CreateRunsBackupAndReturnsOperation(t *testing.T) {
 		}
 		if time.Now().After(deadline) {
 			t.Fatal("operation should be marked succeeded")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestBackup_CreateSurvivesRequestCancellation(t *testing.T) {
+	// Regression: the backup op must keep running (and its terminal
+	// Start/Fail writes must persist) after the HTTP request returns 202.
+	// Previously the op ran on r.Context(), which is cancelled when the
+	// handler returns; the work aborted with ctx.Err() and the subsequent
+	// Ops.Fail with the same cancelled context never persisted, stranding
+	// the operation in "pending" forever while clients polled.
+	b := &fakeBackup{err: errors.New("s3 down")}
+	o := &fakeOps{}
+	h := newHandlers(b, o, &fakeTargets{})
+	ctx, cancel := context.WithCancel(context.Background())
+	req := httptest.NewRequest("POST", "/v1/deployments/app-1/backups",
+		strings.NewReader(`{"target":"b2","consistency":"stop"}`)).WithContext(ctx)
+	req.SetPathValue("id", "app-1")
+	w := httptest.NewRecorder()
+	h.create(w, req)
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("expected 202, got %d: %s", w.Code, w.Body.String())
+	}
+	cancel() // the client view of the request is gone the moment we return
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		o.mu.Lock()
+		failed := o.failed
+		failCtx := o.failCtx
+		o.mu.Unlock()
+		if failed {
+			if failCtx != nil && failCtx.Err() != nil {
+				t.Fatalf("Ops.Fail saw a cancelled context (%v); the terminal write would not persist and the op would hang in pending", failCtx.Err())
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("operation should have been marked failed after the request context was cancelled")
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
