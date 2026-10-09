@@ -344,8 +344,19 @@ func serveCmd(args []string, stdout, stderr io.Writer) int {
 
 	mux := http.NewServeMux()
 	mux.Handle(cpkit.RegisterPath, s.reg.Handler())
-	mux.Handle("/api/agents/heartbeat", cpkit.HeartbeatHandler(store, s.latestGeneration, s.ver))
-	mux.Handle("/api/agents/config", cpkit.ConfigHandler(store, s.ver))
+	// Legacy-free variable segment routing: the agent calls
+	// /api/agents/{agent_id}/heartbeat and /api/agents/{agent_id}/config
+	// (cpkit tests and the in-repo e2e fakecp use the same shape).
+	mux.Handle("/api/agents/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/heartbeat"):
+			cpkit.HeartbeatHandler(store, s.latestGeneration, s.ver).ServeHTTP(w, r)
+		case strings.HasSuffix(r.URL.Path, "/config"):
+			cpkit.ConfigHandler(store, s.ver).ServeHTTP(w, r)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
 	mux.Handle("/api/agents/webhook", s.webhookHandler())
 
 	// Self-signed server cert for the agent-facing HTTPS listener, valid
