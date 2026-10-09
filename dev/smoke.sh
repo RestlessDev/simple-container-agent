@@ -85,9 +85,9 @@ services:
     mem_limit: 128m
 EOF
       check "deploy nginx compose"        "${SC[@]}" deploy -f "$STATE_DIR/smoke-compose.yaml" --id smoke --wait
-      check "deployment listed running"   bash -c "\"${SC[0]}\" --agent https://$VMIP:8443 --key-dir $KEYDIR ls | grep -q smoke"
+      check "deployment listed running"   bash -c "\"${SC[0]}\" --agent https://$VMIP:8443 --key-dir $KEYDIR --agent-pin '$PIN' ls | grep -q smoke"
       check "container exists in Podman"  vm 'sudo podman ps --filter label=scagent.deployment=smoke --format "{{.Names}}" | grep -q .'
-      check "delete removes everything"   bash -c "\"${SC[0]}\" --agent https://$VMIP:8443 --key-dir $KEYDIR delete smoke --wait && ! ssh -q -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -i $STATE_DIR/id_ed25519 dev@$VMIP 'sudo podman ps -a --filter label=scagent.deployment=smoke -q | grep -q .'"
+      check "delete removes everything"   bash -c "\"${SC[0]}\" --agent https://$VMIP:8443 --key-dir $KEYDIR --agent-pin '$PIN' delete smoke --wait && ! ssh -q -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -i $STATE_DIR/id_ed25519 dev@$VMIP 'sudo podman ps -a --filter label=scagent.deployment=smoke -q | grep -q .'"
     fi
     kill "$CP_PID" 2>/dev/null || true
   fi
