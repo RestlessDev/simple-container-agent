@@ -10,6 +10,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/RestlessDev/simple-container-agent/pkg/apitypes"
 	"github.com/RestlessDev/simple-container-agent/pkg/client"
@@ -357,7 +358,7 @@ func redeployCmd(args []string, stdout, stderr io.Writer) int {
 	return writeOperation(stdout, stderr, op)
 }
 
-// deleteCmd implements `scactl delete ID [--keep-volumes]`:
+// deleteCmd implements `scactl delete ID [--keep-volumes] [--wait]`:
 // DELETE /v1/deployments/{id}?purge_volumes=false with --keep-volumes.
 func deleteCmd(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("delete", flag.ContinueOnError)
@@ -365,6 +366,7 @@ func deleteCmd(args []string, stdout, stderr io.Writer) int {
 	var g globalFlags
 	addGlobalFlags(fs, &g)
 	keepVolumes := fs.Bool("keep-volumes", false, "keep volumes (purge_volumes=false)")
+	wait := fs.Bool("wait", false, "wait for the operation to finish")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -377,9 +379,17 @@ func deleteCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "delete: %v\n", err)
 		return 1
 	}
-	op, err := c.DeleteDeployment(context.Background(), fs.Arg(0), client.WithPurgeVolumes(!*keepVolumes))
+	ctx := context.Background()
+	op, err := c.DeleteDeployment(ctx, fs.Arg(0), client.WithPurgeVolumes(!*keepVolumes))
 	if err != nil {
 		return apiError(stderr, "delete", err)
+	}
+	if *wait {
+		var werr error
+		op, werr = c.WaitOperation(ctx, op.ID, 500*time.Millisecond)
+		if werr != nil {
+			return apiError(stderr, "delete", werr)
+		}
 	}
 	return writeOperation(stdout, stderr, op)
 }
