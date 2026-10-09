@@ -498,6 +498,12 @@ sca_install_binary() {
 # sca_make_dirs creates the agent's directories with the right modes.
 sca_make_dirs() {
 	mkdir -p "${sca_root:-}/etc/scagent" "${sca_root:-}/var/lib/scagent" "${sca_root:-}/var/log/scagent"
+	# The systemd unit's ReadWritePaths (scagent.service) includes the
+	# rootful podman volume store, whose path must exist when the mount
+	# namespace is set up or systemd refuses to start the unit (exit
+	# 226/NAMESPACE). Podman only creates it lazily on first storage
+	# use, so the installer must create it (task 47 volume fix).
+	mkdir -p "${sca_root:-}/var/lib/containers/storage/volumes"
 	chmod 0750 "${sca_root:-}/etc/scagent"
 	chmod 0700 "${sca_root:-}/var/lib/scagent"
 }
