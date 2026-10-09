@@ -576,7 +576,7 @@ The agent implements the Compose Specification subset below. Anything else fails
 | `profiles` | ⚠️ | Ignored; all listed services start. |
 | `extends`/`include` (local files), `env_file`, `build`, `devices`, `privileged`, `cap_add` (outside allowlist), `security_opt`, `pid`, `ipc`, `network_mode`, `sysctls`, `cgroup_parent`, `runtime`, `userns_mode`, `external` anything | ❌ | See §3.6. |
 
-`docs/spec/compose-support.md` (future) will hold the authoritative list with tests per key. The `dry_run` endpoint tells the CP exactly what a given file would do.
+`docs/spec/compose-support.md` holds the authoritative key-by-key list with the tests that pin each behavior. The `dry_run` endpoint tells the CP exactly what a given file would do.
 
 ### 6.2 Resource enforcement
 
@@ -808,7 +808,7 @@ For minimal downtime, the CP can do a first `live` backup/restore to pre-seed, t
 
 ## 10. Control Plane Contract (what an app must implement)
 
-Because several different apps will act as CPs, the contract is kept small and lives in its own doc (`docs/spec/control-plane-contract.md`, to be written from this section):
+Because several different apps will act as CPs, the contract is kept small and lives in its own doc (`docs/spec/control-plane-contract.md`):
 
 | Direction | Endpoint | Purpose |
 |---|---|---|
@@ -920,8 +920,8 @@ simple-container-agent/            # agent implementation + finished, public-fac
 ├── .github/workflows/             # CI, release (goreleaser, signing, attestations)
 └── docs/                          # finished, public-facing docs (copied from simple-container-agent-docs as they stabilize)
     ├── spec/simple-container-agent.md
-    ├── spec/control-plane-contract.md   (to write)
-    ├── spec/compose-support.md          (to write)
+    ├── spec/control-plane-contract.md
+    ├── spec/compose-support.md
     └── api/openapi.yaml                 (to write)
 
 simple-container-agent-docs/       # separate, private repo: working docs (in-progress specs, sprint plans, ADRs)
