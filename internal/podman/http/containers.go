@@ -82,15 +82,15 @@ type inspectRaw struct {
 	Name         string `json:"Name"`
 	Image        string `json:"Image"`
 	RestartCount int    `json:"RestartCount"`
-	CgroupPath   string `json:"CgroupPath"`
 	State        struct {
-		Status     string `json:"Status"`
-		ExitCode   int    `json:"ExitCode"`
-		OOMKilled  bool   `json:"OOMKilled"`
-		Pid        int    `json:"Pid"`
-		StartedAt  string `json:"StartedAt"`
-		FinishedAt string `json:"FinishedAt"`
-		Health     *struct {
+		Status      string `json:"Status"`
+		ExitCode    int    `json:"ExitCode"`
+		OOMKilled   bool   `json:"OOMKilled"`
+		Pid         int    `json:"Pid"`
+		StartedAt   string `json:"StartedAt"`
+		FinishedAt  string `json:"FinishedAt"`
+		CgroupPath  string `json:"CgroupPath"`
+		Health      *struct {
 			Status string `json:"Status"`
 		} `json:"Health"`
 	} `json:"State"`
@@ -124,7 +124,7 @@ func (c *Client) InspectContainer(ctx context.Context, id string) (podman.Contai
 		Labels:       raw.Config.Labels,
 		RestartCount: raw.RestartCount,
 		Pid:          raw.State.Pid,
-		CgroupPath:   raw.CgroupPath,
+		CgroupPath:   raw.State.CgroupPath,
 	}
 	if raw.State.Health != nil {
 		info.Health = raw.State.Health.Status

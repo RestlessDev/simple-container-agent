@@ -48,6 +48,19 @@ func run(t *testing.T, name string, args ...string) string {
 	return string(out)
 }
 
+// runStdin runs a command with stdin fed from a string (wg pubkey reads
+// the private key from stdin).
+func runStdin(t *testing.T, stdin, name string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command(name, args...)
+	cmd.Stdin = strings.NewReader(stdin)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%s %v: %v\n%s", name, args, err, out)
+	}
+	return string(out)
+}
+
 // TestTunnelBetweenNamespaces brings up a WireGuard tunnel between two
 // network namespaces (agent and core) with the real wg/ip binaries and
 // asserts ping across the tunnel plus a non-zero handshake time. This
@@ -65,11 +78,12 @@ func TestTunnelBetweenNamespaces(t *testing.T) {
 		_ = exec.Command("ip", "netns", "del", coreNS).Run()
 	})
 
-	// WireGuard keys (test-only, generated with wg genkey).
+	// WireGuard keys (test-only, generated with wg genkey; wg pubkey
+	// reads the private key from stdin).
 	agentPriv := strings.TrimSpace(run(t, "wg", "genkey"))
 	corePriv := strings.TrimSpace(run(t, "wg", "genkey"))
-	agentPub := strings.TrimSpace(run(t, "wg", "pubkey"))
-	corePub := strings.TrimSpace(run(t, "wg", "pubkey"))
+	agentPub := strings.TrimSpace(runStdin(t, agentPriv, "wg", "pubkey"))
+	corePub := strings.TrimSpace(runStdin(t, corePriv, "wg", "pubkey"))
 
 	// The agent manager runs in the agent namespace; the core side is a
 	// plain wg interface configured with wg setconf inside coreNS.

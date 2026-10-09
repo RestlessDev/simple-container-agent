@@ -126,29 +126,32 @@ func buildSpecGenerator(s podman.ContainerSpec) map[string]any {
 		g["cgroup_parent"] = s.CgroupParent
 	}
 	if s.Limits != (podman.Limits{}) {
+		// libpod's resource_limits block parses the c/common field names
+		// ("Limit", "Swap", "Shares", "Quota", "Period") with exact
+		// casing; lowercase keys are silently ignored (podman 4.9).
 		rl := map[string]any{}
 		if s.Limits.MemoryBytes > 0 {
-			mem := map[string]any{"limit": s.Limits.MemoryBytes}
+			mem := map[string]any{"Limit": s.Limits.MemoryBytes}
 			if s.Limits.MemorySwapBytes > 0 {
-				mem["swap"] = s.Limits.MemorySwapBytes
+				mem["Swap"] = s.Limits.MemorySwapBytes
 			}
 			rl["memory"] = mem
 		}
 		if s.Limits.CPUShares > 0 || s.Limits.CPUQuotaMicros > 0 || s.Limits.CPUPeriodMicros > 0 {
 			cpu := map[string]any{}
 			if s.Limits.CPUShares > 0 {
-				cpu["shares"] = s.Limits.CPUShares
+				cpu["Shares"] = s.Limits.CPUShares
 			}
 			if s.Limits.CPUQuotaMicros > 0 {
-				cpu["quota"] = s.Limits.CPUQuotaMicros
+				cpu["Quota"] = s.Limits.CPUQuotaMicros
 			}
 			if s.Limits.CPUPeriodMicros > 0 {
-				cpu["period"] = s.Limits.CPUPeriodMicros
+				cpu["Period"] = s.Limits.CPUPeriodMicros
 			}
 			rl["cpu"] = cpu
 		}
 		if s.Limits.PidsLimit > 0 {
-			rl["pids"] = map[string]any{"limit": s.Limits.PidsLimit}
+			rl["pids"] = map[string]any{"Limit": s.Limits.PidsLimit}
 		}
 		g["resource_limits"] = rl
 	}

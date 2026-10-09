@@ -172,7 +172,7 @@ func TestRender_DefaultPortRange20000To39999Accepted(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, port := range []int{20000, 39999} {
-		if !strings.Contains(string(out), "ct original proto-dst "+strconv.Itoa(port)+" tcp accept") {
+		if !strings.Contains(string(out), "meta l4proto tcp ct original proto-dst "+strconv.Itoa(port)+" accept") {
 			t.Fatalf("port %d not rendered:\n%s", port, out)
 		}
 	}

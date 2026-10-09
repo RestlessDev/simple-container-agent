@@ -196,11 +196,11 @@ func writeDepChain(b *strings.Builder, m Model, d Deployment, san map[string]str
 				continue // unknown group: the port allows nothing
 			}
 			if m.Mode == "wireguard" {
-				fmt.Fprintf(b, "    iifname %q ip saddr @grp_%s_4 ct original proto-dst %d %s accept\n", m.TunnelInterface, san[g], pr.HostPort, pr.Proto)
-				fmt.Fprintf(b, "    iifname %q ip6 saddr @grp_%s_6 ct original proto-dst %d %s accept\n", m.TunnelInterface, san[g], pr.HostPort, pr.Proto)
+				fmt.Fprintf(b, "    iifname %q ip saddr @grp_%s_4 meta l4proto %s ct original proto-dst %d accept\n", m.TunnelInterface, san[g], pr.Proto, pr.HostPort)
+				fmt.Fprintf(b, "    iifname %q ip6 saddr @grp_%s_6 meta l4proto %s ct original proto-dst %d accept\n", m.TunnelInterface, san[g], pr.Proto, pr.HostPort)
 			} else {
-				fmt.Fprintf(b, "    ip saddr @grp_%s_4 ct original proto-dst %d %s accept\n", san[g], pr.HostPort, pr.Proto)
-				fmt.Fprintf(b, "    ip6 saddr @grp_%s_6 ct original proto-dst %d %s accept\n", san[g], pr.HostPort, pr.Proto)
+				fmt.Fprintf(b, "    ip saddr @grp_%s_4 meta l4proto %s ct original proto-dst %d accept\n", san[g], pr.Proto, pr.HostPort)
+				fmt.Fprintf(b, "    ip6 saddr @grp_%s_6 meta l4proto %s ct original proto-dst %d accept\n", san[g], pr.Proto, pr.HostPort)
 			}
 		}
 	}

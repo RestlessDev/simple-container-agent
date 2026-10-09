@@ -82,9 +82,9 @@ cmd_preflight() {
   if have virsh; then
     if ! virsh_ list >/dev/null 2>&1; then
       warn "cannot talk to libvirt at $LIBVIRT_URI: add your user to the 'libvirt' group and re-login (sudo systemctl enable --now libvirtd)"; ok=0
-    elif ! virsh_ net-info "$LIBVIRT_NET" >/dev/null 2>&1; then
+    elif ! out=$(virsh_ net-info "$LIBVIRT_NET" 2>/dev/null); then
       warn "libvirt network '$LIBVIRT_NET' not found (virsh net-list --all)"; ok=0
-    elif ! virsh_ net-info "$LIBVIRT_NET" | grep -q 'Active:.*yes'; then
+    elif ! case "$out" in *'Active:'*yes*) : ;; *) false ;; esac; then
       log "starting libvirt network $LIBVIRT_NET"; virsh_ net-start "$LIBVIRT_NET" || ok=0
     fi
   fi
@@ -310,6 +310,10 @@ cmd_integration() { # compile per-package test binaries on the host, run them as
   # scagent-managed containers; the installed agent (if running) would
   # reconcile those away mid-test, so stop it for the layer.
   ssh_vm "sudo systemctl stop scagent 2>/dev/null || true"
+  # Provision the podman the way the installer would for production:
+  # allow short-name pulls via docker.io (the conformance suite pulls
+  # unqualified image names).
+  ssh_vm "sudo mkdir -p /etc/containers/registries.conf.d && printf '%s\n' 'unqualified-search-registries = [\"docker.io\"]' | sudo tee /etc/containers/registries.conf.d/91-scagent.conf >/dev/null"
   pkgs=$(cd "$CODE_DIR" && go list -f '{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}' -tags integration ./... 2>/dev/null || true)
   out="$STATE_DIR/itest"; rm -rf "$out"; mkdir -p "$out"
   for pkg in $pkgs; do

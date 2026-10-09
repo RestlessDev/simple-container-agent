@@ -4,7 +4,6 @@
   "Image": "sha256:beefcafe00000000000000000000000000000000000000000000000000000000",
   "ImageName": "docker.io/library/alpine:3.20",
   "RestartCount": 2,
-  "CgroupPath": "/sys/fs/cgroup/libpod/abc123def456abc123def456abc123def456abc123def456abc123def456abc1",
   "State": {
     "Status": "running",
     "Running": true,
@@ -15,6 +14,7 @@
     "Pid": 12345,
     "ExitCode": 0,
     "Error": "",
+    "CgroupPath": "/sys/fs/cgroup/libpod/abc123def456abc123def456abc123def456abc123def456abc123def456abc1",
     "StartedAt": "2026-09-21T00:00:01.123456789Z",
     "FinishedAt": "0001-01-01T00:00:00Z",
     "Health": {

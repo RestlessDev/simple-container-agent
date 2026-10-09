@@ -34,10 +34,10 @@ table inet scagent {
   }
   chain dep_dep_1 {
     # dep dep-1
-    iifname "wg-sca" ip saddr @grp_default_4 ct original proto-dst 20001 tcp accept
-    iifname "wg-sca" ip6 saddr @grp_default_6 ct original proto-dst 20001 tcp accept
-    iifname "wg-sca" ip saddr @grp_eu_edge_4 ct original proto-dst 20001 tcp accept
-    iifname "wg-sca" ip6 saddr @grp_eu_edge_6 ct original proto-dst 20001 tcp accept
+    iifname "wg-sca" ip saddr @grp_default_4 meta l4proto tcp ct original proto-dst 20001 accept
+    iifname "wg-sca" ip6 saddr @grp_default_6 meta l4proto tcp ct original proto-dst 20001 accept
+    iifname "wg-sca" ip saddr @grp_eu_edge_4 meta l4proto tcp ct original proto-dst 20001 accept
+    iifname "wg-sca" ip6 saddr @grp_eu_edge_6 meta l4proto tcp ct original proto-dst 20001 accept
     ip saddr 10.89.1.0/24 ip daddr 10.0.0.0/8 counter drop
     ip saddr 10.89.1.0/24 ip daddr 172.16.0.0/12 counter drop
     ip saddr 10.89.1.0/24 ip daddr 192.168.0.0/16 counter drop

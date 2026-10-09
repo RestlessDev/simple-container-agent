@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 )
 
 // ErrNotFound is returned (via errors.Is) when a resource does not exist.
@@ -42,6 +43,17 @@ func (e *APIError) Is(target error) bool {
 		return target == ErrNotFound
 	case http.StatusConflict:
 		return target == ErrConflict
+	case http.StatusInternalServerError:
+		// libpod surfaces several conflicts as HTTP 500 with a message
+		// ("secret name in use", "volume is being used", "network is
+		// being used", ...); treat those as conflicts for parity with
+		// the fake client.
+		if target == ErrConflict {
+			m := strings.ToLower(e.Message)
+			if strings.Contains(m, "in use") || strings.Contains(m, "being used") || strings.Contains(m, "already exists") {
+				return true
+			}
+		}
 	}
 	return false
 }

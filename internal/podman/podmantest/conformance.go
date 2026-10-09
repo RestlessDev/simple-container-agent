@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -54,6 +55,11 @@ func uniq(prefix string) string {
 	return fmt.Sprintf("sca-test-%s-%d-%s", prefix, n, hex.EncodeToString(b[:]))
 }
 
+// pullRef is the image the suite pulls into real podman. The fake
+// client accepts any ref, but a real registry must be asked for
+// something that exists.
+const pullRef = "docker.io/library/alpine:3.20"
+
 // Run executes the conformance suite against newClient. Each sub-test
 // creates its own client, uses uniquely named resources, and cleans up
 // with t.Cleanup.
@@ -69,7 +75,7 @@ func Run(t *testing.T, newClient func(t *testing.T) podman.Client, caps Caps) {
 	t.Run("Lifecycle", func(t *testing.T) {
 		c := newClient(t)
 		ctx := context.Background()
-		ref := uniq("img") + ":latest"
+		ref := pullRef
 		name := uniq("life")
 		digest, err := c.PullImage(ctx, ref, nil)
 		if err != nil {
@@ -86,7 +92,7 @@ func Run(t *testing.T, newClient func(t *testing.T) podman.Client, caps Caps) {
 			t.Fatalf("InspectImage returned empty ID")
 		}
 		t.Cleanup(func() { _ = c.RemoveImage(ctx, ref, true) })
-		id, err := c.CreateContainer(ctx, podman.ContainerSpec{Name: name, Image: ref})
+		id, err := c.CreateContainer(ctx, podman.ContainerSpec{Name: name, Image: ref, Command: []string{"sleep", "infinity"}})
 		if err != nil {
 			t.Fatalf("CreateContainer: %v", err)
 		}
@@ -126,7 +132,7 @@ func Run(t *testing.T, newClient func(t *testing.T) podman.Client, caps Caps) {
 	t.Run("DuplicateNameConflict", func(t *testing.T) {
 		c := newClient(t)
 		ctx := context.Background()
-		ref := uniq("img") + ":latest"
+		ref := pullRef
 		name := uniq("dup")
 		if _, err := c.PullImage(ctx, ref, nil); err != nil {
 			t.Fatalf("PullImage: %v", err)
@@ -211,7 +217,7 @@ func Run(t *testing.T, newClient func(t *testing.T) podman.Client, caps Caps) {
 		}
 		c := newClient(t)
 		ctx := context.Background()
-		ref := uniq("img") + ":latest"
+		ref := pullRef
 		net := uniq("net")
 		cont := uniq("cont")
 		if _, err := c.PullImage(ctx, ref, nil); err != nil {
@@ -270,7 +276,7 @@ func Run(t *testing.T, newClient func(t *testing.T) podman.Client, caps Caps) {
 		}
 		c := newClient(t)
 		ctx := context.Background()
-		ref := uniq("img") + ":latest"
+		ref := pullRef
 		vol := uniq("vol")
 		cont := uniq("cont")
 		if _, err := c.PullImage(ctx, ref, nil); err != nil {
@@ -325,7 +331,7 @@ func Run(t *testing.T, newClient func(t *testing.T) podman.Client, caps Caps) {
 	t.Run("ListContainersLabelFilter", func(t *testing.T) {
 		c := newClient(t)
 		ctx := context.Background()
-		ref := uniq("img") + ":latest"
+		ref := pullRef
 		if _, err := c.PullImage(ctx, ref, nil); err != nil {
 			t.Fatalf("PullImage: %v", err)
 		}
@@ -365,7 +371,7 @@ func Run(t *testing.T, newClient func(t *testing.T) podman.Client, caps Caps) {
 	t.Run("LabelsRoundTrip", func(t *testing.T) {
 		c := newClient(t)
 		ctx := context.Background()
-		ref := uniq("img") + ":latest"
+		ref := pullRef
 		name := uniq("lbl")
 		if _, err := c.PullImage(ctx, ref, nil); err != nil {
 			t.Fatalf("PullImage: %v", err)
@@ -392,7 +398,7 @@ func Run(t *testing.T, newClient func(t *testing.T) podman.Client, caps Caps) {
 		}
 		c := newClient(t)
 		ctx := context.Background()
-		ref := uniq("img") + ":latest"
+		ref := pullRef
 		name := uniq("logs")
 		text := "hello-" + uniq("txt")
 		if _, err := c.PullImage(ctx, ref, nil); err != nil {
@@ -445,7 +451,7 @@ func Run(t *testing.T, newClient func(t *testing.T) podman.Client, caps Caps) {
 		}
 		c := newClient(t)
 		ctx := context.Background()
-		ref := uniq("img") + ":latest"
+		ref := pullRef
 		name := uniq("exec")
 		if _, err := c.PullImage(ctx, ref, nil); err != nil {
 			t.Fatalf("PullImage: %v", err)
@@ -482,13 +488,13 @@ func Run(t *testing.T, newClient func(t *testing.T) podman.Client, caps Caps) {
 		if err != nil {
 			t.Fatalf("Events: %v", err)
 		}
-		ref := uniq("img") + ":latest"
+		ref := pullRef
 		name := uniq("evt")
 		if _, err := c.PullImage(ctx, ref, nil); err != nil {
 			t.Fatalf("PullImage: %v", err)
 		}
 		t.Cleanup(func() { _ = c.RemoveImage(ctx, ref, true) })
-		id, err := c.CreateContainer(ctx, podman.ContainerSpec{Name: name, Image: ref})
+		id, err := c.CreateContainer(ctx, podman.ContainerSpec{Name: name, Image: ref, Command: []string{"sleep", "infinity"}})
 		if err != nil {
 			t.Fatalf("CreateContainer: %v", err)
 		}
@@ -497,10 +503,12 @@ func Run(t *testing.T, newClient func(t *testing.T) podman.Client, caps Caps) {
 			t.Fatalf("StartContainer: %v", err)
 		}
 		waitEvent(t, ch, "start", name)
-		if err := c.StopContainer(ctx, id, 10); err != nil {
+		// 1s stop: alpine's sleep ignores SIGTERM, so podman SIGKILLs at
+		// the timeout and emits "died" (docker-compat "die" on the fake).
+		if err := c.StopContainer(ctx, id, 1); err != nil {
 			t.Fatalf("StopContainer: %v", err)
 		}
-		waitEvent(t, ch, "die", name)
+		waitEvent(t, ch, "die|died", name)
 		cancel()
 		select {
 		case _, ok := <-ch:
@@ -526,15 +534,20 @@ func drainLogs(ch <-chan podman.LogLine) []podman.LogLine {
 // container name.
 func waitEvent(t *testing.T, ch <-chan podman.Event, action, name string) {
 	t.Helper()
-	deadline := time.After(10 * time.Second)
+	// actions is a "|"-separated list: real libpod uses "died" where the
+	// fake speaks docker-compat "die".
+	actions := strings.Split(action, "|")
+	deadline := time.After(15 * time.Second)
 	for {
 		select {
 		case e, ok := <-ch:
 			if !ok {
 				t.Fatalf("event channel closed while waiting for %s %s", action, name)
 			}
-			if e.Action == action && e.Name == name {
-				return
+			for _, a := range actions {
+				if e.Action == a && e.Name == name {
+					return
+				}
 			}
 		case <-deadline:
 			t.Fatalf("timed out waiting for event %s %s", action, name)
