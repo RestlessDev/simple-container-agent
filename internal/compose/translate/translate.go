@@ -353,11 +353,16 @@ func convertMount(in Input, svc string, v compose.ServiceVolume) (podman.Mount, 
 }
 
 // quotaOptions builds the volume options from the disk override.
+// quotaOptions returns the podman volume options for a deployment disk
+// quota — none. The size is enforced by the XFS prjquota backend
+// (internal/quota, ADR 0001) directly on the volume _data directory,
+// never by podman: emitting {"size": N} here made podman 4.9 treat the
+// volume as needing a mount (needsMount() only ignores UID/GID/SIZE/o,
+// and "size" lowercase is not recognized), so it ran `mount  <_data>`
+// with an empty device/type — exit 32 "wrong fs type" on every
+// quota-deployment volume mount (task 47 diskquota e2e regression).
 func quotaOptions(disk *int64) map[string]string {
-	if disk == nil {
-		return nil
-	}
-	return map[string]string{"size": strconv.FormatInt(*disk, 10)}
+	return nil
 }
 
 // SpecHash returns the first 16 hex chars of the sha256 of the

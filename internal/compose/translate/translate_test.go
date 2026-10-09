@@ -395,7 +395,7 @@ services:
 	}
 }
 
-func TestTranslate_VolumesGetIDMapOptionsAndQuotaOptionsPassedThrough(t *testing.T) {
+func TestTranslate_VolumesCarryNoBogusQuotaOptions(t *testing.T) {
 	p := parseFixture(t, "web_and_db.yaml")
 	in := testInput(p)
 	in.Ports[PortKey{Service: "web", Port: 80, Proto: "tcp"}] = 38080
@@ -406,10 +406,8 @@ func TestTranslate_VolumesGetIDMapOptionsAndQuotaOptionsPassedThrough(t *testing
 		t.Fatalf("Translate: %v", err)
 	}
 	for _, v := range plan.Volumes {
-		if v.Name == "scagent-dep1-pgdata" {
-			if v.Options["size"] != "1073741824" {
-				t.Fatalf("pgdata Options: got %v, want size=1073741824", v.Options)
-			}
+		if len(v.Options) != 0 {
+			t.Fatalf("volume %s Options: got %v, want empty (podman volume size opts break mounts; XFS prjquota enforces)", v.Name, v.Options)
 		}
 	}
 	// Containers carry the IDMap (checked in HardeningDefaults); mounts
