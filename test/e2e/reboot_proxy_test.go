@@ -5,7 +5,12 @@ package e2e
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
+	"encoding/hex"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +19,32 @@ import (
 	"github.com/RestlessDev/simple-container-agent/pkg/client"
 	"github.com/RestlessDev/simple-container-agent/pkg/cpkit"
 )
+
+// cpClientSPKIPin returns the wire-form SPKI pin ("sha256:<hex>") of the
+// fake CP's client cert — the same pin the fakecp provisions agents at
+// registration (guide §7.1). A fleet config that omits it replaces the
+// agent's trusted client-cert set with an empty one and locks every later
+// mTLS client out, so test configs must carry it.
+func cpClientSPKIPin(t *testing.T) string {
+	t.Helper()
+	cert, err := tls.LoadX509KeyPair(
+		filepath.Join(env.KeyDir, "keys", "cp-client.crt"),
+		filepath.Join(env.KeyDir, "keys", "cp-client.key"),
+	)
+	if err != nil {
+		t.Fatalf("load cp client cert: %v", err)
+	}
+	leaf, err := x509.ParseCertificate(cert.Certificate[0])
+	if err != nil {
+		t.Fatalf("parse cp client cert: %v", err)
+	}
+	spki, err := x509.MarshalPKIXPublicKey(leaf.PublicKey)
+	if err != nil {
+		t.Fatalf("marshal cp client spki: %v", err)
+	}
+	sum := sha256.Sum256(spki)
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
 
 // deployNginxOnce creates a single nginx deployment and waits for it to run;
 // returns the deployment id. Cleanup is wired via t.Cleanup.
@@ -162,7 +193,8 @@ func TestE2E_ProxyGroupUpdate(t *testing.T) {
 		CPKeys: []apitypes.CPKey{
 			{ID: signID, Ed25519: base64.StdEncoding.EncodeToString(cpPub), Role: "admin"},
 		},
-		APISources: []apitypes.APISource{{CIDR: "10.0.0.0/16"}},
+		CPTLSClientSPKI: []string{cpClientSPKIPin(t)},
+		APISources:      []apitypes.APISource{{CIDR: "10.0.0.0/16"}},
 		ProxyGroups: map[string][]apitypes.ProxyEntry{
 			"default": {{CIDR: "10.0.0.0/16"}},
 		},
