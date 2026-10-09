@@ -347,10 +347,12 @@ func TestEventsRealPodman(t *testing.T) {
 		t.Fatalf("StartContainer: %v", err)
 	}
 	waitEvent(t, ch, "start", name)
-	if err := c.StopContainer(ctx, id, 10); err != nil {
+	if err := c.StopContainer(ctx, id, 1); err != nil {
 		t.Fatalf("StopContainer: %v", err)
 	}
-	waitEvent(t, ch, "die", name)
+	// Real libpod emits "died" for container exit; the fake speaks
+	// docker-compat "die" (see podmantest.waitEvent).
+	waitEvent(t, ch, "die|died", name)
 }
 
 // drainLogLines reads a non-follow log channel to completion.
@@ -363,9 +365,13 @@ func drainLogLines(t *testing.T, ch <-chan podman.LogLine) []podman.LogLine {
 	return out
 }
 
-// waitEvent waits for an event with the given action and container name.
+// waitEvent waits for an event with one of the given actions and the
+// container name. The action is a "|"-separated list: real libpod uses
+// "died" where the fake speaks docker-compat "die" (same convention as
+// podmantest.waitEvent).
 func waitEvent(t *testing.T, ch <-chan podman.Event, action, name string) {
 	t.Helper()
+	actions := strings.Split(action, "|")
 	deadline := time.After(15 * time.Second)
 	for {
 		select {
@@ -373,8 +379,10 @@ func waitEvent(t *testing.T, ch <-chan podman.Event, action, name string) {
 			if !ok {
 				t.Fatalf("events channel closed while waiting for %s/%s", action, name)
 			}
-			if e.Action == action && e.Name == name {
-				return
+			for _, a := range actions {
+				if e.Action == a && e.Name == name {
+					return
+				}
 			}
 		case <-deadline:
 			t.Fatalf("timed out waiting for event %s/%s", action, name)
