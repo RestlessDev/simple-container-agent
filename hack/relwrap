@@ -10,6 +10,14 @@
 # Requires: go, tar/gzip, and SCA_RELEASE_KEY (or SCA_RELEASE_KEY_FILE)
 # set when signing. The private key is never written into the repo.
 # Run `go run ./hack/sign-release keygen` once to generate a keypair.
+#
+# Artifacts (per arch), all inside dist/releases/<version>/:
+#   scagent-<version>-linux-<arch>.tar.gz   the versioned release tarball
+#   scagent-<version>-linux-<arch>.tar.gz.sig  its Ed25519 signature
+#   scagent_linux_<arch>.tar.gz            the exact name install.sh
+#                                          downloads (byte-identical copy)
+# The workflow job that calls relwrap for every arch then writes the
+# single SHA256SUMS covering all scagent_linux_* tarballs.
 set -eu
 
 version="${1:?usage: relwrap <version> [arch] [os]}"
@@ -24,9 +32,8 @@ commit="$(cd "$root" && git rev-parse --short HEAD 2>/dev/null || echo none)"
 date="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 ldflags="-s -w -X github.com/RestlessDev/simple-container-agent/internal/version.Version=${version} -X github.com/RestlessDev/simple-container-agent/internal/version.Commit=${commit} -X github.com/RestlessDev/simple-container-agent/internal/version.Date=${date}"
 
-name="scagent-${version}-${os}-${arch}"
+name="scagent-${version}-linux-${arch}"
 bin="${out_dir}/${name}"
-# The archive must contain the binary named exactly "scagent".
 stage="$out_dir/stage"
 mkdir -p "$stage"
 
@@ -37,8 +44,15 @@ tarball="${out_dir}/${name}.tar.gz"
 ( cd "$stage" && tar -czf "$tarball" scagent )
 rm -rf "$stage"
 
+# install.sh downloads exactly "scagent_linux_<arch>.tar.gz" from the
+# release asset root (install/lib.sh), so publish a byte-identical copy
+# under that name as well.
+stable="${out_dir}/scagent_linux_${arch}.tar.gz"
+cp "$tarball" "$stable"
+
 sha="$(sha256sum "$tarball" | cut -d' ' -f1)"
 echo "[-] tarball: $tarball"
+echo "[-] stable:  $stable (install.sh asset name)"
 echo "[-] sha256:  $sha"
 
 sig_file=""

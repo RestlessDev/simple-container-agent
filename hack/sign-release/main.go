@@ -7,7 +7,13 @@
 //
 //	sign-release keygen                  # generate a fresh Ed25519 keypair
 //	sign-release sign <version> <tarball>  # sign a tarball; writes <tarball>.sig
+//	sign-release verify <version> <tarball> [sig-file]  # verify a tarball's signature
 //	sign-release publish <version> <tarball>  # sign + stage the release inputs
+//
+// verify checks <tarball>.sig (or the explicit file) against the committed
+// release public key (internal/selfupdate/release-key.pub) for the exact
+// version+tarball; exit 0 when valid. Used by hack/verify-release.sh for
+// staged release directories (task 46 Part B).
 //
 // The private key is read from the environment variable SCA_RELEASE_KEY
 // (a base64 raw-PKCS8 Ed25519 key) or from the file named by
@@ -26,6 +32,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/RestlessDev/simple-container-agent/internal/selfupdate"
 )
@@ -58,6 +65,16 @@ func main() {
 			os.Exit(2)
 		}
 		os.Exit(runSign(os.Args[2], os.Args[3]))
+	case "verify":
+		if len(os.Args) < 4 {
+			fmt.Fprint(os.Stderr, usage)
+			os.Exit(2)
+		}
+		sigFile := os.Args[2] + ".sig"
+		if len(os.Args) >= 5 {
+			sigFile = os.Args[4]
+		}
+		os.Exit(runVerify(os.Args[2], os.Args[3], sigFile))
 	default:
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(2)
@@ -131,6 +148,44 @@ func sha256File(path string) (string, error) {
 	}
 	h := sha256.Sum256(data)
 	return hex.EncodeToString(h[:]), nil
+}
+
+// runVerify exits 0 when sigFile is a valid release signature by the
+// committed release public key for (version, tarball sha256).
+func runVerify(version, tarball, sigFile string) int {
+	sum, err := sha256File(tarball)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "verify:", err)
+		return 1
+	}
+	sigRaw, err := os.ReadFile(sigFile)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "verify:", err)
+		return 1
+	}
+	sig := strings.TrimSpace(string(sigRaw))
+	keys := []ed25519.PublicKey{selfupdate.ReleasePublicKey(),
+		parseExtraKeys(filepath.Join(filepath.Dir(tarball), "..", "..", "internal", "selfupdate", "release-key.pub"))}
+	if err := selfupdate.VerifyReleaseSignature(keys, version, sum, sig); err != nil {
+		fmt.Fprintln(os.Stderr, "verify: signature INVALID:", err)
+		return 1
+	}
+	fmt.Printf("signature OK for %s (sha256=%s)\n", tarball, sum)
+	return 0
+}
+
+// parseExtraKeys returns the embedded key path's key plus the built-in one
+// (dedup is not needed: VerifyReleaseSignature tries each in turn).
+func parseExtraKeys(upath string) ed25519.PublicKey {
+	b, err := os.ReadFile(upath)
+	if err != nil {
+		return nil
+	}
+	raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(b)))
+	if err != nil {
+		return nil
+	}
+	return ed25519.PublicKey(raw)
 }
 
 func loadPrivateKey() (ed25519.PrivateKey, error) {

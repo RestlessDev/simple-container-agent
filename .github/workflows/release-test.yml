@@ -54,3 +54,16 @@ jobs:
           # both exist and that the sha256 line in sign.out matches.
           ls -la dist/releases/*/
           find dist/releases -name '*.tar.gz.sig' | grep -q . || exit 1
+      - name: Run the release verifier on the full artifact set
+        run: |
+          set -eux
+          # release.yml builds both arches in one job then writes
+          # SHA256SUMS; replicate that here, then run verify-release.sh as
+          # the release-test gate (checksum format + signature checks).
+          for a in amd64 arm64; do
+            ./hack/relwrap 9.9.9-test linux "$a"
+          done
+          ( cd dist/releases/9.9.9-test && sha256sum scagent_linux_*.tar.gz > SHA256SUMS )
+          ./hack/verify-release.sh dist/releases/9.9.9-test
+        env:
+          SCA_RELEASE_KEY: ${{ steps.key.outputs.secret }}

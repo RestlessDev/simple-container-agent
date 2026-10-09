@@ -49,10 +49,22 @@ export SCA_RELEASE_KEY="<base64 of the PKCS8 Ed25519 private key>"
 ```
 
 `relwrap` builds `/usr`-style binary for the given `version/os/arch`,
-packages `scagent-<version>-linux-<arch>.tar.gz`, signs it, and prints
+packages `scagent-<version>-linux-<arch>.tar.gz`, signs it (writing
+`<tarball>.sig`), publishes a byte-identical copy as
+`scagent_linux_<arch>.tar.gz` (the name `install.sh` downloads), and prints
 the exact `POST /v1/agent/upgrade` request body (version / url / sha256 /
 signature). With no `SCA_RELEASE_KEY` it still builds and packages but
 skips signing, so a maintainer can sign offline.
+
+## Verifying a staged release
+
+```sh
+./hack/verify-release.sh dist/releases/<version>
+```
+
+Checks that `SHA256SUMS` is present and `sha256sum -c` accepts it for every
+installer-named tarball, and that every versioned tarball's `.sig` verifies
+against the embedded release public key for exactly that version.
 
 ## GitHub Actions
 

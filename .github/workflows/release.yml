@@ -1,12 +1,18 @@
 name: release
 
 # Builds, packages, signs and publishes an agent release (guide §18.2).
-# Creates a GitHub Release tag like v0.2.0 containing the
-# scagent-<version>-linux-<arch>.tar.gz artifacts and their .sig files.
+# On a v* tag it produces, for amd64 and arm64:
+#   scagent-<version>-linux-<arch>.tar.gz (+ .sig)   versioned artifacts
+#   scagent_linux_<arch>.tar.gz                     names install.sh uses
+#   SHA256SUMS                                      covering every arch
+# pushes the ghcr.io/restlessdev/scagent-wg sidecar image, and creates a
+# GitHub Release with notes from the CHANGELOG.md section of the version.
 #
 # Prereqs: an SCA_RELEASE_KEY secret (the result of
 # `go run ./hack/sign-release keygen`). The public half must be committed
 # to internal/selfupdate/release-key.pub (see docs/releasing.md).
+# Publishing the container image needs the GITHUB_TOKEN (default) with
+# `packages: write`; scagent-wg's build uses `docker buildx`.
 
 on:
   push:
@@ -15,13 +21,11 @@ on:
 
 permissions:
   contents: write
+  packages: write
 
 jobs:
   release:
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        arch: [amd64, arm64]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -29,20 +33,53 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: Build, package and sign
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build, package and sign (all arches)
         run: |
           set -eux
           VERSION="${GITHUB_REF_NAME#v}"
-          ./hack/relwrap "${VERSION}" linux "${ARCH}"
+          for arch in amd64 arm64; do
+            ./hack/relwrap "${VERSION}" linux "${arch}"
+          done
+          # One authoritative checksums file over every arch's
+          # installer-named asset: "<hex>  <name>" (sha256sum -c format).
+          ( cd "dist/releases/${VERSION}" && sha256sum scagent_linux_*.tar.gz > SHA256SUMS )
         env:
-          ARCH: ${{ matrix.arch }}
           SCA_RELEASE_KEY: ${{ secrets.SCA_RELEASE_KEY }}
-      - name: Upload release assets
+      - name: Push the scagent-wg sidecar image
+        run: |
+          set -eux
+          VERSION="${GITHUB_REF_NAME#v}"
+          docker buildx build --platform linux/amd64,linux/arm64 \
+            -t "ghcr.io/restlessdev/scagent-wg:${GITHUB_REF_NAME}" \
+            -t "ghcr.io/restlessdev/scagent-wg:${VERSION}" \
+            -t "ghcr.io/restlessdev/scagent-wg:latest" \
+            --push ./images/scagent-wg
+      - name: Extract CHANGELOG section for release notes
+        id: notes
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          section="$(awk -v v="## ${VERSION}" 'BEGIN{s=0} /^## / {if (s && $0 != v) exit; if ($0 == v) s=1} s{print}' CHANGELOG.md)"
+          if [ -z "$section" ]; then
+            section="No CHANGELOG entry for v${VERSION} yet."
+          fi
+          echo "body<<EOF_BODY" >> "$GITHUB_OUTPUT"
+          printf '%s\n' "$section" >> "$GITHUB_OUTPUT"
+          echo "EOF_BODY" >> "$GITHUB_OUTPUT"
+      - name: Create the GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
           name: ${{ github.ref_name }}
-          body: 'Agent release ${{ github.ref_name }}'
+          body: ${{ steps.notes.outputs.body }}
           files: |
             dist/releases/*/*.tar.gz
             dist/releases/*/*.sig
+            dist/releases/*/SHA256SUMS
