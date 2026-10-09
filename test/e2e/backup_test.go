@@ -250,12 +250,12 @@ func TestE2E_BackupRestoreMigration(t *testing.T) {
 	}
 	recPub := recPriv.PublicKey().Bytes()
 	creds, _ := json.Marshal(backupCredentials{AccessKeyID: "e2e-access", SecretAccessKey: "e2e-very-secret"})
-	sealedCreds, err := seal.Seal(encPub, creds, seal.AADBackupTarget("e2e"), rand.Reader)
+	targetName := "e2e-s3"
+	sealedCreds, err := seal.Seal(encPub, creds, seal.AADBackupTarget(targetName), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ps := true
-	targetName := "e2e-s3"
 	if err := c.PutBackupTargets(context.Background(), apitypes.BackupTargetsRequest{
 		Targets: map[string]apitypes.BackupTarget{
 			targetName: {
@@ -275,7 +275,7 @@ func TestE2E_BackupRestoreMigration(t *testing.T) {
 	// recipient so it can unwrap the data key for the restore/verify.
 	op, err := c.CreateBackup(context.Background(), srcID, apitypes.BackupRequest{
 		Target: targetName, Consistency: "stop",
-		Recipients: []apitypes.Recipient{{KID: "e2e-client", Pub: string(recPub)}},
+		Recipients: []apitypes.Recipient{{KID: "e2e-client", Pub: base64.RawStdEncoding.EncodeToString(recPub)}},
 	})
 	if err != nil {
 		t.Fatalf("create backup: %v", err)

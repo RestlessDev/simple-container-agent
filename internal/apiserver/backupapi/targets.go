@@ -81,9 +81,7 @@ func (h *handlers) listTargets(w http.ResponseWriter, r *http.Request) {
 func toBackupRecipients(rs []apitypes.Recipient) []archive.Recipient {
 	out := make([]archive.Recipient, 0, len(rs))
 	for _, rr := range rs {
-		var pub [32]byte
-		copy(pub[:], rr.Pub)
-		out = append(out, archive.Recipient{KeyID: rr.KID, Pub: pub})
+		out = append(out, archive.Recipient{KeyID: rr.KID, Pub: decodeRecipientPub(rr.Pub)})
 	}
 	return out
 }

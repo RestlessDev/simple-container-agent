@@ -276,7 +276,21 @@ func pathID(r *http.Request) (string, error) {
 func toArchiveRecipients(rs []apitypes.Recipient) []archive.Recipient {
 	out := make([]archive.Recipient, 0, len(rs))
 	for _, rr := range rs {
-		out = append(out, archive.Recipient{KeyID: rr.KID})
+		pub := decodeRecipientPub(rr.Pub)
+		out = append(out, archive.Recipient{KeyID: rr.KID, Pub: pub})
 	}
 	return out
+}
+
+// decodeRecipientPub decodes the base64 recipient public key
+// (API-CONTRACT: "list of base64 strings" for backup recipients).
+// A zero pub is deliberately kept: HPKE wrap then fails loudly instead
+// of silently producing an undecryptable manifest.
+func decodeRecipientPub(s string) (pub [32]byte) {
+	b, err := base64.RawStdEncoding.DecodeString(s)
+	if err != nil || len(b) != len(pub) {
+		return pub
+	}
+	copy(pub[:], b)
+	return pub
 }
