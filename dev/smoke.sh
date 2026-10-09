@@ -57,14 +57,14 @@ if [ "$LEVEL" -ge 2 ]; then
     mkdir -p "$STATE_DIR/fakecp"
     HOST_IP="$("$VMT" ssh "ip -4 route show default | awk '{print \$3; exit}'")"
     "$STATE_DIR/bin/host-fakecp" serve --data-dir "$STATE_DIR/fakecp" --listen "0.0.0.0:${FAKECP_PORT:-9443}" \
-       --admin-listen "127.0.0.1:${FAKECP_ADMIN_PORT:-9444}" --public-url "https://$HOST_IP:${FAKECP_PORT:-9443}" --allow-public >"$STATE_DIR/fakecp-smoke.log" 2>&1 &
+       --admin-listen "127.0.0.1:${FAKECP_ADMIN_PORT:-9444}" --public-url "https://$HOST_IP:${FAKECP_PORT:-9443}" --api-sources "${SCA_API_SOURCES:-192.168.122.0/24}" --allow-public >"$STATE_DIR/fakecp-smoke.log" 2>&1 &
     CP_PID=$!; trap 'kill $CP_PID 2>/dev/null || true' EXIT
     for _ in $(seq 1 20); do curl -fsS "$ADMIN/admin/agents" >/dev/null 2>&1 && break; sleep 1; done
     CODE="$(curl -fsS -X POST "$ADMIN/admin/codes" | sed -n 's/.*"code" *: *"\(sca1\.[^"]*\)".*/\1/p')"
     if [ -z "$CODE" ]; then bad "obtain sca1. setup code from fakecp (POST /admin/codes -> {\"code\":...})"; else
       check "agent registers with fakecp" vm "sudo env SCA_SETUP_CODE='$CODE' /usr/local/bin/scagent register --allow-insecure-cp && sudo systemctl restart scagent"
       check "agent appears in fakecp"     bash -c "for i in \$(seq 1 30); do curl -fsS $ADMIN/admin/agents | grep -q agent_id && exit 0; sleep 1; done; exit 1"
-      check "heartbeat received"          bash -c "for i in \$(seq 1 60); do curl -fsS $ADMIN/admin/agents | grep -q last_heartbeat && exit 0; sleep 1; done; exit 1"
+      check "heartbeat received"          bash -c "for i in \$(seq 1 60); do curl -fsS $ADMIN/admin/agents | grep -q '\"last_seen\": *\"2' && exit 0; sleep 1; done; exit 1"
       check "nft table inet scagent exists" vm 'sudo nft list table inet scagent >/dev/null'
       KEYDIR="$STATE_DIR/fakecp/client"
       VMIP="$("$VMT" ip)"
