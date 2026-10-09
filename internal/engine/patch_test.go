@@ -217,6 +217,7 @@ func TestPatch_BackupScheduleChange(t *testing.T) {
 
 func TestPatch_VolumeQuotaResizeUnsupportedBackend(t *testing.T) {
 	env := newTestEngine(t)
+	env.quota.unsupported = true
 	createAndWait(t, env, envReq("app-1", true, "prod"))
 	op := patchOp(t, env, "app-1", apitypes.DeploymentPatch{
 		Volumes: raw(`{"pgdata":{"quota_bytes": 2147483648}}`),
@@ -239,16 +240,23 @@ func TestPatch_VolumeQuotaResizeUnsupportedBackend(t *testing.T) {
 }
 
 func TestPatch_VolumeQuotaResize(t *testing.T) {
-	// The quota backend (task 27) does not support resize yet, so the
-	// resize is refused with invalid_request (guide §11.5).
+	// The XFS backend resizes in place: the patch succeeds and the
+	// volume's own project gets the new limit.
 	env := newTestEngine(t)
 	createAndWait(t, env, envReq("app-1", true, "prod"))
+	before := len(env.quota.calls)
 	op := patchOp(t, env, "app-1", apitypes.DeploymentPatch{
 		Volumes: raw(`{"pgdata":{"quota_bytes": 2147483648}}`),
 	})
-	ed := opError(t, op)
-	if ed.Code != apierr.InvalidRequest {
-		t.Fatalf("error code = %s, want invalid_request", ed.Code)
+	if op.State != apitypes.OpSucceeded {
+		t.Fatalf("op state = %s, want succeeded (error %s)", op.State, op.ErrorJSON)
+	}
+	calls := env.quota.calls[before:]
+	if len(calls) != 1 || calls[0] != "volume:pgdata" {
+		t.Fatalf("quota calls = %v, want [volume:pgdata]", calls)
+	}
+	if q := storedSpec(t, env, "app-1").Volumes["pgdata"].QuotaBytes; q == nil || *q != 2147483648 {
+		t.Fatalf("stored quota = %v", q)
 	}
 }
 

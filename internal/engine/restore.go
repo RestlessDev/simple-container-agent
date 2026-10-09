@@ -438,7 +438,7 @@ func (e *Engine) VolumeMounts(ctx context.Context, depID string) (map[string]str
 		if v.Labels == nil || v.Labels[managedLabel] != "true" || v.Labels[deploymentLabel] != depID {
 			continue
 		}
-		out[volumeBaseName(v.Name)] = v.Mountpoint
+		out[volumeBaseName(depID, v.Name)] = v.Mountpoint
 	}
 	return out, nil
 }

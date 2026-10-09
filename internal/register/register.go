@@ -188,7 +188,7 @@ func (r *Registrar) buildRequest(in Input, hostIDs identity.HostIDs, facts apity
 	return apitypes.RegisterRequest{
 		Token: in.Token.Reveal(),
 		Agent: apitypes.RegisterAgent{
-			Version:         version.Version,
+			Version:         version.Short(),
 			APIVersions:     []string{"v1"},
 			MachineID:       hostIDs.MachineID,
 			CloudInstanceID: hostIDs.InstanceID,

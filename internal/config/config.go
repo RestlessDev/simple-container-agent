@@ -12,10 +12,11 @@ import (
 func Default() Config {
 	return Config{
 		Agent: AgentConfig{
-			Listen:    "",
-			APIPort:   8443,
-			DataDir:   "/var/lib/scagent",
-			ConfigDir: "/etc/scagent",
+			Listen:     "",
+			APIPort:    8443,
+			DataDir:    "/var/lib/scagent",
+			RuntimeDir: "/run/scagent",
+			ConfigDir:  "/etc/scagent",
 		},
 		Podman: PodmanConfig{
 			Socket: "/run/podman/podman.sock",

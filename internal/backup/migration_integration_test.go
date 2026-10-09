@@ -141,7 +141,7 @@ func (migQuota) Apply(context.Context, string, []string, int64) error {
 func (migQuota) EnsureLayerQuota(context.Context, string, string, int64) error {
 	return nil
 }
-func (migQuota) EnsureVolumeQuota(context.Context, string, string, int64) error {
+func (migQuota) EnsureVolumeQuota(context.Context, string, string, string, int64) error {
 	return nil
 }
 func (migQuota) Usage(context.Context, string) (int64, error) { return 0, nil }

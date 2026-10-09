@@ -82,7 +82,7 @@ func NewProduction(cfg config.Config, log *slog.Logger) (*App, error) {
 	pod := podmanhttp.New(podmanhttp.Config{Socket: cfg.Podman.Socket})
 
 	// At-rest box and sealer.
-	boxKey, err := atrest.LoadOrCreateKey(filepath.Join(cfg.Agent.DataDir, "atrest.key"), rnd)
+	boxKey, err := atrest.LoadOrCreateKey(atRestKeyPath(cfg, log), rnd)
 	if err != nil {
 		_ = st.Close()
 		return nil, fmt.Errorf("app: at-rest key: %w", err)
@@ -242,13 +242,16 @@ func NewProduction(cfg config.Config, log *slog.Logger) (*App, error) {
 		Interval:  func() time.Duration { return hbInterval },
 		ETagStore: register.NewKVETagStore(st),
 	}
-	heart := &register.Heartbeater{
+	var heart *register.Heartbeater
+	health := healthSource{st: st, pod: pod, wg: wgMgr, fleet: fleetMgr, ledger: ledger, clk: clk,
+		skew: func() time.Duration { return heart.ClockSkew() }}
+	heart = &register.Heartbeater{
 		HTTP:     client,
 		Signer:   signer,
 		Store:    reg,
 		Clock:    clk,
 		Log:      log,
-		State:    heartbeatState(st, ledger, wgMgr, fleetMgr),
+		State:    heartbeatState(st, ledger, wgMgr, fleetMgr, health, clk),
 		Interval: func() time.Duration { return hbInterval },
 		OnNewGen: func(ctx context.Context) { _ = puller.PullNow(ctx) },
 	}
@@ -277,7 +280,7 @@ func NewProduction(cfg config.Config, log *slog.Logger) (*App, error) {
 		Keys:    keys,
 		Logger:  log,
 		Clock:   clk,
-		Version: version.String(),
+		Version: version.Short(),
 		Rnd:     rnd,
 		Nonces:  sign.NewNonceCache(clk, sign.DefaultWindow, 4096),
 		Idem:    st,
@@ -288,7 +291,7 @@ func NewProduction(cfg config.Config, log *slog.Logger) (*App, error) {
 		st: st, ident: ident, reg: reg, pod: pod, eng: eng, rec: rec,
 		ledger: ledger, wg: wgMgr, bus: bus, sender: sender, fleet: fleetMgr,
 		hostStore: hostStore, contStore: contStore, contHub: contHub,
-		hostCol: hostCol, contCol: contCol, pusher: pusher, hi: hi,
+		hostCol: hostCol, contCol: contCol, pusher: pusher, hi: hi, health: health,
 		cfg: cfg, clk: clk, log: log, ops: opsSvc, keys: keys, fw: fw,
 		upgrader: upgrader,
 	})
@@ -320,12 +323,14 @@ func NewProduction(cfg config.Config, log *slog.Logger) (*App, error) {
 		ConfigPull:  puller,
 		MetricsPush: pusher,
 		Backups:     backupSchedule,
-		DiskWatch:   &diskWatcher{ledger: ledger, probe: hi, pruner: pod, st: st, clk: clk, log: log},
-		Server:      srv,
-		Level:       level,
-		DirectMode:  cfg.Wireguard.AllowDirect,
-		Runner:      &sys.ExecRunner{},
-		Disk:        hi,
+		DiskWatch: &diskWatcher{ledger: ledger, probe: hi, pruner: pod, st: st, clk: clk, log: log,
+			stopLargest: cfg.Disk.PressurePolicy == "stop_largest", stopper: eng,
+			sizer: deploymentSizer(quotaMgr, eng), quotas: quotaReporter(quotaMgr)},
+		Server:     srv,
+		Level:      level,
+		DirectMode: cfg.Wireguard.AllowDirect,
+		Runner:     &sys.ExecRunner{},
+		Disk:       hi,
 		// The restarted process completes a journaled agent.upgrade
 		// operation once its healthy-start steps have run (task 46).
 		RecoverUpgrade: func(ctx context.Context) error {
@@ -373,6 +378,7 @@ type registerDeps struct {
 	contCol   *container.Collector
 	pusher    *push.Pusher
 	hi        *hostInfo
+	health    healthSource
 	cfg       config.Config
 	clk       sys.Clock
 	log       *slog.Logger
@@ -393,14 +399,14 @@ func registerRoutes(s *apiserver.Server, d registerDeps) *backup.Schedule {
 		Identity:     identityInfo{ident: d.ident, reg: d.reg, hi: d.hi, fleet: d.fleet},
 		Capacity:     capacitySource{ledger: d.ledger},
 		WG:           wgStatus{wg: d.wg, direct: d.cfg.Wireguard.AllowDirect},
-		Health:       healthSource{st: d.st, pod: d.pod, wg: d.wg, fleet: d.fleet, ledger: d.ledger, clk: d.clk},
+		Health:       d.health,
 		Logs:         agentLogs{path: filepath.Join(d.cfg.Agent.DataDir, "agent.log")},
 		Rotator:      keyRotator{ident: d.ident, clk: d.clk},
-		Decommission: &Decommissioner{Store: d.st, Engine: d.eng, Podman: d.pod, Firewall: d.fw, WG: d.wg, Identity: d.ident, Reg: d.reg, Ops: d.ops, DataDir: d.cfg.Agent.DataDir, Log: d.log},
+		Decommission: &Decommissioner{Store: d.st, Engine: d.eng, Podman: d.pod, Firewall: d.fw, WG: d.wg, Identity: d.ident, Reg: d.reg, Ops: d.ops, DataDir: d.cfg.Agent.DataDir, RuntimeDir: d.cfg.Agent.RuntimeDir, Log: d.log},
 		Upgrader:     d.upgrader,
 		Features:     featureSource{cfg: d.cfg},
 		Clock:        d.clk,
-		Version:      version.String(),
+		Version:      version.Short(),
 		Log:          d.log,
 	})
 	deployments.Register(s, deployments.Deps{
@@ -570,11 +576,7 @@ func (i identityInfo) AppliedGeneration() int64 {
 }
 
 func (i identityInfo) StartedAt() time.Time {
-	rec, ok, err := i.reg.Get(context.Background())
-	if err != nil || !ok {
-		return time.Time{}
-	}
-	return rec.RegisteredAt
+	return processStart
 }
 
 // capacitySource implements agentapi.CapacitySource.
@@ -605,7 +607,12 @@ type healthSource struct {
 	fleet  *fleet.Manager
 	ledger *capacity.Ledger
 	clk    sys.Clock
+	skew   func() time.Duration // agent-minus-CP offset from heartbeats
 }
+
+// maxHealthySkew is half the signed-request window (guide §7.2: 60 s):
+// beyond it, requests from a CP whose clock drifts further will fail.
+const maxHealthySkew = 30 * time.Second
 
 func (h healthSource) Health(ctx context.Context) apitypes.Health {
 	checks := map[string]apitypes.HealthCheck{}
@@ -640,6 +647,22 @@ func (h healthSource) Health(ctx context.Context) apitypes.Health {
 		status = "degraded"
 	} else if err == nil {
 		checks["disk"] = apitypes.HealthCheck{OK: true}
+	}
+
+	if min := h.fleet.MinAgentVersion(ctx); min != "" && version.Below(min) {
+		reasons = append(reasons, fmt.Sprintf("agent version %s is below the fleet minimum %s; upgrade it", version.Version, min))
+		if status == "ok" {
+			status = "degraded"
+		}
+	}
+
+	if h.skew != nil {
+		if sk := h.skew(); sk > maxHealthySkew || sk < -maxHealthySkew {
+			reasons = append(reasons, fmt.Sprintf("clock skew against the control plane: %s", sk.Round(time.Second)))
+			if status == "ok" {
+				status = "degraded"
+			}
+		}
 	}
 
 	return apitypes.Health{Status: status, Checks: checks, DegradedReasons: reasons}
@@ -738,15 +761,29 @@ func (s diskLimitSource) DiskLimit(ctx context.Context, depID string) (int64, er
 }
 
 // heartbeatState builds the Heartbeater.State function (task 36).
-func heartbeatState(st *state.Store, ledger *capacity.Ledger, wg *wireguard.Manager, fleet *fleet.Manager) func() register.HeartbeatState {
+func heartbeatState(st *state.Store, ledger *capacity.Ledger, wg *wireguard.Manager, fleet *fleet.Manager,
+	health healthSource, clk sys.Clock) func() register.HeartbeatState {
 	return func() register.HeartbeatState {
 		ctx := context.Background()
 		gen, _ := fleet.Store.Generation(ctx)
 		deps, _ := st.ListDeployments(ctx, state.DeploymentFilter{})
+		running := 0
+		for _, d := range deps {
+			if d.State == apitypes.StateRunning {
+				running++
+			}
+		}
+		h := health.Health(ctx)
 		hs := register.HeartbeatState{
-			Version:           version.String(),
+			Version:           version.Short(),
+			UptimeS:           int64(clk.Now().Sub(processStart).Seconds()),
 			AppliedGeneration: gen,
-			Deployments:       apitypes.HeartbeatDeployments{Total: len(deps)},
+			Deployments:       apitypes.HeartbeatDeployments{Total: len(deps), Running: running},
+			Health:            h.Status,
+			DegradedReasons:   h.DegradedReasons,
+		}
+		if hs.DegradedReasons == nil {
+			hs.DegradedReasons = []string{}
 		}
 		if snap, err := ledger.Snapshot(ctx); err == nil {
 			hs.Capacity = apitypes.HeartbeatCapacity{
@@ -765,6 +802,9 @@ func heartbeatState(st *state.Store, ledger *capacity.Ledger, wg *wireguard.Mana
 		return hs
 	}
 }
+
+// processStart is when this agent process started (uptime_s).
+var processStart = time.Now()
 
 // lastHandshake returns the most recent handshake across the peers.
 func lastHandshake(st wireguard.Status) time.Time {
@@ -925,4 +965,21 @@ func hostLatest(c *host.Collector) func() (apitypes.HostSample, bool) {
 		s := c.Latest()
 		return s, !s.Time.IsZero()
 	}
+}
+
+// atRestKeyPath picks where the at-rest data key lives. By default it is
+// persisted under the data dir so redeploy, recreate and scheduled
+// backups work after a reboot. With features.persist_secrets: false it
+// lives in the runtime dir (tmpfs, kept across agent restarts by
+// RuntimeDirectoryPreserve, gone after a reboot), and a persisted key
+// from an earlier setting is removed.
+func atRestKeyPath(cfg config.Config, log *slog.Logger) string {
+	persisted := filepath.Join(cfg.Agent.DataDir, "atrest.key")
+	if cfg.Features.PersistSecrets || cfg.Agent.RuntimeDir == "" {
+		return persisted
+	}
+	if err := os.Remove(persisted); err == nil {
+		log.Warn("persist_secrets is false: removed the persisted at-rest key; stored secrets must be re-sent")
+	}
+	return filepath.Join(cfg.Agent.RuntimeDir, "atrest.key")
 }

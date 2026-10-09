@@ -22,8 +22,12 @@ type Manager interface {
 	// The XFS backend does not enforce layer quotas (documented
 	// limitation) and logs a warning once.
 	EnsureLayerQuota(ctx context.Context, projectKey, service string, bytes int64) error
-	// EnsureVolumeQuota sets the quota of one named volume.
-	EnsureVolumeQuota(ctx context.Context, projectKey, volume string, bytes int64) error
+	// EnsureVolumeQuota limits one volume directory (the volume's
+	// mountpoint as Podman reports it). Directories of one deployment
+	// that pass the same key share one project and one limit: the engine
+	// uses "volume:<name>" for a volume with its own quota_bytes and
+	// "stack" for the rest (the stack's disk_quota_bytes).
+	EnsureVolumeQuota(ctx context.Context, depID, key, dir string, bytes int64) error
 	// Usage reports the bytes currently used by a deployment's
 	// quota'd directories.
 	Usage(ctx context.Context, projectKey string) (int64, error)

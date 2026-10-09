@@ -220,7 +220,7 @@ func (e *Engine) stepSecrets(ctx context.Context, r *run) error {
 	}
 	r.plan = plan
 	for _, sec := range plan.Secrets {
-		value := r.envSecretPlain[secretBaseName(sec.Name)]
+		value := r.envSecretPlain[secretBaseName(r.depID, sec.Name)]
 		if err := e.deps.Podman.CreateSecret(ctx, sec.Name, []byte(value)); err != nil {
 			return err
 		}
@@ -263,7 +263,7 @@ func (e *Engine) stepVolumes(ctx context.Context, r *run) error {
 		// Give the backing dir to the deployment's userns base so the
 		// container's root can write into the volume (A1, task 22).
 		if err := chownVolumeData(info.Mountpoint, r.idMap.HostBase); err != nil {
-			return fmt.Errorf("chown volume %s to %d: %w", volumeBaseName(v.Name), r.idMap.HostBase, err)
+			return fmt.Errorf("chown volume %s to %d: %w", volumeBaseName(r.depID, v.Name), r.idMap.HostBase, err)
 		}
 	}
 	return nil
@@ -278,9 +278,39 @@ func (e *Engine) stepQuota(ctx context.Context, r *run) error {
 			}
 		}
 	}
+	return e.applyVolumeQuotas(ctx, r)
+}
+
+// applyVolumeQuotas limits the deployment's volume directories, at the
+// mountpoints Podman reports: a volume with volumes.<name>.quota_bytes
+// gets its own limit; the others share resources.disk_quota_bytes.
+// Idempotent, so update re-runs it to resize.
+func (e *Engine) applyVolumeQuotas(ctx context.Context, r *run) error {
+	stack := int64(0)
+	if r.req.Resources != nil && r.req.Resources.DiskQuotaBytes != nil {
+		stack = *r.req.Resources.DiskQuotaBytes
+	}
+	if stack <= 0 && len(r.req.Volumes) == 0 {
+		return nil
+	}
+	mounts, err := e.VolumeMounts(ctx, r.depID)
+	if err != nil {
+		return err
+	}
 	for _, v := range r.plan.Volumes {
-		if q, ok := volumeQuota(r.req, volumeBaseName(v.Name)); ok {
-			if err := e.deps.Quota.EnsureVolumeQuota(ctx, r.depID, volumeBaseName(v.Name), q); err != nil {
+		name := volumeBaseName(r.depID, v.Name)
+		dir, ok := mounts[name]
+		if !ok || dir == "" {
+			continue
+		}
+		if q, ok := volumeQuota(r.req, name); ok {
+			if err := e.deps.Quota.EnsureVolumeQuota(ctx, r.depID, "volume:"+name, dir, q); err != nil {
+				return err
+			}
+			continue
+		}
+		if stack > 0 {
+			if err := e.deps.Quota.EnsureVolumeQuota(ctx, r.depID, "stack", dir, stack); err != nil {
 				return err
 			}
 		}
@@ -787,19 +817,16 @@ func volumeQuota(req apitypes.DeploymentRequest, volume string) (int64, bool) {
 }
 
 // secretBaseName strips the scagent-<dep>- prefix from a secret name.
-func secretBaseName(name string) string {
-	if i := strings.LastIndex(name, "-"); i >= 0 {
-		return name[i+1:]
-	}
-	return name
+// Names may contain '-' (db-password), so the prefix is removed rather
+// than splitting at the last '-'.
+func secretBaseName(depID, name string) string {
+	return strings.TrimPrefix(name, "scagent-"+depID+"-")
 }
 
-// volumeBaseName strips the scagent-<dep>- prefix from a volume name.
-func volumeBaseName(name string) string {
-	if i := strings.LastIndex(name, "-"); i >= 0 {
-		return name[i+1:]
-	}
-	return name
+// volumeBaseName strips the scagent-<dep>- prefix from a volume name
+// (pg-data stays pg-data).
+func volumeBaseName(depID, name string) string {
+	return strings.TrimPrefix(name, "scagent-"+depID+"-")
 }
 
 // sortedServiceNames returns the project's service names sorted.

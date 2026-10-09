@@ -282,3 +282,17 @@ func TestPushAndPullConverge(t *testing.T) {
 		t.Fatalf("pull gen 6 again: gen=%d changed=%v err=%v, want idempotent no-op", gen, changed, err)
 	}
 }
+
+func TestMinAgentVersion_FromAppliedBundle(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+	if v := env.m.MinAgentVersion(ctx); v != "" {
+		t.Fatalf("before apply = %q, want empty", v)
+	}
+	if _, _, err := env.m.Apply(ctx, env.bundle(map[string]any{"min_agent_version": "0.2.0"}), "push"); err != nil {
+		t.Fatal(err)
+	}
+	if v := env.m.MinAgentVersion(ctx); v != "0.2.0" {
+		t.Fatalf("min_agent_version = %q, want 0.2.0", v)
+	}
+}

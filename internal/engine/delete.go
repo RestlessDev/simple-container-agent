@@ -139,7 +139,7 @@ func (e *Engine) removeStack(ctx context.Context, r *run, opts DeleteOptions) er
 	var kept []string
 	for _, v := range r.plan.Volumes {
 		if !opts.PurgeVolumes {
-			kept = append(kept, volumeBaseName(v.Name))
+			kept = append(kept, volumeBaseName(r.depID, v.Name))
 			continue
 		}
 		if err := e.deps.Podman.RemoveVolume(ctx, v.Name, true); err != nil {

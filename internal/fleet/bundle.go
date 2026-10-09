@@ -4,6 +4,7 @@ package fleet
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"net/netip"
 	"time"
@@ -108,6 +109,22 @@ func (m *Manager) Generation(ctx context.Context) int64 {
 		return 0
 	}
 	return n
+}
+
+// MinAgentVersion returns the applied bundle's min_agent_version ("" when
+// none is applied or the field is empty).
+func (m *Manager) MinAgentVersion(ctx context.Context) string {
+	raw, ok, err := m.Store.Bundle(ctx)
+	if err != nil || !ok {
+		return ""
+	}
+	var b struct {
+		MinAgentVersion string `json:"min_agent_version"`
+	}
+	if json.Unmarshal(raw, &b) != nil {
+		return ""
+	}
+	return b.MinAgentVersion
 }
 
 // assignedOverlay returns the overlay CIDR the agent was assigned at

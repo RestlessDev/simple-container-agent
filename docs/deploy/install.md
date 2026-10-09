@@ -47,8 +47,13 @@ In order, each step is a function in `install/lib.sh`:
    cannot be provided, the agent starts with `disk_quota=false` and rejects
    deployments that request disk limits.
 4. **Podman config** — `/etc/containers/containers.conf.d/scagent.conf`
-   (netavark backend, dedicated `10.89.0.0/16` subnet pool) and
-   `storage.conf.d` (graph root `/var/lib/scagent/containers`); provisions
+   (netavark backend, dedicated `10.89.0.0/16` subnet pool) and the whole
+   `/etc/containers/storage.conf` (graph root `/var/lib/scagent/containers`,
+   so volumes sit on the quota filesystem; Podman 4.9 ignores
+   `storage.conf.d`). An existing `storage.conf` is kept as
+   `storage.conf.scagent-orig` and put back by `uninstall.sh`. Install on a
+   fresh VM: containers created under the old graph root are not migrated.
+   Provisions
    the `containers` subordinate UID/GID range for user namespaces; enables
    `podman.socket`.
 5. **Kernel/sysctl** — `net.ipv4.ip_forward=1`, loads and persists the

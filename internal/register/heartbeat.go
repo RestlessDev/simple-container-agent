@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/RestlessDev/simple-container-agent/internal/sys"
@@ -47,6 +48,30 @@ type Heartbeater struct {
 	State    func() HeartbeatState
 	Interval func() time.Duration      // current interval (from fleet config)
 	OnNewGen func(ctx context.Context) // called when latest_generation > applied
+
+	skewMS atomic.Int64 // last measured agent-minus-CP clock offset
+}
+
+// ClockSkew returns the last measured offset of the agent's clock from
+// the CP's (positive: the agent is ahead), from the CP's Date header.
+func (h *Heartbeater) ClockSkew() time.Duration {
+	return time.Duration(h.skewMS.Load()) * time.Millisecond
+}
+
+// measureSkew estimates agent-minus-CP clock offset from a response's
+// Date header. Date has one-second resolution, so the CP's time is taken
+// as Date + 500 ms and compared with the midpoint of the round trip;
+// the result is accurate to about ±500 ms plus half the round trip.
+func measureSkew(sent, received time.Time, date string) (int64, bool) {
+	if date == "" {
+		return 0, false
+	}
+	t, err := http.ParseTime(date)
+	if err != nil {
+		return 0, false
+	}
+	mid := sent.Add(received.Sub(sent) / 2)
+	return mid.Sub(t.Add(500 * time.Millisecond)).Milliseconds(), true
 }
 
 // Run sends heartbeats every interval until ctx is cancelled.
@@ -86,7 +111,7 @@ func (h *Heartbeater) Beat(ctx context.Context) error {
 		Version:           st.Version,
 		UptimeS:           st.UptimeS,
 		AppliedGeneration: st.AppliedGeneration,
-		ClockSkewMS:       0,
+		ClockSkewMS:       h.skewMS.Load(),
 		Deployments:       st.Deployments,
 		Capacity:          st.Capacity,
 		Tunnel:            apitypes.HeartbeatTunnel{LastHandshake: st.LastHandshake},
@@ -105,9 +130,13 @@ func (h *Heartbeater) Beat(ctx context.Context) error {
 	if err := h.Signer.Sign(req, body); err != nil {
 		return err
 	}
+	sent := h.Clock.Now()
 	resp, err := h.HTTP.Do(req)
 	if err != nil {
 		return err
+	}
+	if ms, ok := measureSkew(sent, h.Clock.Now(), resp.Header.Get("Date")); ok {
+		h.skewMS.Store(ms)
 	}
 	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	_ = resp.Body.Close()

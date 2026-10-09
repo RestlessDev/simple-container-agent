@@ -23,6 +23,12 @@ ProtectKernelModules=yes
 ProtectKernelTunables=yes
 ProtectControlGroups=yes
 ProtectSystem=strict
+# /run/scagent (tmpfs) holds what must not outlive a reboot, e.g. the
+# at-rest key when features.persist_secrets is false; it is kept across
+# agent restarts and upgrades.
+RuntimeDirectory=scagent
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
 ReadWritePaths=/var/lib/scagent /var/log/scagent /etc/scagent /run/podman /var/lib/containers/storage/volumes
 CapabilityBoundingSet=CAP_NET_ADMIN CAP_SYS_ADMIN CAP_NET_RAW CAP_DAC_OVERRIDE CAP_CHOWN CAP_FOWNER CAP_SETGID CAP_SETUID CAP_MKNOD CAP_SYS_CHROOT CAP_SYS_PTRACE
 AmbientCapabilities=CAP_NET_ADMIN CAP_SYS_ADMIN CAP_NET_RAW

@@ -259,12 +259,10 @@ func (r *Reconciler) Pass(ctx context.Context) (PassReport, error) {
 	actions := decide(desired, observed, now, &r.hist)
 	report := r.execute(ctx, desired, observed, actions, now, &r.hist)
 
-	// Re-apply firewall and quotas every pass: both are idempotent and
-	// cheap when nothing changed.
+	// Re-apply the firewall every pass: idempotent and cheap when nothing
+	// changed. (Volume quotas live on the directories' XFS project ids and
+	// survive restarts; the engine sets them on create, update and restore.)
 	if err := r.deps.Firewall.Apply(ctx); err != nil {
-		report.Errors = append(report.Errors, err)
-	}
-	if err := r.reapplyQuotas(ctx, desired, observed); err != nil {
 		report.Errors = append(report.Errors, err)
 	}
 	if err := r.persistObserved(ctx, desired, observed); err != nil {
@@ -428,26 +426,6 @@ func (r *Reconciler) removeOrphan(ctx context.Context, a Action) error {
 		return r.deps.Podman.RemoveVolume(ctx, a.Resource, true)
 	case "secret":
 		return r.deps.Podman.RemoveSecret(ctx, a.Resource)
-	}
-	return nil
-}
-
-// reapplyQuotas re-applies the per-volume quotas of deployments that
-// have them (idempotent; the XFS backend is the enforcement point).
-func (r *Reconciler) reapplyQuotas(ctx context.Context, desired DesiredState, observed Observed) error {
-	for _, d := range desired.Deployments {
-		vols, err := r.deps.Store.ListVolumes(ctx, d.ID)
-		if err != nil {
-			return err
-		}
-		for _, v := range vols {
-			if v.QuotaBytes <= 0 {
-				continue
-			}
-			if err := r.deps.Quota.EnsureVolumeQuota(ctx, d.ID, v.Name, v.QuotaBytes); err != nil {
-				return err
-			}
-		}
 	}
 	return nil
 }

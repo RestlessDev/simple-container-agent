@@ -175,6 +175,9 @@ type AgentConfig struct {
 	APIPort   int    `yaml:"api_port"`
 	DataDir   string `yaml:"data_dir"`
 	ConfigDir string `yaml:"config_dir"`
+	// RuntimeDir holds state that must not survive a reboot (tmpfs); the
+	// at-rest data key lives here when features.persist_secrets is false.
+	RuntimeDir string `yaml:"runtime_dir"`
 }
 
 // PodmanConfig is the podman section.

@@ -425,16 +425,29 @@ sca_fstab_add() {
 
 # --- podman config -----------------------------------------------------
 
-# sca_configure_podman writes the containers.conf and storage.conf
-# fragments, provisions subordinate UID/GID ranges for the container
+# sca_configure_podman writes the containers.conf fragment and the full
+# storage.conf, provisions subordinate UID/GID ranges for the container
 # user (needed for user-namespace idmapped volume mounts), and enables
 # podman.socket.
+#
+# storage.conf is written whole, not as a storage.conf.d drop-in: Podman
+# 4.9 (Ubuntu 24.04, Debian 12) does not read storage.conf.d, and the
+# graph root must be under /var/lib/scagent so volumes land on the XFS
+# project-quota filesystem. An existing storage.conf that is not ours is
+# kept as storage.conf.scagent-orig (uninstall puts it back).
 sca_configure_podman() {
-	mkdir -p "${sca_root:-}/etc/containers/containers.conf.d" "${sca_root:-}/etc/containers/storage.conf.d"
+	mkdir -p "${sca_root:-}/etc/containers/containers.conf.d"
 	sca_render "${sca_root:-}/etc/containers/containers.conf.d/scagent.conf" \
 		"$sca_etc_dir/containers.conf.tmpl"
-	sca_render "${sca_root:-}/etc/containers/storage.conf.d/scagent.conf" \
-		"$sca_etc_dir/storage.conf.tmpl"
+	sca_storage=${sca_root:-}/etc/containers/storage.conf
+	if [ -f "$sca_storage" ] && ! grep -q '^# simple-container-agent storage configuration' "$sca_storage" \
+		&& [ ! -f "$sca_storage.scagent-orig" ]; then
+		cp -p "$sca_storage" "$sca_storage.scagent-orig"
+	fi
+	sca_render "$sca_storage" "$sca_etc_dir/storage.conf.tmpl"
+	# Drop-in written by earlier installers (ignored by Podman 4.9).
+	rm -f "${sca_root:-}/etc/containers/storage.conf.d/scagent.conf"
+	mkdir -p "${sca_root:-}/var/lib/scagent/containers"
 	sca_provision_subid
 	sca_run systemctl enable --now podman.socket
 }

@@ -34,7 +34,9 @@ type Decommissioner struct {
 	Reg      *register.IdentityStore
 	Ops      *ops.Service
 	DataDir  string
-	Log      *slog.Logger
+	// RuntimeDir holds the at-rest key when persist_secrets is false.
+	RuntimeDir string
+	Log        *slog.Logger
 }
 
 // DecommissionEngine deletes deployments (the engine satisfies it).
@@ -161,6 +163,11 @@ func (d *Decommissioner) wipeKeys() error {
 	}
 	if err := os.Remove(filepath.Join(d.DataDir, "atrest.key")); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("decommission: wipe at-rest key: %w", err)
+	}
+	if d.RuntimeDir != "" {
+		if err := os.Remove(filepath.Join(d.RuntimeDir, "atrest.key")); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("decommission: wipe at-rest key: %w", err)
+		}
 	}
 	return nil
 }

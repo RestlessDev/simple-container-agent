@@ -41,7 +41,7 @@ func (n *Noop) EnsureLayerQuota(context.Context, string, string, int64) error {
 }
 
 // EnsureVolumeQuota implements Manager.
-func (n *Noop) EnsureVolumeQuota(context.Context, string, string, int64) error {
+func (n *Noop) EnsureVolumeQuota(context.Context, string, string, string, int64) error {
 	n.warn()
 	return nil
 }

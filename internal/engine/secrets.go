@@ -3,8 +3,10 @@
 package engine
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 
 	"github.com/RestlessDev/simple-container-agent/internal/apierr"
 	"github.com/RestlessDev/simple-container-agent/internal/crypto/seal"
@@ -101,13 +103,38 @@ func (e *Engine) decryptAtRest(sv apitypes.SealedValue) (apitypes.SealedValue, e
 	}
 	plain, err := e.deps.AtRest.Decrypt(blob, []byte(atRestAAD))
 	if err != nil {
-		return apitypes.SealedValue{}, err
+		// With features.persist_secrets: false the data key lives in
+		// /run and is gone after a reboot; the CP must re-send.
+		return apitypes.SealedValue{}, errSecretsNotHeld()
 	}
 	var out apitypes.SealedValue
 	if err := json.Unmarshal(plain, &out); err != nil {
 		return apitypes.SealedValue{}, err
 	}
 	return out, nil
+}
+
+// errSecretsNotHeld is returned when a stored secret cannot be opened
+// with the current at-rest key (features.persist_secrets: false after a
+// reboot, or a replaced key file).
+func errSecretsNotHeld() error {
+	return apierr.NewCode(apierr.Conflict,
+		"the agent no longer holds this deployment's secrets (features.persist_secrets is false and the host "+
+			"restarted); re-send env_secret and registry_auth with PUT /v1/deployments/{id}").
+		WithDetails("reason", "secrets_not_held")
+}
+
+// isSecretsNotHeld reports whether err is errSecretsNotHeld.
+func isSecretsNotHeld(err error) bool {
+	var ae *apierr.Error
+	return errors.As(err, &ae) && ae.Details["reason"] == "secrets_not_held"
+}
+
+// secretsHeld reports whether the deployment's stored secrets can be
+// opened with the current at-rest key.
+func (e *Engine) secretsHeld(ctx context.Context, depID string) bool {
+	_, err := e.loadSpec(ctx, depID)
+	return !isSecretsNotHeld(err)
 }
 
 // secretString wraps a plaintext password in the redacting type.

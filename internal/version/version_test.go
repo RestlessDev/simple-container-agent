@@ -55,3 +55,27 @@ func TestSemver_Compare(t *testing.T) {
 		}
 	}
 }
+
+func TestBelow_LeadingV(t *testing.T) {
+	old := Version
+	t.Cleanup(func() { Version = old })
+	Version = "v0.1.0"
+	if Below("0.1.0") || Below("v0.0.9") {
+		t.Fatal("v0.1.0 is not below 0.1.0 or v0.0.9")
+	}
+	if !Below("0.2.0") || !Below("v0.1.1") {
+		t.Fatal("v0.1.0 is below 0.2.0 and v0.1.1")
+	}
+	if Compare("v1.2.3", "1.2.3") != 0 {
+		t.Fatal("Compare ignores the leading v")
+	}
+}
+
+func TestShort(t *testing.T) {
+	old := Version
+	t.Cleanup(func() { Version = old })
+	Version = "v0.1.0"
+	if Short() != "0.1.0" {
+		t.Fatalf("Short() = %q", Short())
+	}
+}

@@ -23,8 +23,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Events: `deployment.created`, `service.started`, `service.died`,
   `service.unhealthy`, `host.disk_low` (with image pruning).
 - `docs/spec/testvectors/` generated from the agent's code.
+- Disk quotas enforced on Podman's real volume directories: per-volume
+  `quota_bytes` and a shared stack `disk_quota_bytes`; `PATCH` resizes
+  volume quotas; `quota.exceeded` events.
+- `disk.pressure_policy: stop_largest` stops the running deployment using
+  the most disk on entering critical pressure.
+- `features.persist_secrets: false` keeps the at-rest key in `/run/scagent`
+  (secrets survive restarts, not reboots; `409 conflict` with
+  `details.reason: secrets_not_held` until the CP re-sends them).
+- Heartbeats measure `clock_skew_ms` from the CP's `Date` header and carry
+  `health`, `degraded_reasons`, `uptime_s` and the running count; health is
+  `degraded` below the fleet's `min_agent_version` or with clock skew > 30 s.
 
 ### Fixed
+- Installer wrote `storage.conf.d/scagent.conf`, which Podman 4.9 ignores,
+  so volumes landed outside the quota filesystem; it now writes
+  `/etc/containers/storage.conf`.
+- Volume and secret names containing `-` were truncated (`pg-data` became
+  `data`) in backups, restore and the delete report.
+- `PUT` adding a volume or network to the compose file did not create it
+  (Podman auto-created an unlabeled volume the agent could not back up).
+- Version strings: `v0.1.0` builds compared wrongly against minimum
+  versions; the wire `version` is now the bare `0.1.0` (`/agent/info`,
+  registration, heartbeats), and `uptime_s` is process uptime.
+- Quota usage parsed the soft-limit column of `xfs_quota report`.
 - Installer exited silently when `SCA_YES` was unset; no `apt-get update`.
 - Restore: production engine lacked the agent encryption key (every restore
   failed resealing secrets); deployments with post-deploy hooks failed;

@@ -661,6 +661,29 @@ EOF
 	sca_teardown
 }
 
+test_configure_podman_writes_full_storage_conf() {
+	sca_begin test_configure_podman_writes_full_storage_conf
+	sca_sandbox
+	sca_stub useradd
+	sca_stub systemctl
+	sca_source_lib
+	sca_dry_run=0
+	mkdir -p "$sca_sandbox/etc/containers/storage.conf.d"
+	printf '[storage]\ndriver = "overlay"\n' > "$sca_sandbox/etc/containers/storage.conf"
+	printf 'old\n' > "$sca_sandbox/etc/containers/storage.conf.d/scagent.conf"
+	sca_configure_podman
+	sca_assert_contains "$(cat "$sca_sandbox/etc/containers/storage.conf")" 'graphroot = "/var/lib/scagent/containers"'
+	sca_assert_contains "$(cat "$sca_sandbox/etc/containers/storage.conf.scagent-orig")" 'driver = "overlay"'
+	[ ! -e "$sca_sandbox/etc/containers/storage.conf.d/scagent.conf" ] || sca_fail "legacy drop-in kept"
+	# A rerun keeps the original backup (not our own file).
+	sca_configure_podman
+	if grep -q graphroot "$sca_sandbox/etc/containers/storage.conf.scagent-orig"; then
+		sca_fail "backup overwritten with the agent's storage.conf"
+	fi
+	sca_ok
+	sca_teardown
+}
+
 test_preflight_rejects_non_root
 test_preflight_rejects_cgroup_v1
 test_preflight_rejects_old_kernel
@@ -687,6 +710,7 @@ test_release_base_used_for_download
 test_release_base_must_be_https
 test_piped_install_bootstraps_bundle
 test_release_host_dropin_allows_upgrades
+test_configure_podman_writes_full_storage_conf
 
 printf '\n%d tests, %d failed\n' "$sca_tests_run" "$sca_tests_failed"
 [ "$sca_tests_failed" -eq 0 ]

@@ -1,6 +1,8 @@
 # simple-container-agent storage configuration (task 42). Rendered by
-# install.sh. The graph root and volumes live under /var/lib/scagent so
-# project quotas apply (XFS prjquota).
+# install.sh as /etc/containers/storage.conf (Podman 4.9 does not read
+# storage.conf.d). The graph root and volumes live under /var/lib/scagent
+# so project quotas apply (XFS prjquota): volumes are created at
+# /var/lib/scagent/containers/volumes/<name>/_data.
 [storage]
 driver = "overlay"
 graphroot = "/var/lib/scagent/containers"

@@ -39,7 +39,7 @@ func (f *fakeQuota) Apply(context.Context, string, []string, int64) error {
 	return nil
 }
 func (f *fakeQuota) EnsureLayerQuota(context.Context, string, string, int64) error { return nil }
-func (f *fakeQuota) EnsureVolumeQuota(context.Context, string, string, int64) error {
+func (f *fakeQuota) EnsureVolumeQuota(context.Context, string, string, string, int64) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, "ensure-volume")

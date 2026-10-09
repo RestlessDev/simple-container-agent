@@ -88,9 +88,10 @@ func (e *Engine) patchPipeline(ctx context.Context, r *run, p apitypes.Deploymen
 		e.markNoop(ctx, r, patchSteps)
 		return nil
 	}
-	// Volume quota resize: the quota backend (task 27) does not
-	// support it yet, so any volumes patch is refused.
-	if p.Volumes != nil {
+	// Volume quota resize needs an enforcing quota backend (guide
+	// §11.5: "where the quota backend supports it"); the XFS backend
+	// resizes in place by changing the project's hard limit.
+	if ok, _ := e.deps.Quota.Supported(ctx); p.Volumes != nil && !ok {
 		var volumes map[string]json.RawMessage
 		if err := json.Unmarshal(*p.Volumes, &volumes); err != nil {
 			return err

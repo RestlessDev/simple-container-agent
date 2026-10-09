@@ -131,7 +131,7 @@ type flowQuota struct{}
 func (flowQuota) EnsureLayerQuota(ctx context.Context, projectKey, service string, bytes int64) error {
 	return nil
 }
-func (flowQuota) EnsureVolumeQuota(ctx context.Context, projectKey, volume string, bytes int64) error {
+func (flowQuota) EnsureVolumeQuota(ctx context.Context, depID, key, dir string, bytes int64) error {
 	return nil
 }
 func (flowQuota) Remove(ctx context.Context, projectKey string) error { return nil }

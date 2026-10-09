@@ -123,7 +123,10 @@ func (e *Engine) updatePipeline(ctx context.Context, r *run, opts UpdateOptions)
 	if err != nil {
 		return err
 	}
-	if newHash == dep.SpecHash {
+	// ... unless the stored secrets can no longer be opened (persist_secrets
+	// false after a reboot): then the identical re-sent spec is persisted
+	// so its secrets are held again.
+	if newHash == dep.SpecHash && e.secretsHeld(ctx, r.depID) {
 		e.markNoop(ctx, r, updateSteps)
 		return nil
 	}
@@ -174,7 +177,7 @@ func (e *Engine) updatePipeline(ctx context.Context, r *run, opts UpdateOptions)
 // digest-pinned refs of the running containers, so the diff compares
 // digests, not refs (a redeploy with an unchanged digest is a no-op).
 func (e *Engine) oldPlan(ctx context.Context, r *run) (*translate.Plan, apitypes.DeploymentRequest, error) {
-	spec, err := e.loadSpec(ctx, r.depID)
+	spec, err := e.loadSpecFallback(ctx, r.depID, &r.req)
 	if err != nil {
 		return nil, apitypes.DeploymentRequest{}, err
 	}
@@ -311,6 +314,16 @@ func (e *Engine) applyDiff(ctx context.Context, r *run, d Diff, opts UpdateOptio
 			return "", err
 		}
 	}
+	// Networks and volumes the new compose file adds, before any
+	// container that uses them (Podman would otherwise auto-create an
+	// unlabeled volume the agent cannot back up or chown).
+	if err := e.createAdded(ctx, r, d); err != nil {
+		return "", err
+	}
+	// Quotas follow the new spec (added volumes, resized limits).
+	if err := e.applyVolumeQuotas(ctx, r); err != nil {
+		return "", err
+	}
 	// Creates and recreates in dependency order.
 	for _, ch := range d.Containers {
 		if ch.Action == "keep" || ch.Action == "remove" {
@@ -366,11 +379,51 @@ func (e *Engine) applyDiff(ctx context.Context, r *run, d Diff, opts UpdateOptio
 	if len(d.Volumes.Removed) > 0 {
 		var names []string
 		for _, name := range d.Volumes.Removed {
-			names = append(names, volumeBaseName(name))
+			names = append(names, volumeBaseName(r.depID, name))
 		}
 		return "orphaned volumes kept: " + strings.Join(names, ", "), nil
 	}
 	return "", nil
+}
+
+// createAdded creates the plan's networks and volumes listed as added
+// in the diff, tolerating ones that already exist.
+func (e *Engine) createAdded(ctx context.Context, r *run, d Diff) error {
+	added := func(list []string) map[string]bool {
+		m := make(map[string]bool, len(list))
+		for _, n := range list {
+			m[n] = true
+		}
+		return m
+	}
+	nets, vols := added(d.Networks.Added), added(d.Volumes.Added)
+	for _, n := range r.plan.Networks {
+		if !nets[n.Name] {
+			continue
+		}
+		if _, err := e.deps.Podman.CreateNetwork(ctx, n); err != nil && !errors.Is(err, podman.ErrConflict) {
+			return err
+		}
+	}
+	if len(vols) > 0 && r.idMap.Size == 0 {
+		r.idMap = e.deployIDMap(ctx, r.depID)
+	}
+	for _, v := range r.plan.Volumes {
+		if !vols[v.Name] {
+			continue
+		}
+		info, err := e.deps.Podman.CreateVolume(ctx, v)
+		if err != nil {
+			if errors.Is(err, podman.ErrConflict) {
+				continue
+			}
+			return err
+		}
+		if err := chownVolumeData(info.Mountpoint, r.idMap.HostBase); err != nil {
+			return fmt.Errorf("chown volume %s to %d: %w", volumeBaseName(r.depID, v.Name), r.idMap.HostBase, err)
+		}
+	}
+	return nil
 }
 
 // dependentsOf returns the services that transitively depend on svc,

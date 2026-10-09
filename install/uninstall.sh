@@ -39,6 +39,11 @@ main() {
 	sca_log "removing podman config fragments"
 	rm -f /etc/containers/containers.conf.d/scagent.conf
 	rm -f /etc/containers/storage.conf.d/scagent.conf
+	if [ -f /etc/containers/storage.conf.scagent-orig ]; then
+		mv /etc/containers/storage.conf.scagent-orig /etc/containers/storage.conf
+	elif grep -q '^# simple-container-agent storage configuration' /etc/containers/storage.conf 2>/dev/null; then
+		rm -f /etc/containers/storage.conf
+	fi
 
 	sca_log "removing sysctl and modules fragments"
 	rm -f /etc/sysctl.d/99-scagent.conf

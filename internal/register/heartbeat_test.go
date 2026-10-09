@@ -171,3 +171,31 @@ func waitForCount(t *testing.T, n *atomic.Int64, want int64) {
 }
 
 var _ = ed25519.PublicKey(nil)
+
+// The CP's Date header measures the agent's clock offset; the next
+// heartbeat carries it as clock_skew_ms.
+func TestHeartbeat_ReportsClockSkewFromDate(t *testing.T) {
+	var got apitypes.Heartbeat
+	var clk *sys.FakeClock
+	h, c, _ := newHeartbeater(t, func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(body, &got)
+		// The CP is 5 s behind the agent.
+		w.Header().Set("Date", clk.Now().Add(-5*time.Second).UTC().Format(http.TimeFormat))
+		w.WriteHeader(http.StatusNoContent)
+	})
+	clk = c
+	ctx := context.Background()
+	if err := h.Beat(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got.ClockSkewMS != 0 {
+		t.Fatalf("first heartbeat skew = %d, want 0 (nothing measured yet)", got.ClockSkewMS)
+	}
+	if err := h.Beat(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got.ClockSkewMS != 4500 || h.ClockSkew() != 4500*time.Millisecond {
+		t.Fatalf("skew = %d ms (ClockSkew %v), want 4500", got.ClockSkewMS, h.ClockSkew())
+	}
+}

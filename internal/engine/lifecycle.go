@@ -472,6 +472,14 @@ func (e *Engine) markNoop(ctx context.Context, r *run, steps []string) {
 // at-rest sealed values, so lifecycle ops see the same request the
 // create pipeline validated.
 func (e *Engine) loadSpec(ctx context.Context, depID string) (apitypes.DeploymentRequest, error) {
+	return e.loadSpecFallback(ctx, depID, nil)
+}
+
+// loadSpecFallback is loadSpec, except that when the stored secrets can
+// no longer be opened (errSecretsNotHeld) and fallback is non-nil, the
+// fallback request's sealed secrets are used instead. Update uses it
+// with the incoming request so a CP can recover by re-sending secrets.
+func (e *Engine) loadSpecFallback(ctx context.Context, depID string, fallback *apitypes.DeploymentRequest) (apitypes.DeploymentRequest, error) {
 	dep, err := e.deps.Store.GetDeployment(ctx, depID)
 	if err != nil {
 		return apitypes.DeploymentRequest{}, err
@@ -480,21 +488,39 @@ func (e *Engine) loadSpec(ctx context.Context, depID string) (apitypes.Deploymen
 	if err := json.Unmarshal(dep.SpecJSON, &spec); err != nil {
 		return apitypes.DeploymentRequest{}, fmt.Errorf("engine: spec of %s: %w", depID, err)
 	}
+	if err := e.openSpecSecrets(&spec); err != nil {
+		if fallback == nil || !isSecretsNotHeld(err) {
+			return apitypes.DeploymentRequest{}, err
+		}
+		spec.EnvSecret = fallback.EnvSecret
+		spec.RegistryAuth = fallback.RegistryAuth
+	}
+	return spec, nil
+}
+
+// openSpecSecrets replaces the at-rest encrypted secrets of a stored
+// spec with the sealed values they wrap.
+func (e *Engine) openSpecSecrets(spec *apitypes.DeploymentRequest) error {
 	if spec.EnvSecret != nil {
 		opened, err := e.decryptAtRest(spec.EnvSecret.Sealed)
 		if err != nil {
-			return apitypes.DeploymentRequest{}, err
+			return err
 		}
-		spec.EnvSecret.Sealed = opened
+		spec.EnvSecret = &apitypes.EnvSecret{Sealed: opened}
 	}
-	for i := range spec.RegistryAuth {
-		opened, err := e.decryptAtRest(spec.RegistryAuth[i].Sealed)
-		if err != nil {
-			return apitypes.DeploymentRequest{}, err
+	if len(spec.RegistryAuth) > 0 {
+		out := make([]apitypes.RegistryAuth, len(spec.RegistryAuth))
+		copy(out, spec.RegistryAuth)
+		for i := range out {
+			opened, err := e.decryptAtRest(out[i].Sealed)
+			if err != nil {
+				return err
+			}
+			out[i].Sealed = opened
 		}
-		spec.RegistryAuth[i].Sealed = opened
+		spec.RegistryAuth = out
 	}
-	return spec, nil
+	return nil
 }
 
 // envVarsFor builds the interpolation variables of a stored spec: the

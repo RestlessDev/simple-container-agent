@@ -258,7 +258,7 @@ func TestNoop_LogsOnce(t *testing.T) {
 	n := NewNoop(log)
 	ctx := context.Background()
 	_ = n.Apply(ctx, "dep-1", []string{"/x"}, 1)
-	_ = n.EnsureVolumeQuota(ctx, "dep-1", "v", 1)
+	_ = n.EnsureVolumeQuota(ctx, "dep-1", "stack", "/x", 1)
 	_, _ = n.Usage(ctx, "dep-1")
 	if got := strings.Count(buf.String(), "disk quotas not enforced"); got != 1 {
 		t.Fatalf("warning logged %d times, want 1", got)
@@ -275,4 +275,71 @@ func eqArgs(a, b []string) bool {
 		}
 	}
 	return true
+}
+
+func TestEnsureVolumeQuota_SharedKeyOneProject(t *testing.T) {
+	f := sys.NewFakeRunner()
+	f.On("xfs_quota").Return(sys.Result{}, nil)
+	x := newTestXFS(t, f, NewFakeProjectStore())
+	ctx := context.Background()
+	a := mnt + "/containers/volumes/scagent-web-a/_data"
+	b := mnt + "/containers/volumes/scagent-web-b/_data"
+	c := mnt + "/containers/volumes/scagent-web-pg-data/_data"
+	for _, step := range []struct{ key, dir string }{{"stack", a}, {"stack", b}, {"volume:pg-data", c}} {
+		if err := x.EnsureVolumeQuota(ctx, "web", step.key, step.dir, 1<<20); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []string{
+		"project -s -p " + a + " 10000", "limit -p bhard=1048576 10000",
+		"project -s -p " + b + " 10000", "limit -p bhard=1048576 10000",
+		"project -s -p " + c + " 10001", "limit -p bhard=1048576 10001",
+	}
+	if len(f.Calls) != len(want) {
+		t.Fatalf("calls = %+v", f.Calls)
+	}
+	for i, w := range want {
+		if f.Calls[i].Args[2] != w {
+			t.Errorf("call %d = %q, want %q", i, f.Calls[i].Args[2], w)
+		}
+	}
+}
+
+func TestEnsureVolumeQuota_RejectsDirOffMount(t *testing.T) {
+	f := sys.NewFakeRunner()
+	f.On("xfs_quota").Return(sys.Result{}, nil)
+	x := newTestXFS(t, f, NewFakeProjectStore())
+	for _, dir := range []string{"/var/lib/containers/storage/volumes/v/_data", "/var/lib/scagentx/v"} {
+		err := x.EnsureVolumeQuota(context.Background(), "web", "stack", dir, 1)
+		if err == nil || !strings.Contains(err.Error(), "not on the quota filesystem") {
+			t.Fatalf("%s: err = %v", dir, err)
+		}
+	}
+	if len(f.Calls) != 0 {
+		t.Fatalf("xfs_quota ran: %+v", f.Calls)
+	}
+}
+
+func TestDeploymentProjects_ParsesRealReport(t *testing.T) {
+	// Real xfs_quota output without /etc/projid: "#id used soft hard warn grace".
+	fixture := "#0          12      0      0  00 [--------]\n" +
+		"#10000    20476      0  20480  00 [--------]\n"
+	f := sys.NewFakeRunner()
+	f.On("xfs_quota", "-x", "-c", "report -p -b -N", mnt).Return(sys.Result{Stdout: []byte(fixture)}, nil)
+	f.On("xfs_quota").Return(sys.Result{}, nil)
+	x := newTestXFS(t, f, NewFakeProjectStore())
+	ctx := context.Background()
+	if err := x.EnsureVolumeQuota(ctx, "web", "stack", mnt+"/containers/volumes/v/_data", 20480*1024); err != nil {
+		t.Fatal(err)
+	}
+	ps, err := x.DeploymentProjects(ctx, "web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ps) != 1 || ps[0].ResourceKey != "stack" || ps[0].UsedBytes != 20476*1024 || ps[0].HardBytes != 20480*1024 {
+		t.Fatalf("projects = %+v", ps)
+	}
+	if used, _ := x.Usage(ctx, "web"); used != 20476*1024 {
+		t.Fatalf("usage = %d", used)
+	}
 }

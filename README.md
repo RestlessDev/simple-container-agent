@@ -128,14 +128,9 @@ Everything in the API guide below is implemented, with these exceptions. Do not 
 
 | Area | Status in v0.1 |
 |---|---|
-| `quota.exceeded` event | Defined in the event catalog but **not emitted**. |
-| Disk quotas | Disk limits are admitted against capacity, but per-volume enforcement (`volumes.*.quota_bytes`, `disk_quota_bytes`) has **not passed its live-VM test yet** (the quota manager and Podman's volume location disagree); treat it as not enforced. Per-service writable-layer quotas (`layer_quota_bytes`) are accepted but **not enforced** by the XFS backend. |
-| Disk pressure | Below `disk.low_free_percent` the agent refuses new deployments and starts (`409 host_disk_low`), emits `host.disk_low` and prunes unused images. `disk.pressure_policy: stop_largest` is accepted but **not acted on** (no stack is stopped automatically). |
-| Backups `consistency: hooks` | Accepted, but per-service `pre_backup`/`post_backup` commands are **not implemented**; it behaves like `live`. |
+| Disk quotas | Volume quotas are XFS project quotas on each volume's directory: `volumes.<name>.quota_bytes` gives a volume its own limit (resizable with `PATCH`), `resources.disk_quota_bytes` is one limit shared by the stack's other named volumes, and `quota.exceeded` fires when a limit is reached. Per-service writable-layer quotas (`layer_quota_bytes`) are accepted but **not enforced**. The live-VM quota scenario (e2e scenario 5) must be re-run after the storage fix. |
+| Backups `consistency: hooks` | Accepted, but per-service `pre_backup`/`post_backup` commands are **not implemented** (the API guide does not define them yet); it behaves like `live`. |
 | Backup `retain` | A **count** only (no age-based retention); applied after scheduled backups. |
-| `features.persist_secrets: false` | Accepted in `config.yaml` but **not enforced**: secrets are always persisted (encrypted at rest). |
-| `min_agent_version` (fleet config) | Stored, **not enforced**. |
-| Heartbeat `clock_skew_ms` | Always `0` (not measured yet). |
 | Incremental backups | Not available (planned). |
 | Verification | The full VM test matrix (Ubuntu 24.04 + Debian 12, data disk + loopback) and an install from a tagged GitHub release on a real cloud VM are still to be run for the `v0.1.0` tag. |
 
@@ -632,7 +627,7 @@ Sent every `heartbeat_interval_s` (default 30). Signed by the agent.
 }
 ```
 
-`clock_skew_ms` is always `0` in v0.1 (not measured yet). Respond `200` with any small JSON body (or `204`). Your reply may include `"latest_generation": 43`; if it exceeds the agent's applied generation the agent pulls config immediately instead of waiting for its next interval. **Use `applied_generation` to show per-agent lag and alert on stragglers.**
+`clock_skew_ms` is the agent's clock minus yours, measured from the `Date` header of your previous heartbeat response (so it is `0` until the first reply, and accurate to about ±0.5 s plus half the round trip); keep your HTTP server's `Date` header on. Respond `200` with any small JSON body (or `204`). Your reply may include `"latest_generation": 43`; if it exceeds the agent's applied generation the agent pulls config immediately instead of waiting for its next interval. **Use `applied_generation` to show per-agent lag and alert on stragglers.**
 
 Missing heartbeats mean the agent, its tunnel, or its network is down, **not** that its containers stopped: running containers are owned by Podman and keep running through any CP outage.
 
@@ -945,7 +940,7 @@ Use a maintained RFC 9180 implementation: Go — `pkg/client/helpers` (`SealValu
 
 - Fetch and cache the agent's `enc` key at registration; verify it again in `GET /v1/agent/info` if in doubt (it must match).
 - Secrets are **never** returned by the API. Responses redact env values and omit registry credentials.
-- The agent stores secrets encrypted at rest (XChaCha20-Poly1305 under a local data key), so `redeploy`, `recreate`, restores and scheduled backups work after a reboot without you re-sending them. (`features.persist_secrets: false` is accepted in the local config but not enforced in v0.1.)
+- The agent stores secrets encrypted at rest (XChaCha20-Poly1305 under a local data key), so `redeploy`, `recreate`, restores and scheduled backups work after a reboot without you re-sending them. With `features.persist_secrets: false` in the agent's local `config.yaml` (the CP cannot change it) the data key lives only in `/run/scagent` (tmpfs): secrets survive agent restarts and upgrades but not a reboot. After a reboot, operations that need a deployment's stored secrets (`redeploy`, `patch`, `recreate`, scheduled backups) fail with `409 conflict` and `details.reason: "secrets_not_held"`; re-send the full spec with its `env_secret`/`registry_auth` via `PUT /v1/deployments/{id}` to recover. Running containers keep the secrets Podman already holds for them.
 - Do not log request bodies on your side; the sealed values are safe, but `env` (non-secret) may still be sensitive.
 
 ---
@@ -1123,7 +1118,7 @@ Use it to verify the pin and keys after registration, to discover capabilities (
 }
 ```
 
-`status` is `ok`, `degraded` (serving, but something is wrong), or `failing` (Podman unreachable). `checks` currently has `podman`, `wireguard` (not ok when the last handshake is older than 3 minutes), `fleet_config` (the applied generation) and `disk` (disk pressure). `degraded_reasons` are human-readable strings (`"tunnel handshake stale"`, `"disk pressure"`, `"podman unreachable"`) — show them, don't parse them; use the `checks` booleans programmatically. Roll out upgrades and place new deployments only on agents that are `ok`.
+`status` is `ok`, `degraded` (serving, but something is wrong), or `failing` (Podman unreachable). `checks` currently has `podman`, `wireguard` (not ok when the last handshake is older than 3 minutes), `fleet_config` (the applied generation) and `disk` (disk pressure). `degraded_reasons` are human-readable strings (`"tunnel handshake stale"`, `"disk pressure"`, `"podman unreachable"`, a version below the fleet's `min_agent_version`, a clock more than 30 s off the CP's) — show them, don't parse them; use the `checks` booleans programmatically. Roll out upgrades and place new deployments only on agents that are `ok`.
 
 ### 10.3 `PUT /agent/network` and `PUT /agent/config`
 
@@ -1254,10 +1249,10 @@ Logs, metrics, events and backups are documented in [§15](#15-logs-metrics-and-
 | `env` | object | Non-secret variables for `${VAR}` interpolation. Names `^[A-Za-z_][A-Za-z0-9_]*$`. |
 | `env_secret.sealed` | sealed value | Sealed JSON object of secret variables, for interpolation and `secrets:`. |
 | `registry_auth[]` | array | `{server, sealed}`: sealed `{"username","password"}` for a registry. Used only when pulling from that registry host (`docker.io` and `index.docker.io` are treated as the same). |
-| `resources` | object | **Stack budget**: `memory_bytes`, `cpu_millicores`, `disk_quota_bytes`. Enforced through a parent cgroup and quotas. |
+| `resources` | object | **Stack budget**: `memory_bytes`, `cpu_millicores`, `disk_quota_bytes`. Enforced through a parent cgroup and quotas: `disk_quota_bytes` is one XFS project quota shared by the stack's named volumes that have no `quota_bytes` of their own. |
 | `services.<name>.resources` | object | Per-service `memory_bytes`, `cpu_millicores`, `cpu_shares`, `pids_limit`, `layer_quota_bytes` (writable-layer disk quota). |
 | `services.<name>.ports[]` | array | Per published port: `container_port`, `protocol` (`tcp`/`udp`), `kind` (`http`/`tcp`/`udp`), `hostnames[]` (informational), `groups[]` (proxy groups allowed to reach it, default `["default"]`). |
-| `volumes.<name>.quota_bytes` | integer | Disk quota for a named volume. |
+| `volumes.<name>.quota_bytes` | integer | Disk quota for a named volume (its own XFS project quota, outside the stack's `disk_quota_bytes`). |
 | `hostnames[]` | strings | Deployment-level hostnames: default for `http` ports without their own. RFC 1123, lower-cased; a leading `*.` wildcard is allowed. Metadata only ([§13.2](#132-hostnames)). |
 | `network.egress` | string | `internet` (default) or `none`. |
 | `post_deploy[]` | array | Scripts run **inside containers** after start ([§11.2](#112-post-deploy-scripts)). |
@@ -1414,7 +1409,7 @@ All of these return `202` + operation (`?wait=true` supported), except that a no
 | `hostnames`, `services.*.ports[].hostnames` | Updates the hostname index; nothing restarts and the firewall is untouched. |
 | `labels` | Metadata only. |
 | `backup` | Schedule/retention change. |
-| `volumes.*.quota_bytes` | Resize, where the quota backend supports it. |
+| `volumes.*.quota_bytes` | Resize in place (no restart). Refused with `400 invalid_request` when the agent has no quota backend (`disk_quota: false`). Shrinking below current usage makes further writes fail. |
 | `env` | Merged; requires services to be recreated to take effect. |
 
 Semantics are **JSON Merge Patch (RFC 7396)**: objects merge recursively, `null` deletes a key, arrays replace wholesale, absent keys are unchanged. Anything not in the table above needs `PUT`.
@@ -1585,7 +1580,7 @@ Defaults: memory overcommit 1.0 (none), CPU 4.0x, disk 1.0x, configurable locall
 
 ### 14.4 Disk-pressure protection
 
-When free disk drops below a threshold (`disk.low_free_percent`, default 10 %) the agent **refuses new deployments and starts** (`409 host_disk_low`), emits a `host.disk_low` event (`data.level`: `low` or `critical`, `data.free_percent`, `data.pruned_image_bytes`) once per episode, and prunes unused images. The critical threshold (`disk.critical_free_percent`, default 3 %) is reported as `level: critical`; the optional `disk.pressure_policy: "stop_largest"` (stop the largest stack) is accepted but not acted on in v0.1.
+When free disk drops below a threshold (`disk.low_free_percent`, default 10 %) the agent **refuses new deployments and starts** (`409 host_disk_low`), emits a `host.disk_low` event (`data.level`: `low` or `critical`, `data.free_percent`, `data.pruned_image_bytes`) once per episode, and prunes unused images. The critical threshold (`disk.critical_free_percent`, default 3 %) is reported as `level: critical`. With the agent-local `disk.pressure_policy: "stop_largest"`, entering critical pressure (still critical after the image prune) also **stops the running deployment using the most disk**, once per critical episode, and the event carries `data.stopped_deployment_id`; stopping halts growth but frees nothing (volumes stay), so free space and start it again. The default policy `refuse` never stops anything.
 
 ---
 
@@ -1690,7 +1685,7 @@ Notes: `cpu_percent` is relative to one core (a service using two cores fully sh
 | `deployment.ports_changed` | Host ports changed (new or removed mappings). Rebuild proxy routes. |
 | `operation.finished` | An operation reached `succeeded`/`failed` (`data.operation_id`, `data.state`). |
 | `service.started`, `service.died`, `service.oom`, `service.unhealthy`, `service.crashloop` | Container-level events, with `service` set. `service.died` carries `data.exit_code` and `data.oom_killed`; every event carries `data.container_id` where known. They are reported for managed containers whether the stop was intended (stop, update) or not. `crashloop`: restarts are backing off exponentially (1 s → 5 min); after repeated failures the deployment is marked crashlooping until you act. |
-| `quota.exceeded` | A volume or layer hit its disk quota. **Not emitted in v0.1.** |
+| `quota.exceeded` | A volume hit its disk quota (usage ≥ 99 % of the limit; once per episode, re-armed below 90 %). `data`: `scope` (`volume` for a volume's own `quota_bytes`, `stack` for the shared `disk_quota_bytes`), `volume` (scope `volume` only), `used_bytes`, `quota_bytes`. Writable-layer quotas are not enforced, so they never fire. |
 | `host.disk_low` | Free disk crossed the threshold. |
 | `backup.completed`, `backup.failed` | Scheduled or requested backups (`data.backup_id`, `data.target`; completed adds `bytes`, `volumes`, `duration_s`, `restarted`). |
 | `config.applied` | A fleet-config generation was applied (`data.generation`). |
@@ -1978,7 +1973,8 @@ A JSON document **signed by a CP key**:
 | `api_sources` | **Direct mode only:** who may reach the API port. In WireGuard mode the API is reachable only from peers marked `"api": true` (normally the core) and only on the tunnel interface. |
 | `feature_flags` | Toggles (for example `exec`); an operator's local settings can forbid what the CP enables, never the reverse. |
 | `backup_targets` | Same shape as `PUT /agent/backup-targets`; stored on apply. |
-| `heartbeat_interval_s`, `webhook_url`, `metrics_url` | Applied on the next interval / delivery. `min_agent_version` is stored but not enforced in v0.1. |
+| `heartbeat_interval_s`, `webhook_url`, `metrics_url` | Applied on the next interval / delivery. |
+| `min_agent_version` | An agent older than this reports `status: degraded` in `GET /agent/health` and heartbeats (reason `agent version … is below the fleet minimum …`); it keeps serving. Upgrade it with `POST /agent/upgrade`. |
 
 **Signature:** Ed25519 over the **canonical JSON** of the bundle exactly as you send it: object keys sorted lexicographically at every level, no insignificant whitespace, UTF-8, arrays in their given order, `null` and empty fields kept as sent, with only the `signature` field removed (`signed_by` stays in). The agent canonicalizes the raw bytes it receives, so sign the same JSON you transmit. Check your signer against `docs/spec/testvectors/fleet_config.json` before your first rollout; canonicalization mismatches are the usual cause of `invalid_config`.
 

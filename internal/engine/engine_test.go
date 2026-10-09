@@ -80,9 +80,10 @@ func (f *fakeFirewall) Count() int {
 
 // fakeQuota records quota calls.
 type fakeQuota struct {
-	mu    sync.Mutex
-	calls []string
-	err   error
+	mu          sync.Mutex
+	calls       []string
+	err         error
+	unsupported bool // Supported reports false (no prjquota)
 }
 
 func (f *fakeQuota) EnsureLayerQuota(ctx context.Context, projectKey, service string, bytes int64) error {
@@ -92,10 +93,10 @@ func (f *fakeQuota) EnsureLayerQuota(ctx context.Context, projectKey, service st
 	return f.err
 }
 
-func (f *fakeQuota) EnsureVolumeQuota(ctx context.Context, projectKey, volume string, bytes int64) error {
+func (f *fakeQuota) EnsureVolumeQuota(ctx context.Context, depID, key, dir string, bytes int64) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.calls = append(f.calls, "volume:"+volume)
+	f.calls = append(f.calls, key)
 	return f.err
 }
 
@@ -106,7 +107,12 @@ func (f *fakeQuota) Release(ctx context.Context, projectKey string) error {
 	return f.err
 }
 
-func (f *fakeQuota) Supported(context.Context) (bool, string) { return true, "" }
+func (f *fakeQuota) Supported(context.Context) (bool, string) {
+	if f.unsupported {
+		return false, "no prjquota"
+	}
+	return true, ""
+}
 
 func (f *fakeQuota) Apply(context.Context, string, []string, int64) error { return nil }
 

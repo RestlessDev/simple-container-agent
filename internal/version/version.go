@@ -20,6 +20,16 @@ func String() string {
 	return fmt.Sprintf("%s (commit %s, built %s)", Version, Commit, Date)
 }
 
+// Short returns the bare semantic version used on the wire ("0.1.0" for
+// a v0.1.0 build; "dev" for a dev build), as in the guide's examples.
+func Short() string {
+	v := Version
+	for len(v) > 0 && (v[0] == 'v' || v[0] == 'V') {
+		v = v[1:]
+	}
+	return v
+}
+
 // Below reports whether the current Version is strictly older than min
 // (semver-ish numeric comparison of major.minor.patch; a "dev" build is
 // never below a requirement). Non-numeric components are ignored.
@@ -42,6 +52,10 @@ func Below(min string) bool {
 func numericParts(v string) [3]int {
 	var out [3]int
 	n := 0
+	// A leading "v" (release tags are v0.1.0) is not a separator.
+	for len(v) > 0 && (v[0] == 'v' || v[0] == 'V') {
+		v = v[1:]
+	}
 	for _, r := range v {
 		if r >= '0' && r <= '9' {
 			out[n] = out[n]*10 + int(r-'0')

@@ -176,59 +176,120 @@ func (s *XFS) EnsureLayerQuota(ctx context.Context, projectKey, service string, 
 	return nil
 }
 
-// EnsureVolumeQuota implements Manager: it applies the quota to the
-// volume's _data directory. Podman's volume path is <graphroot>/volumes;
-// the installer points the graph root at the quota mount point, so the
-// directory is <mountPoint>/volumes/<name>/_data.
-func (s *XFS) EnsureVolumeQuota(ctx context.Context, projectKey, volume string, bytes int64) error {
-	dir := volumeDir(s.mountPoint, "scagent-"+projectKey+"-"+volume)
-	return s.Apply(ctx, projectKey, []string{dir}, bytes)
+// EnsureVolumeQuota implements Manager. dir is the volume's mountpoint
+// as Podman reports it; it must lie on the quota filesystem, which holds
+// when Podman's graphroot is under the mount point (the installer sets
+// graphroot = <mount>/containers in /etc/containers/storage.conf). Every
+// directory passed with the same (depID, key) joins one project, so the
+// limit is shared.
+func (s *XFS) EnsureVolumeQuota(ctx context.Context, depID, key, dir string, bytes int64) error {
+	if err := validateDir(dir); err != nil {
+		return err
+	}
+	if !onMount(s.mountPoint, dir) {
+		return fmt.Errorf("quota: volume directory %s is not on the quota filesystem %s "+
+			"(Podman's graphroot must be under it; see /etc/containers/storage.conf)", dir, s.mountPoint)
+	}
+	id, err := s.projectID(ctx, depID, key)
+	if err != nil {
+		return err
+	}
+	if err := s.runQuota(ctx, fmt.Sprintf("project -s -p %s %d", dir, id)); err != nil {
+		return fmt.Errorf("quota: project setup for %s: %w", dir, err)
+	}
+	if err := s.runQuota(ctx, fmt.Sprintf("limit -p bhard=%d %d", bytes, id)); err != nil {
+		return fmt.Errorf("quota: limit for %s: %w", dir, err)
+	}
+	return nil
 }
 
-// volumeDir returns the _data directory of a Podman volume whose graph
-// root is the quota mount point.
-func volumeDir(mountPoint, name string) string {
-	return filepath.Join(mountPoint, "volumes", name, "_data")
+// onMount reports whether dir is the mount point or below it.
+func onMount(mountPoint, dir string) bool {
+	m := filepath.Clean(mountPoint)
+	d := filepath.Clean(dir)
+	return d == m || strings.HasPrefix(d, strings.TrimSuffix(m, "/")+"/")
 }
 
 // Usage implements Manager: it sums the used bytes of the deployment's
 // project ids from `xfs_quota report -p -b -N` (blocks are KiB).
 func (s *XFS) Usage(ctx context.Context, depID string) (int64, error) {
-	projects, err := s.st.ListQuotaProjectsForDeployment(ctx, depID)
+	ps, err := s.DeploymentProjects(ctx, depID)
 	if err != nil {
 		return 0, err
-	}
-	if len(projects) == 0 {
-		return 0, nil
-	}
-	res, err := s.run.Run(ctx, sys.Cmd{Name: "xfs_quota", Args: []string{"-x", "-c", "report -p -b -N", s.mountPoint}})
-	if err != nil {
-		return 0, err
-	}
-	if res.ExitCode != 0 {
-		return 0, fmt.Errorf("xfs_quota report: exit %d: %s", res.ExitCode, strings.TrimSpace(string(res.Stderr)))
-	}
-	want := make(map[int]bool, len(projects))
-	for _, p := range projects {
-		want[p.ProjectID] = true
 	}
 	var used int64
+	for _, p := range ps {
+		used += p.UsedBytes
+	}
+	return used, nil
+}
+
+// ProjectUsage is one quota project of a deployment with its usage.
+type ProjectUsage struct {
+	ProjectID    int
+	DeploymentID string
+	// ResourceKey is "volume:<name>", "stack", or a directory (Apply).
+	ResourceKey string
+	UsedBytes   int64
+	HardBytes   int64 // 0 = no limit
+}
+
+// DeploymentProjects reports the usage and hard limit of every project
+// of one deployment.
+func (s *XFS) DeploymentProjects(ctx context.Context, depID string) ([]ProjectUsage, error) {
+	projects, err := s.st.ListQuotaProjectsForDeployment(ctx, depID)
+	if err != nil || len(projects) == 0 {
+		return nil, err
+	}
+	rep, err := s.report(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ProjectUsage, 0, len(projects))
+	for _, p := range projects {
+		r := rep[p.ProjectID]
+		out = append(out, ProjectUsage{
+			ProjectID: p.ProjectID, DeploymentID: p.DeploymentID, ResourceKey: p.ResourceKey,
+			UsedBytes: r[0], HardBytes: r[1],
+		})
+	}
+	return out, nil
+}
+
+// report parses `xfs_quota -x -c "report -p -b -N" <mount>` into
+// project id -> {used, hard} bytes. A row is "#<id> used soft hard
+// warn/grace [...]" (blocks in KiB); any non-numeric column after the
+// id (a project name or path on some versions) is skipped.
+func (s *XFS) report(ctx context.Context) (map[int][2]int64, error) {
+	res, err := s.run.Run(ctx, sys.Cmd{Name: "xfs_quota", Args: []string{"-x", "-c", "report -p -b -N", s.mountPoint}})
+	if err != nil {
+		return nil, err
+	}
+	if res.ExitCode != 0 {
+		return nil, fmt.Errorf("xfs_quota report: exit %d: %s", res.ExitCode, strings.TrimSpace(string(res.Stderr)))
+	}
+	out := map[int][2]int64{}
 	for _, line := range strings.Split(string(res.Stdout), "\n") {
 		fields := strings.Fields(line)
-		if len(fields) < 3 || !strings.HasPrefix(fields[0], "#") {
+		if len(fields) < 2 || !strings.HasPrefix(fields[0], "#") {
 			continue
 		}
 		id, err := strconv.Atoi(fields[0][1:])
-		if err != nil || !want[id] {
-			continue
-		}
-		blocks, err := strconv.ParseInt(fields[2], 10, 64)
 		if err != nil {
 			continue
 		}
-		used += blocks * 1024
+		var nums []int64
+		for _, f := range fields[1:] {
+			if n, err := strconv.ParseInt(f, 10, 64); err == nil {
+				nums = append(nums, n)
+			}
+		}
+		if len(nums) < 3 {
+			continue
+		}
+		out[id] = [2]int64{nums[0] * 1024, nums[2] * 1024}
 	}
-	return used, nil
+	return out, nil
 }
 
 // Remove implements Manager: it clears the limit of every project of the

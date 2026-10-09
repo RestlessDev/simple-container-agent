@@ -258,8 +258,8 @@ func TestE2E_DiskQuotaEnforced(t *testing.T) {
 	}
 	// Only assert this when the agent reports disk_quota supported on an XFS
 	// prjquota data disk; otherwise the quota is a no-op (rejecting instead).
-	pre, _ := sshAllowFail(t, "sudo xfs_quota -x -c 'report' / 2>&1 | head -1")
-	if strings.Contains(pre, "not available when disk quotas are not enabled") {
+	pre, _ := sshAllowFail(t, "findmnt -no OPTIONS /var/lib/scagent 2>&1")
+	if !strings.Contains(pre, "prjquota") && !strings.Contains(pre, "pquota") {
 		t.Skip("host lacks XFS prjquota; disk quotas are a no-op")
 	}
 	// If a prior scenario (e.g. RebootPersistence) rebooted the VM, the
@@ -304,5 +304,5 @@ volumes:
 		t.Logf("disk quota enforced (dd failed): %s", strings.TrimSpace(out))
 		return
 	}
-	t.Logf("NOTE: dd reported: %q (quota may not be enforced on this data path)", strings.TrimSpace(out))
+	t.Fatalf("disk quota not enforced: dd reported %q", strings.TrimSpace(out))
 }
