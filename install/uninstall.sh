@@ -24,6 +24,7 @@ main() {
 	rm -f /etc/systemd/system/scagent-firewall.service
 	rm -f /etc/systemd/system/scagent-update.timer
 	rm -f /etc/systemd/system/scagent-update.service
+	rm -rf /etc/systemd/system/scagent.service.d
 	systemctl daemon-reload 2>/dev/null || true
 
 	sca_log "removing binary"

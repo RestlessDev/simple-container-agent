@@ -334,7 +334,7 @@ func isKnownKind(kind string) bool {
 	case apitypes.OpDeploymentCreate, apitypes.OpDeploymentUpdate, apitypes.OpDeploymentPatch,
 		apitypes.OpDeploymentRedeploy, apitypes.OpDeploymentStart, apitypes.OpDeploymentStop,
 		apitypes.OpDeploymentRestart, apitypes.OpDeploymentDelete, apitypes.OpDeploymentExec,
-		apitypes.OpDeploymentRestore, apitypes.OpBackupCreate, apitypes.OpBackupVerify,
+		apitypes.OpDeploymentRestore, apitypes.OpBackupCreate, apitypes.OpBackupVerify, apitypes.OpBackupDelete,
 		apitypes.OpAgentUpgrade, apitypes.OpAgentDecommission:
 		return true
 	}

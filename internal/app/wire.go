@@ -22,11 +22,13 @@ import (
 
 	"github.com/RestlessDev/simple-container-agent/internal/apiserver"
 	"github.com/RestlessDev/simple-container-agent/internal/apiserver/agentapi"
+	"github.com/RestlessDev/simple-container-agent/internal/apiserver/backupapi"
 	"github.com/RestlessDev/simple-container-agent/internal/apiserver/deployments"
 	"github.com/RestlessDev/simple-container-agent/internal/apiserver/eventsapi"
 	"github.com/RestlessDev/simple-container-agent/internal/apiserver/fleetapi"
 	"github.com/RestlessDev/simple-container-agent/internal/apiserver/logsapi"
 	"github.com/RestlessDev/simple-container-agent/internal/apiserver/metricsapi"
+	"github.com/RestlessDev/simple-container-agent/internal/backup"
 	"github.com/RestlessDev/simple-container-agent/internal/capacity"
 	"github.com/RestlessDev/simple-container-agent/internal/config"
 	"github.com/RestlessDev/simple-container-agent/internal/cpclient"
@@ -146,6 +148,16 @@ func NewProduction(cfg config.Config, log *slog.Logger) (*App, error) {
 			}
 		},
 		OnMetricsURL: func(u *string) { metricsURL = u },
+		// guide §16.1: backup targets may be delivered in fleet config.
+		OnBackupTargets: func(ts map[string]apitypes.BackupTarget) {
+			store := openBackupTargets(st, ident.EncPriv)
+			for name, tg := range ts {
+				t, sealed := backupapi.TargetFromWire(name, tg)
+				if err := store.Put(ctx, name, t, sealed); err != nil {
+					log.Warn("fleet config: store backup target", "target", name, "err", err)
+				}
+			}
+		},
 	})
 	fw.Groups = fleetMgr
 
@@ -154,7 +166,9 @@ func NewProduction(cfg config.Config, log *slog.Logger) (*App, error) {
 		Store: st, Podman: pod, Ops: opsSvc, Ports: alloc, Cap: ledger,
 		Sealer: identitySealer{encPriv: ident.EncPriv}, AtRest: box,
 		Clock: clk, Rand: rnd, Cfg: cfg, Quota: quotaMgr, Firewall: fw,
-		Log: log,
+		// The restore pipeline reseals backed-up secrets to this agent.
+		EncPub: ident.EncPub,
+		Log:    log,
 	})
 
 	// Reconciler.
@@ -270,7 +284,7 @@ func NewProduction(cfg config.Config, log *slog.Logger) (*App, error) {
 		Audit:   audit,
 		Ops:     opsSvc,
 	})
-	registerRoutes(srv, registerDeps{
+	backupSchedule := registerRoutes(srv, registerDeps{
 		st: st, ident: ident, reg: reg, pod: pod, eng: eng, rec: rec,
 		ledger: ledger, wg: wgMgr, bus: bus, sender: sender, fleet: fleetMgr,
 		hostStore: hostStore, contStore: contStore, contHub: contHub,
@@ -305,6 +319,8 @@ func NewProduction(cfg config.Config, log *slog.Logger) (*App, error) {
 		Heartbeat:   heart,
 		ConfigPull:  puller,
 		MetricsPush: pusher,
+		Backups:     backupSchedule,
+		DiskWatch:   &diskWatcher{ledger: ledger, probe: hi, pruner: pod, st: st, clk: clk, log: log},
 		Server:      srv,
 		Level:       level,
 		DirectMode:  cfg.Wireguard.AllowDirect,
@@ -367,7 +383,11 @@ type registerDeps struct {
 }
 
 // registerRoutes wires every API package onto the server.
-func registerRoutes(s *apiserver.Server, d registerDeps) {
+func registerRoutes(s *apiserver.Server, d registerDeps) *backup.Schedule {
+	bw := registerBackup(s, d, backupConfig{
+		allowInsecure:  d.cfg.Backup.AllowInsecureEndpoint || os.Getenv("SCA_BACKUP_ALLOW_INSECURE") == "1",
+		bandwidthLimit: int64(d.cfg.Backup.BandwidthLimit),
+	})
 	agentapi.Register(s, agentapi.Deps{
 		State:        d.st,
 		Identity:     identityInfo{ident: d.ident, reg: d.reg, hi: d.hi, fleet: d.fleet},
@@ -389,7 +409,7 @@ func registerRoutes(s *apiserver.Server, d registerDeps) {
 		Ops:   d.ops,
 		// Restore is wired by registerBackup (task 45): the backupapi
 		// handlers drive the full restore pipeline on the engine.
-		Restore:   registerBackup(s, d, backupConfig{allowInsecure: os.Getenv("SCA_BACKUP_ALLOW_INSECURE") == "1"}),
+		Restore:   bw.restore,
 		Hostnames: hostnameIndex{st: d.st},
 		Features:  featureSource{cfg: d.cfg},
 		Clock:     d.clk,
@@ -414,6 +434,7 @@ func registerRoutes(s *apiserver.Server, d registerDeps) {
 		ApplyNetworkOnly: d.fleet.ApplyNetworkOnly,
 		Log:              d.log,
 	})
+	return bw.schedule
 }
 
 // deploymentExists reports whether a deployment exists (404 check).

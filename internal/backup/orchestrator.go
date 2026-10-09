@@ -116,6 +116,14 @@ func (o *Orchestrator) logger() *slog.Logger {
 // ErrBusy is returned when a backup is already in flight for a deployment.
 var ErrBusy = errors.New("backup: a backup is already in progress")
 
+// Busy reports whether a backup is running on this agent, so the API can
+// answer 409 backup_in_progress before starting an operation.
+func (o *Orchestrator) Busy() bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return len(o.busy) > 0
+}
+
 // RunToBackup does one backup end to end (guide §16.3). It always leaves
 // the stack running; a stack already stopped stays stopped.
 func (o *Orchestrator) RunToBackup(ctx context.Context, req BackupRequest) (*BackupResult, error) {
@@ -130,7 +138,9 @@ func (o *Orchestrator) RunToBackup(ctx context.Context, req BackupRequest) (*Bac
 	if o.busy == nil {
 		o.busy = map[string]bool{}
 	}
-	if o.busy[req.DeploymentID] {
+	// One backup at a time per agent (guide §16.3): a second backup,
+	// of any deployment, is refused while one runs.
+	if len(o.busy) > 0 {
 		o.mu.Unlock()
 		return nil, ErrBusy
 	}
@@ -351,7 +361,7 @@ func (o *Orchestrator) resolveCredentials(ctx context.Context, targetName string
 }
 
 func (o *Orchestrator) objectBase(target Target, depID, backupID string) string {
-	return strings.TrimSuffix(target.Prefix, "/") + "/" + depID + "/" + backupID
+	return objBase(target, depID, backupID)
 }
 
 func (o *Orchestrator) specBytes(ctx context.Context, depID string) ([]byte, error) {

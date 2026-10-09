@@ -1,0 +1,13 @@
+{
+  "fields": {
+    "u": "https://cp.example.com",
+    "t": "EBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8",
+    "p": "sha256:505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
+    "l": {
+      "pool": "default",
+      "region": "nyc3"
+    }
+  },
+  "setup_code": "sca1.eyJ1IjoiaHR0cHM6Ly9jcC5leGFtcGxlLmNvbSIsInQiOiJFQkVTRXhRVkZoY1lHUm9iSEIwZUh5QWhJaU1rSlNZbktDa3FLeXd0TGk4IiwicCI6InNoYTI1Njo1MDUxNTI1MzU0NTU1NjU3NTg1OTVhNWI1YzVkNWU1ZjYwNjE2MjYzNjQ2NTY2Njc2ODY5NmE2YjZjNmQ2ZTZmIiwibCI6eyJwb29sIjoiZGVmYXVsdCIsInJlZ2lvbiI6Im55YzMifX0",
+  "spec": "guide §5.1: \"sca1.\" + base64url (no padding) of the JSON object {u,t,p?,l?,v?}"
+}

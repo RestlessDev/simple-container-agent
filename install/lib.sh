@@ -22,6 +22,7 @@ sca_parse_flags() {
 	sca_data_device=
 	sca_no_data_disk=0
 	sca_version=
+	sca_release_url=
 	sca_yes=0
 	sca_allow_old_podman=0
 	sca_no_register=0
@@ -50,6 +51,9 @@ sca_parse_flags() {
 		--version)
 			[ "$#" -ge 2 ] || sca_usage "flag $1 needs an argument"
 			sca_version=$2; shift 2 ;;
+		--release-base)
+			[ "$#" -ge 2 ] || sca_usage "flag $1 needs an argument"
+			sca_release_url=$2; shift 2 ;;
 		--yes)
 			sca_yes=1; shift ;;
 		--allow-old-podman)
@@ -83,6 +87,9 @@ usage: install.sh [flags]
   --data-device DEV         format and mount an XFS data disk
   --no-data-disk            use the root filesystem (no project quota)
   --version V               agent version (default: latest release)
+  --release-base URL        download the agent from URL/ instead of GitHub
+                            Releases (self-hosted mirror: URL must serve
+                            scagent_linux_<arch>.tar.gz and SHA256SUMS)
   --yes                     accept destructive actions without prompting
   --allow-old-podman        allow Podman < 4.9 (not recommended)
   --no-register             install but do not register
@@ -90,7 +97,9 @@ usage: install.sh [flags]
   --allow-insecure-cp       dev only: register against a self-signed CP
 
 Environment: SCA_SETUP_CODE, SCA_CP_URL, SCA_TOKEN, SCA_CP_PIN,
-SCA_DATA_DEVICE, SCA_VERSION, SCA_LOCAL_BINARY, SCA_YES.
+SCA_DATA_DEVICE, SCA_VERSION, SCA_RELEASE_BASE, SCA_LOCAL_BINARY, SCA_YES,
+SCA_ADMIN_SSH_CIDRS (comma-separated CIDRs allowed to SSH once the
+firewall is applied; empty = SSH closed).
 EOF
 	[ -n "$1" ] && exit 2
 	exit 0
@@ -105,7 +114,14 @@ sca_apply_env() {
 	[ -z "$sca_cp_pin" ] && sca_cp_pin=${SCA_CP_PIN:-}
 	[ -z "$sca_data_device" ] && sca_data_device=${SCA_DATA_DEVICE:-}
 	[ -z "$sca_version" ] && sca_version=${SCA_VERSION:-}
-	[ "$sca_yes" -eq 0 ] && [ "${SCA_YES:-0}" = "1" ] && sca_yes=1
+	[ -z "$sca_release_url" ] && sca_release_url=${SCA_RELEASE_BASE:-}
+	if [ "$sca_yes" -eq 0 ] && [ "${SCA_YES:-0}" = "1" ]; then
+		sca_yes=1
+	fi
+	# Never end on a failed test: under `set -e` a non-zero return from
+	# this function aborted the whole installer silently whenever
+	# SCA_YES was unset.
+	return 0
 }
 
 # sca_validate_input checks the flag combinations and the setup-code
@@ -123,6 +139,10 @@ sca_validate_input() {
 	if [ -n "$sca_cp_url" ] && [ -z "$sca_token" ]; then
 		sca_fail "--cp-url requires --token"
 	fi
+	case "$sca_release_url" in
+	''|https://*) : ;;
+	*) sca_fail "--release-base must be an https:// URL" ;;
+	esac
 	if [ "$sca_allow_insecure_cp" -eq 1 ] && [ -n "$sca_cp_pin" ]; then
 		sca_fail "--allow-insecure-cp is unnecessary when a pin is provided"
 	fi
@@ -190,6 +210,9 @@ sca_check_clock() {
 # sca_install_packages installs the runtime packages. On Ubuntu 22.04 the
 # distro Podman is too old; fail unless --allow-old-podman.
 sca_install_packages() {
+	# Fresh cloud images often ship without package lists.
+	export DEBIAN_FRONTEND=noninteractive
+	sca_run apt-get update -q
 	sca_apt_install podman nftables wireguard-tools xfsprogs iproute2 curl ca-certificates uidmap
 }
 
@@ -473,16 +496,9 @@ sca_install_binary() {
 	x86_64) arch=amd64 ;;
 	aarch64) arch=arm64 ;;
 	esac
-	ver=$sca_version
-	[ -n "$ver" ] || ver=latest
-	base="https://github.com/RestlessDev/simple-container-agent/releases"
-	if [ "$ver" = "latest" ]; then
-		url="$base/latest/download/scagent_linux_${arch}.tar.gz"
-		sums_url="$base/latest/download/SHA256SUMS"
-	else
-		url="$base/download/v${ver}/scagent_linux_${arch}.tar.gz"
-		sums_url="$base/download/v${ver}/SHA256SUMS"
-	fi
+	base=$(sca_asset_base)
+	url="$base/scagent_linux_${arch}.tar.gz"
+	sums_url="$base/SHA256SUMS"
 	tmp=$(mktemp -d)
 	sca_run curl -fsSL -o "$tmp/agent.tar.gz" "$url"
 	sca_run curl -fsSL -o "$tmp/SHA256SUMS" "$sums_url"
@@ -491,6 +507,22 @@ sca_install_binary() {
 	sca_run tar -xzf "$tmp/agent.tar.gz" -C "$tmp"
 	sca_run install -m 0755 "$tmp/scagent" /usr/local/bin/scagent
 	rm -rf "$tmp"
+}
+
+# sca_asset_base prints the URL directory holding the release assets:
+# --release-base/SCA_RELEASE_BASE when set (a self-hosted mirror), else
+# the GitHub release for --version (or the latest release).
+sca_asset_base() {
+	if [ -n "${sca_release_url:-}" ]; then
+		printf '%s' "${sca_release_url%/}"
+		return 0
+	fi
+	gh="https://github.com/RestlessDev/simple-container-agent/releases"
+	if [ -z "${sca_version:-}" ] || [ "$sca_version" = "latest" ]; then
+		printf '%s/latest/download' "$gh"
+	else
+		printf '%s/download/v%s' "$gh" "${sca_version#v}"
+	fi
 }
 
 # --- users/dirs --------------------------------------------------------
@@ -555,9 +587,24 @@ sca_install_units() {
 	sca_run install -m 0644 "$sca_units_dir/scagent.service" "${sca_root:-}/etc/systemd/system/scagent.service"
 	sca_run install -m 0644 "$sca_units_dir/scagent-firewall.service" "${sca_root:-}/etc/systemd/system/scagent-firewall.service"
 	sca_run install -m 0644 "$sca_units_dir/scagent-update.service" "${sca_root:-}/etc/systemd/system/scagent-update.service"
+	sca_release_dropin
 	sca_run systemctl daemon-reload
 	sca_run systemctl enable scagent-firewall.service
 	sca_run systemctl enable scagent.service
+}
+
+# sca_release_dropin lets self-update (POST /v1/agent/upgrade) download
+# from the self-hosted release host the agent was installed from: the
+# agent only downloads upgrades from GitHub unless SCA_UPDATE_ALLOWED_HOSTS
+# names other hosts. Without --release-base nothing is written.
+sca_release_dropin() {
+	[ -n "${sca_release_url:-}" ] || return 0
+	host=$(printf '%s' "$sca_release_url" | sed -e 's#^https://##' -e 's#[/:].*$##')
+	[ -n "$host" ] || return 0
+	dir=${sca_root:-}/etc/systemd/system/scagent.service.d
+	mkdir -p "$dir"
+	printf '[Service]\nEnvironment=SCA_UPDATE_ALLOWED_HOSTS=github.com,githubusercontent.com,%s\n' "$host" > "$dir/10-release-host.conf"
+	chmod 0644 "$dir/10-release-host.conf"
 }
 
 # sca_start_services starts the firewall (which applies the fleet rules)
@@ -607,7 +654,7 @@ sca_register() {
 
 # sca_is_registered returns 0 if the agent is already registered.
 sca_is_registered() {
-	[ -f "${sca_root:-}/var/lib/scagent/state.db" ] && [ -f "${sca_root:-}/var/lib/scagent/keys/agent.key" ]
+	[ -f "${sca_root:-}/var/lib/scagent/state.db" ] && [ -f "${sca_root:-}/var/lib/scagent/keys/sign.key" ]
 }
 
 # --- doctor ------------------------------------------------------------
@@ -630,6 +677,7 @@ sca_dry_run() {
 	sca_log "  packages: podman nftables wireguard-tools xfsprogs iproute2 curl ca-certificates uidmap"
 	sca_log "  data device: ${sca_data_device:-auto}"
 	sca_log "  version: ${sca_version:-latest}"
+	sca_log "  download from: $(sca_asset_base)"
 	if [ -n "$sca_setup_code" ]; then
 		sca_log "  setup code: $(sca_redact "$sca_setup_code")"
 	fi

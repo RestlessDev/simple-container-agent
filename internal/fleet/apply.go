@@ -214,6 +214,9 @@ func (m *Manager) notify(b apitypes.SignedBundle) {
 	if m.OnMetricsURL != nil {
 		m.OnMetricsURL(b.MetricsURL)
 	}
+	if m.OnBackupTargets != nil && len(b.BackupTargets) > 0 {
+		m.OnBackupTargets(b.BackupTargets)
+	}
 }
 
 // emitApplied publishes the config.applied event (guide §15.3).

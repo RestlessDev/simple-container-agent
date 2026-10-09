@@ -785,3 +785,19 @@ func TestCreate_ConcurrentDifferentDeploymentsOK(t *testing.T) {
 		t.Fatalf("containers = %d, want 4", cs)
 	}
 }
+
+// guide §15.3: a successful create appends deployment.created.
+func TestCreate_EmitsDeploymentCreated(t *testing.T) {
+	env := newTestEngine(t)
+	createAndWait(t, env, happyReq())
+	evs, err := env.st.EventsSince(context.Background(), 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range evs {
+		if e.Type == apitypes.EventDeploymentCreated && e.DeploymentID == "app-1" {
+			return
+		}
+	}
+	t.Fatalf("no deployment.created event among %d events", len(evs))
+}

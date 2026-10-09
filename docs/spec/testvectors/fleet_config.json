@@ -1,0 +1,48 @@
+{
+  "canonical_json": "{\"api_sources\":null,\"backup_targets\":null,\"core_endpoint\":\"core.example.com:51820\",\"cp_keys\":[{\"ed25519\":\"Kay64UG8yvCyLhqU000LxzYeUm0L/hLIl5S8kyKWbdc=\",\"id\":\"k1\",\"role\":\"admin\"}],\"cp_tls_client_spki\":[\"sha256:707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f\"],\"data_path\":\"wireguard\",\"feature_flags\":{\"exec\":false},\"generation\":42,\"heartbeat_interval_s\":30,\"issued_at\":\"2026-09-20T15:00:00Z\",\"metrics_url\":null,\"min_agent_version\":\"\",\"overlay\":{\"cidr\":\"10.77.0.0/16\",\"listen_port\":51820},\"proxy_groups\":{\"default\":[{\"api\":true,\"name\":\"core-1\",\"tunnel_ip\":\"10.77.1.5\",\"wg_public_key\":\"kJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq8=\"}]},\"signed_by\":\"k1\",\"webhook_url\":\"https://cp.example.com/api/agents/events\"}",
+  "ed25519_public_key_b64": "Kay64UG8yvCyLhqU000LxzYeUm0L/hLIl5S8kyKWbdc=",
+  "ed25519_seed_hex": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+  "signature": "dFIdukwk-7bRbOdaYc9uguI1F0kmu2oxF6iCQZlk_7NqT7ExBuiKlFDo-Feqzhhx6-NeMFhLienwO3kC9L76Aw",
+  "signed_bundle": {
+    "api_sources": null,
+    "backup_targets": null,
+    "core_endpoint": "core.example.com:51820",
+    "cp_keys": [
+      {
+        "ed25519": "Kay64UG8yvCyLhqU000LxzYeUm0L/hLIl5S8kyKWbdc=",
+        "id": "k1",
+        "role": "admin"
+      }
+    ],
+    "cp_tls_client_spki": [
+      "sha256:707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f"
+    ],
+    "data_path": "wireguard",
+    "feature_flags": {
+      "exec": false
+    },
+    "generation": 42,
+    "heartbeat_interval_s": 30,
+    "issued_at": "2026-09-20T15:00:00Z",
+    "metrics_url": null,
+    "min_agent_version": "",
+    "overlay": {
+      "cidr": "10.77.0.0/16",
+      "listen_port": 51820
+    },
+    "proxy_groups": {
+      "default": [
+        {
+          "api": true,
+          "name": "core-1",
+          "tunnel_ip": "10.77.1.5",
+          "wg_public_key": "kJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq8="
+        }
+      ]
+    },
+    "signature": "dFIdukwk-7bRbOdaYc9uguI1F0kmu2oxF6iCQZlk_7NqT7ExBuiKlFDo-Feqzhhx6-NeMFhLienwO3kC9L76Aw",
+    "signed_by": "k1",
+    "webhook_url": "https://cp.example.com/api/agents/events"
+  },
+  "spec": "guide §17.1: Ed25519 over the canonical JSON of the bundle exactly as sent (keys sorted at every level, no whitespace, UTF-8, arrays in order, null and empty fields kept as sent) with the \"signature\" field removed and \"signed_by\" present; signature base64url, no padding"
+}

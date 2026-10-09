@@ -19,6 +19,7 @@ import (
 	"github.com/RestlessDev/simple-container-agent/internal/quota"
 	"github.com/RestlessDev/simple-container-agent/internal/state"
 	"github.com/RestlessDev/simple-container-agent/internal/sys"
+	"github.com/RestlessDev/simple-container-agent/pkg/apitypes"
 )
 
 // Deps is everything the reconciler needs.
@@ -153,9 +154,56 @@ func (r *Reconciler) watchEvents(ctx context.Context, events <-chan podman.Event
 				return
 			}
 			if ev.Labels[engineManagedLabel] == "true" {
+				r.emitServiceEvent(ctx, ev)
 				r.Kick(ev.Labels[engineDeploymentLabel])
 			}
 		}
+	}
+}
+
+// emitServiceEvent records the container-level lifecycle events of guide
+// §15.3 from Podman's event stream: service.started (start),
+// service.died (died/die, with exit_code and oom_killed) and
+// service.unhealthy (a health_status event reporting unhealthy).
+// service.oom and service.crashloop come from the pass itself.
+func (r *Reconciler) emitServiceEvent(ctx context.Context, ev podman.Event) {
+	depID := ev.Labels[engineDeploymentLabel]
+	svc := ev.Labels[engineServiceLabel]
+	if depID == "" || svc == "" {
+		return
+	}
+	var typ string
+	data := map[string]any{"container_id": ev.ID}
+	switch ev.Action {
+	case "start":
+		typ = apitypes.EventServiceStarted
+	case "died", "die":
+		typ = apitypes.EventServiceDied
+		data["exit_code"] = ev.ExitCode
+		oom := false
+		if info, err := r.deps.Podman.InspectContainer(ctx, ev.ID); err == nil {
+			oom = info.OOMKilled
+			if ev.ExitCode == 0 && info.ExitCode != 0 {
+				data["exit_code"] = info.ExitCode
+			}
+		}
+		data["oom_killed"] = oom
+	case "health_status":
+		if ev.Health != "unhealthy" {
+			return
+		}
+		typ = apitypes.EventServiceUnhealthy
+	default:
+		return
+	}
+	ts := ev.Time
+	if ts.IsZero() {
+		ts = r.deps.Clock.Now()
+	}
+	if _, err := r.deps.Store.AppendEvent(ctx, state.Event{
+		TS: ts.UTC(), Type: typ, DeploymentID: depID, Service: svc, DataJSON: mustJSON(data),
+	}); err != nil {
+		r.deps.Log.Warn("reconcile: append service event", "type", typ, "deployment", depID, "err", err)
 	}
 }
 
@@ -287,9 +335,10 @@ func (r *Reconciler) execute(ctx context.Context, desired DesiredState, observed
 		case ActionEmitOOM:
 			if _, err := r.deps.Store.AppendEvent(ctx, state.Event{
 				TS:           now,
-				Type:         "service.oom",
+				Type:         apitypes.EventServiceOOM,
 				DeploymentID: a.Deployment,
-				DataJSON:     mustJSON(map[string]string{"service": a.Service, "container_id": a.Resource}),
+				Service:      a.Service,
+				DataJSON:     mustJSON(map[string]string{"container_id": a.Resource}),
 			}); err != nil {
 				report.Errors = append(report.Errors, err)
 				continue
@@ -304,9 +353,10 @@ func (r *Reconciler) execute(ctx context.Context, desired DesiredState, observed
 			hist.Crashlooping[a.Deployment] = true
 			_, _ = r.deps.Store.AppendEvent(ctx, state.Event{
 				TS:           now,
-				Type:         "service.crashloop",
+				Type:         apitypes.EventServiceCrashloop,
 				DeploymentID: a.Deployment,
-				DataJSON:     mustJSON(map[string]string{"service": a.Service}),
+				Service:      a.Service,
+				DataJSON:     []byte("{}"),
 			})
 			report.Actions = append(report.Actions, a)
 		case ActionResetBackoff:
@@ -416,6 +466,7 @@ func mustJSON(v any) []byte {
 const (
 	engineManagedLabel    = "scagent.managed"
 	engineDeploymentLabel = "scagent.deployment"
+	engineServiceLabel    = "scagent.service"
 )
 
 var _ FirewallSync = (*firewall.Applier)(nil)

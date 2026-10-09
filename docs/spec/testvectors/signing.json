@@ -1,0 +1,72 @@
+{
+  "canonical_query_example": {
+    "canonical": "a=1&a=3&b=2&c=x+y",
+    "raw": "b=2&a=3&a=1&c=x%20y"
+  },
+  "ed25519_public_key_b64": "A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=",
+  "ed25519_seed_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "key_id": "k1",
+  "requests": [
+    {
+      "description": "guide §7.2 worked example",
+      "method": "POST",
+      "path": "/v1/deployments/app-7f3a9c/redeploy",
+      "query": "service=web",
+      "body": "{\"pull\":true}",
+      "timestamp": 1789946012,
+      "nonce": "Zx3yQp0mF7aBn2cD9eG5hA",
+      "canonical_string": "SCA-ED25519-V1\nPOST\n/v1/deployments/app-7f3a9c/redeploy\nservice=web\n1789946012\nZx3yQp0mF7aBn2cD9eG5hA\n8081cbce3f652737d5e9f39909f08a109cb4d6f80e954d3538c608d58811952f",
+      "body_sha256": "8081cbce3f652737d5e9f39909f08a109cb4d6f80e954d3538c608d58811952f",
+      "x_sca_signature": "JpNB-aqKlYn_Ws_8Uo8Mfz8j2LS-siKCTk_5ZxDQ8AUFfUVkpGfC6lcV_cghM56B0LwQ1-DOQUnAc35Sl6j-AA"
+    },
+    {
+      "description": "GET, no query, empty body",
+      "method": "GET",
+      "path": "/v1/agent/info",
+      "query": "",
+      "body": "",
+      "timestamp": 1789946012,
+      "nonce": "AAAAAAAAAAAAAAAAAAAAAA",
+      "canonical_string": "SCA-ED25519-V1\nGET\n/v1/agent/info\n\n1789946012\nAAAAAAAAAAAAAAAAAAAAAA\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "x_sca_signature": "A4Iwv9fKY4apOiu_0Squql2wc6OjVGyunjSqclHt-VH035E_EDdU5SqV7HKw0eFVjaOtGjF4eEeOduTVAWF2AA"
+    },
+    {
+      "description": "query parameters sorted by key then value; spaces as +",
+      "method": "GET",
+      "path": "/v1/deployments",
+      "query": "state=running&label=tier%3Dgold&label=env=prod%20eu",
+      "body": "",
+      "timestamp": 1789946013,
+      "nonce": "nonce-with_dash-0001",
+      "canonical_string": "SCA-ED25519-V1\nGET\n/v1/deployments\nlabel=env%3Dprod+eu&label=tier%3Dgold&state=running\n1789946013\nnonce-with_dash-0001\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "x_sca_signature": "-9PEesL-OIp1nD816dU8GXLlY-6iqbG98E9uQJb45P4qcl1ekIpqDap1p1lmh9lv4lPLRbb-UDl7VJK8omAiAA"
+    },
+    {
+      "description": "escaped path is signed as sent (%2F kept)",
+      "method": "GET",
+      "path": "/v1/hostnames/a%2Fb.example.com",
+      "query": "",
+      "body": "",
+      "timestamp": 1789946014,
+      "nonce": "Q1w2E3r4T5y6U7i8O9p0Aa",
+      "canonical_string": "SCA-ED25519-V1\nGET\n/v1/hostnames/a%2Fb.example.com\n\n1789946014\nQ1w2E3r4T5y6U7i8O9p0Aa\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "x_sca_signature": "9zRbCJlBVHD80yU078yFxLZDNkrzKtQ5bDVV7QzDX6VPddQthKeRJ83E6rSI1x3nJpUMFGR2jpyOAZ6jG1gEBQ"
+    },
+    {
+      "description": "DELETE with query, empty body",
+      "method": "DELETE",
+      "path": "/v1/deployments/app-7f3a9c",
+      "query": "purge_volumes=true&wait=true",
+      "body": "",
+      "timestamp": 1789946015,
+      "nonce": "deleteNonce0000000000x",
+      "canonical_string": "SCA-ED25519-V1\nDELETE\n/v1/deployments/app-7f3a9c\npurge_volumes=true&wait=true\n1789946015\ndeleteNonce0000000000x\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "x_sca_signature": "OWqw0FxpzHwk7mGBZeBKv7DL27sQPzUaeY5gNv403bJaDaTJCX-P_zMxxYQsRW6zpNfAz6MWiLqbmzj2fa3DCA"
+    }
+  ],
+  "spec": "guide §7.2: canonical string = 7 lines joined by \\n (no trailing newline); X-SCA-Signature = base64url (no padding) Ed25519 signature"
+}

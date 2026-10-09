@@ -1,86 +1,52 @@
 # Operator Guide
 
-This guide is for the operator who runs and maintains a VM hosting
-`simple-container-agent`.
+For the person who runs the VMs that host `simple-container-agent`. Installation itself is described in the [README](../../README.md#deploying-agents-to-new-vms) and in [`docs/deploy/install.md`](../deploy/install.md).
 
-## What the agent does
+## What runs on the VM
 
-`simple-container-agent` is a single Go daemon, `scagent`, that manages
-Podman containers (compose-style stacks) on a dedicated VM on behalf of a
-control plane. It enforces resource limits, publishes container ports over
-an encrypted WireGuard tunnel, manages the VM firewall, and reports logs,
-metrics, capacity and lifecycle events to the control plane over a
-mutually-authenticated TLS API.
+| Component | Where |
+|---|---|
+| `scagent` daemon | `/usr/local/bin/scagent`, unit `scagent.service` (`scagent run --config /etc/scagent/config.yaml`), runs as root with systemd hardening (rootful Podman). |
+| Firewall loader | `scagent-firewall.service`: applies the agent's nftables table (`inet scagent`) before containers start at boot. |
+| Upgrade watchdog | `scagent-update.service`: restores the previous binary (`scagent.prev`) if an upgraded agent fails to start. |
+| Local config | `/etc/scagent/config.yaml` (never overwritten by the installer or the CP). |
+| State | `/var/lib/scagent` (SQLite state, identity keys under `keys/`, audit log) — the data disk mount point. |
+| Containers | Rootful Podman, graph root `/var/lib/scagent/containers`; every container carries the `scagent.managed=true` label. |
 
-## Installation
+Running containers belong to Podman: restarting or upgrading the agent never restarts tenant workloads.
 
-```bash
-curl -fsSL https://install.sccontainer.io | sh
-```
+## Everyday commands
 
-The installer places the daemon at `/usr/local/bin/scagent`, installs a
-systemd unit `scagent.service`, and prints next steps. Registration (the
-VM joining a control plane) is typically driven by the control plane via a
-registration script (`scagent register` or the control-plane pushed
-fleet config).
+- `systemctl status scagent`, `journalctl -u scagent -f` — daemon status and structured logs (grep for a deployment or operation id).
+- `scagent doctor` — checks podman, state, identity, registration, nft, wireguard, quota and disk; prints one line per check and exits non-zero if any fails.
+- `scagent config check` — validate `/etc/scagent/config.yaml` (also run at startup); apply edits with `systemctl restart scagent`.
+- `scagent version`.
+- `podman ps --filter label=scagent.managed=true` — the managed containers (read-only inspection; change things through the API).
 
-## Day-2 operations
+## Local configuration
 
-The daemon exposes a small admin surface, `scactl`, and an admin API on
-the agent. Prefer the control plane for day-2 changes; `scactl` is the
-on-host escape hatch for a locked-out VM. It is protected by mTLS with a
-pin to a locally configured admin key.
+`/etc/scagent/config.yaml` holds the settings the CP cannot override (README §18.2). The ones operators change most:
 
-### Lifecycle
+| Key | Default | Meaning |
+|---|---|---|
+| `firewall.admin_ssh_cidrs` | `[]` | CIDRs allowed to SSH once the firewall is applied. Empty closes SSH. The installer sets it from `SCA_ADMIN_SSH_CIDRS`. |
+| `features.exec` | `false` | Whether `POST /deployments/{id}/exec` may be enabled at all (the CP must also set the `exec` fleet flag). |
+| `features.registry_allowlist` | `[]` | Registry hosts tenants may pull from (empty = any). |
+| `limits.max_deployments` | `50` | Deployment count limit. |
+| `limits.overcommit.{cpu,memory,disk}` | `4.0 / 1.0 / 1.0` | Overcommit factors. |
+| `limits.reserve_memory`, `limits.reserve_cpu_millicores` | `512MiB`, `1000` | Reserved for the OS and agent. |
+| `ports.range` | `[20000, 39999]` | Host-port range for published ports. |
+| `disk.low_free_percent` | `10` | Below this, new deployments/starts are refused and images pruned. |
+| `backup.recovery_public_key` | — | Offline X25519 key (base64) added to every backup. |
+| `backup.staging_dir`, `backup.bandwidth_limit`, `backup.allow_insecure_endpoint` | — | Backup staging location, upload cap, plain-HTTP S3 for MinIO in development. |
+| `wireguard.allow_direct` | `false` | Permit direct mode (no tunnel); development and trusted private networks only. |
+| `firewall.allow_broad_cidrs` | `false` | Permit proxy-group prefixes broader than `/16` (`/48`) in direct mode. |
 
-- `systemctl status scagent` — health of the daemon.
-- `scagent doctor` — on-host self-check (returns non-zero and prints
-  FAIL lines when something is broken).
-- Restart: `systemctl restart scagent` (running containers are owned by
-  Podman, so an agent restart never restarts tenant workloads).
+## Upgrades
 
-### Inspecting deployments
+The CP sends `POST /v1/agent/upgrade` (README §10.7, §18.1). The agent verifies the release signature with the key compiled into it, downloads only from GitHub or the release host it was installed from, swaps the binary, and rolls back automatically if the new version is not healthy within 60 seconds.
 
-- `scactl deployments` — list deployments.
-- `scactl deployment get <id>` — a deployment's detail and state.
-- `scactl deployment logs <id> [--service s]` — container logs.
-- `scactl deployment metrics <id>` — live metrics.
+## Removing an agent
 
-### Backups
-
-Backups are client-side encrypted and stored to configured S3-compatible
-targets.
-
-- `scactl backup list` — list targets and recent backups.
-- `scactl backup create <id> --target T` — start a backup.
-- `scactl backup verify <id> --backup-id B` — verify a backup's manifest
-  and parts.
-- `scactl backup restore <id> --backup-id B --target T` — restore.
-
-## Health and failure model
-
-`scagent doctor` checks ordering, the firewall, identity, storage,
-connectivity to the control plane, the WireGuard tunnel, and whether
-registration is valid. A FAIL line means the item is broken; a warning
-line is informational.
-
-If the agent loses the control plane it keeps running and managing local
-workloads; it cannot apply new fleet config until it reconnects. The
-typical recovery is to fix connectivity and (if the agent rotated its
-state) re-establish a signed fleet bundle.
-
-## Logs
-
-The agent logs structured (slog) lines to stderr/journald. `journalctl
--u scagent`, or `scagent doctor logs` when running as a non-root user.
-
-## Uninstalling
-
-```bash
-systemctl disable --now scagent
-scagent uninstall
-```
-
-Uninstall removes the unit, the binary, and (with `--purge`) the agent's
-state under its data directory. It does not touch tenant containers or
-images unless asked with `--purge-containers`.
+- Preferred: the CP calls `POST /v1/agent/decommission` with `{"confirm":"<agent_id>"}` — deletes every stack, the firewall table, the tunnel, secrets and keys — and removes the agent's peer file on the core. Then destroy the VM, or install again with a new setup code.
+- Manual cleanup on a VM you keep: `sh install/uninstall.sh` from the installer bundle stops and disables the units and removes the binary, config, Podman/sysctl fragments and **all of `/var/lib/scagent`** (state, keys and container storage). Decommission first so containers and the firewall are gone; the data-disk entry in `/etc/fstab` is left in place.

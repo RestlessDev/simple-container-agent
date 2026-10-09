@@ -1,0 +1,48 @@
+{
+  "cases": [
+    {
+      "description": "env_secret for deployment app-7f3a9c",
+      "aad": "app-7f3a9c|env_secret",
+      "plaintext": "{\"DB_PASSWORD\":\"s3cr3t\"}",
+      "sealed": {
+        "v": 1,
+        "enc": "evA98Vni11dRwaiOtanoeYjxONznWW69o61_C7BKhzQ",
+        "ct": "dRoJZUXDEryznpNT3OFlpI2tISjj2eLBsLiaAg08BEfbId85huzQBw"
+      }
+    },
+    {
+      "description": "registry_auth for ghcr.io",
+      "aad": "app-7f3a9c|registry_auth|ghcr.io",
+      "plaintext": "{\"username\":\"bot\",\"password\":\"ghp_example\"}",
+      "sealed": {
+        "v": 1,
+        "enc": "EEXh6QK3jX90xmhxawIr1RM3jVUqUm1lM-8W4oZ0nD0",
+        "ct": "pv09-4ccafNYFCY3DOjqQvkbWA6LR5QfWCWxeVJVrC1hURoO36Zz3Dr0r8WzlA_UqjOc5APQsYRsxcg"
+      }
+    },
+    {
+      "description": "backup target credentials",
+      "aad": "agent|backup_target|b2-main",
+      "plaintext": "{\"access_key_id\":\"AKIAEXAMPLE\",\"secret_access_key\":\"wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY\"}",
+      "sealed": {
+        "v": 1,
+        "enc": "CkJEGH4CDBtR1RUCWTMiABIXwds7yRv4N0kcm3GAdgU",
+        "ct": "nYTGLP8aZjCmWeT6yrkzh1yjdBh5e22dcx2PnyvgGeHuS982b5feaNLXyYw1N6bepyMyPcouZxelNLEzOnpruWgqySvLC7NToBH9R_SCABDGj7AlIwOjLgS2nzwi94KQCTP1r4ctOhrVRS3Dr6Y"
+      }
+    },
+    {
+      "description": "restore key for new deployment app-7f3a9c-new",
+      "aad": "app-7f3a9c-new|restore_key",
+      "plaintext": "{\"kid\":\"app-1\",\"data_key\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=\"}",
+      "sealed": {
+        "v": 1,
+        "enc": "cp1lYdLyePTXCgQQUC-BJJt1aJp7Df601Imu1tSB42I",
+        "ct": "NmR138mMBPMzmHDaNcpAYOyKGx_RN2S9q1GXs3NjQXSyml9fyMDI2mnQUWfWKFa_BL7zA5Y554FCrbiQp1UlCvgJdWazi2OVmrdjaf6RgOSFR9eH5jHux14"
+      }
+    }
+  ],
+  "info": "scagent-sealed-v1",
+  "recipient_private_key_b64": "X2YaL3DkQHziZMbseSsT+vEisHMRCK/oh9KnmUOH1CE=",
+  "recipient_public_key_b64": "sln27pLcugERhQsTs/bczIJ3JvmwgjWrYpIraz8/Khk=",
+  "spec": "guide §8.2: HPKE RFC 9180 base mode, DHKEM(X25519, HKDF-SHA256) / HKDF-SHA256 / ChaCha20-Poly1305, info \"scagent-sealed-v1\"; enc and ct are base64url without padding. Ciphertexts are randomized: implementations must OPEN these with the private key (and may compare their own seal output only when they can fix the ephemeral key)."
+}

@@ -171,3 +171,41 @@ func TestSchedule_MissedMoreThanAnHourLateSkipped(t *testing.T) {
 		t.Fatalf("expected the late run to be skipped, but it ran: %v", ran)
 	}
 }
+
+// A run that fell due less than an hour before the agent started is run
+// once at startup — unless the persisted last_backup_at shows it already
+// happened (guide §16.4).
+func TestSchedule_CatchesUpRecentMissedRunOnce(t *testing.T) {
+	now := time.Date(2026, 9, 20, 3, 30, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name string
+		last time.Time
+		want int
+	}{
+		{"missed", time.Time{}, 1},
+		{"already ran", time.Date(2026, 9, 20, 3, 5, 0, 0, time.UTC), 0},
+	} {
+		var mu sync.Mutex
+		ran := 0
+		s := &Schedule{
+			Provider: func(context.Context) ([]ScheduledDeployment, error) {
+				return []ScheduledDeployment{{DeploymentID: "app-1", Target: "b2", Schedule: "0 3 * * *", LastBackupAt: tc.last}}, nil
+			},
+			RunOne: func(context.Context, string) (string, error) {
+				mu.Lock()
+				ran++
+				mu.Unlock()
+				return "id", nil
+			},
+			Now: func() time.Time { return now },
+		}
+		s.Start(context.Background())
+		time.Sleep(200 * time.Millisecond)
+		s.Stop()
+		mu.Lock()
+		if ran != tc.want {
+			t.Fatalf("%s: ran %d times, want %d", tc.name, ran, tc.want)
+		}
+		mu.Unlock()
+	}
+}

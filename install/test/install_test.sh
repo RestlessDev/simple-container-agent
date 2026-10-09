@@ -575,6 +575,92 @@ test_upgrade_watchdog_units_installed() {
 	sca_teardown
 }
 
+test_release_base_used_for_download() {
+	sca_begin test_release_base_used_for_download
+	sca_sandbox
+	sca_stub curl
+	sca_stub tar
+	sca_stub install
+	sca_stub sha256sum
+	unset SCA_LOCAL_BINARY
+	sca_source_lib
+	sca_version=
+	sca_release_url=https://mirror.example.com/scagent/0.1.0/
+	sca_install_binary
+	log=$(sca_stub_log)
+	sca_assert_contains "$log" "<https://mirror.example.com/scagent/0.1.0/scagent_linux_"
+	sca_assert_contains "$log" "<https://mirror.example.com/scagent/0.1.0/SHA256SUMS>"
+	sca_assert_not_contains "$log" "github.com"
+	sca_ok
+	sca_teardown
+}
+
+test_release_base_must_be_https() {
+	sca_begin test_release_base_must_be_https
+	sca_sandbox
+	sca_source_lib
+	if (sca_parse_flags --release-base http://mirror.example.com/x && sca_apply_env && sca_validate_input) 2>/dev/null; then
+		sca_fail "plain http release base must be rejected"
+	else
+		sca_ok
+	fi
+	sca_teardown
+}
+
+test_release_host_dropin_allows_upgrades() {
+	sca_begin test_release_host_dropin_allows_upgrades
+	sca_sandbox
+	sca_stub systemctl
+	sca_stub install
+	sca_source_lib
+	sca_release_url=https://releases.example.com:8443/scagent/0.1.0
+	sca_install_units
+	f=$sca_sandbox/etc/systemd/system/scagent.service.d/10-release-host.conf
+	sca_assert_file "$f"
+	sca_assert_contains "$(cat "$f" 2>/dev/null)" "SCA_UPDATE_ALLOWED_HOSTS=github.com,githubusercontent.com,releases.example.com"
+	sca_ok
+	sca_teardown
+}
+
+# Piped into sh (`curl … | sh -s -- …`) the script has no lib.sh beside
+# it: it must fetch the installer bundle from the release base, verify
+# it, and re-run itself from the bundle.
+test_piped_install_bootstraps_bundle() {
+	sca_begin test_piped_install_bootstraps_bundle
+	sca_sandbox
+	repo=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+	mirror=$sca_sandbox/mirror
+	mkdir -p "$mirror"
+	( cd "$repo" && tar -czf "$mirror/scagent-installer.tar.gz" install/install.sh install/lib.sh install/etc install/units )
+	( cd "$mirror" && sha256sum scagent-installer.tar.gz > SHA256SUMS )
+	# curl stub: serve files from the mirror dir by URL basename.
+	cat > "$sca_bin/curl" <<EOF
+#!/bin/sh
+out=; url=
+while [ "\$#" -gt 0 ]; do
+	case "\$1" in
+	-o) out=\$2; shift 2 ;;
+	-*) shift ;;
+	*) url=\$1; shift ;;
+	esac
+done
+printf 'curl <%s>\n' "\$url" >> "$sca_sandbox/stub.log"
+cp "$mirror/\$(basename "\$url")" "\$out"
+EOF
+	chmod +x "$sca_bin/curl"
+	out=$(cd "$sca_sandbox" && sh -s -- --release-base https://mirror.example.com/rel --dry-run < "$repo/install/install.sh" 2>&1) || sca_fail "bootstrap failed: $out"
+	sca_assert_contains "$out" "DRY RUN"
+	sca_assert_contains "$out" "download from: https://mirror.example.com/rel"
+	sca_assert_contains "$(sca_stub_log)" "<https://mirror.example.com/rel/scagent-installer.tar.gz>"
+	# A tampered bundle is refused.
+	printf 'junk' >> "$mirror/scagent-installer.tar.gz"
+	if (cd "$sca_sandbox" && sh -s -- --release-base https://mirror.example.com/rel --dry-run < "$repo/install/install.sh") >/dev/null 2>&1; then
+		sca_fail "tampered bundle must be refused"
+	fi
+	sca_ok
+	sca_teardown
+}
+
 test_preflight_rejects_non_root
 test_preflight_rejects_cgroup_v1
 test_preflight_rejects_old_kernel
@@ -597,6 +683,10 @@ test_ubuntu2204_old_podman_message
 test_rerun_is_idempotent
 test_provision_subid_writes_ranges_and_is_idempotent
 test_upgrade_watchdog_units_installed
+test_release_base_used_for_download
+test_release_base_must_be_https
+test_piped_install_bootstraps_bundle
+test_release_host_dropin_allows_upgrades
 
 printf '\n%d tests, %d failed\n' "$sca_tests_run" "$sca_tests_failed"
 [ "$sca_tests_failed" -eq 0 ]

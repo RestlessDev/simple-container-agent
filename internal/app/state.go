@@ -8,6 +8,7 @@ import (
 	"errors"
 	"sort"
 	"strconv"
+	"time"
 
 	"github.com/RestlessDev/simple-container-agent/internal/apierr"
 	"github.com/RestlessDev/simple-container-agent/internal/apiserver/deployments"
@@ -109,6 +110,23 @@ func (s deploymentState) Get(ctx context.Context, id string, refresh bool) (apit
 		LastError:    lastErr,
 		CreatedAt:    dep.CreatedAt,
 		UpdatedAt:    dep.UpdatedAt,
+	}
+	// Environment values are never returned (guide §9.1): names only.
+	if len(spec.Env) > 0 {
+		out.Env = make(map[string]string, len(spec.Env))
+		for k := range spec.Env {
+			out.Env[k] = "***"
+		}
+	}
+	if spec.Backup != nil {
+		bs := &apitypes.BackupStatus{Target: spec.Backup.Target, Schedule: spec.Backup.Schedule}
+		if raw, err := s.st.KVGet(ctx, backupLastBackupKey+dep.ID); err == nil {
+			var at time.Time
+			if at.UnmarshalText(raw) == nil {
+				bs.LastBackupAt = &at
+			}
+		}
+		out.Backup = bs
 	}
 	svcNames, ports := deriveServicesPorts(ctx, spec, hostPort, s.tunnelIP(ctx))
 	for _, svc := range svcNames {

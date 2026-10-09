@@ -80,19 +80,19 @@ func TestDiscoverBackups_RequestShape(t *testing.T) {
 
 // TestDeleteBackup_RequestShape verifies DELETE /backups/{id}.
 func TestDeleteBackup_RequestShape(t *testing.T) {
-	var gotPath string
+	var gotPath, gotQuery, gotMethod string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotPath = r.URL.Path
+		gotPath, gotQuery, gotMethod = r.URL.Path, r.URL.RawQuery, r.Method
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"id":"op-d","state":"succeeded"}`))
 	}))
 	defer srv.Close()
 	c, _ := New(Options{BaseURL: srv.URL})
-	if _, err := c.DeleteBackup(context.Background(), "dep-1", "b1"); err != nil {
+	if _, err := c.DeleteBackup(context.Background(), "b2", "dep-1", "2026-09-20T03-00-00Z"); err != nil {
 		t.Fatal(err)
 	}
-	if gotPath != "/v1/deployments/dep-1/backups/b1" {
-		t.Fatalf("path = %q", gotPath)
+	if gotMethod != "DELETE" || gotPath != "/v1/backups/2026-09-20T03-00-00Z" || gotQuery != "deployment_id=dep-1&target=b2" {
+		t.Fatalf("request = %s %s?%s", gotMethod, gotPath, gotQuery)
 	}
 }
 

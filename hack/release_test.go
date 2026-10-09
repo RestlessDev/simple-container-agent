@@ -186,3 +186,38 @@ func TestReproducibleBuild(t *testing.T) {
 		t.Fatalf("reproducible build failed:\n  build 1: %s\n  build 2: %s", sums[0], sums[1])
 	}
 }
+
+// TestMkinstallerBundle asserts the release installer bundle carries
+// everything install.sh needs when it bootstraps from `curl | sh`
+// (lib.sh, the config/podman templates and the systemd units).
+func TestMkinstallerBundle(t *testing.T) {
+	if _, err := exec.LookPath("tar"); err != nil {
+		t.Skip("tar not available")
+	}
+	_, file, _, _ := runtime.Caller(0)
+	script := filepath.Join(filepath.Dir(file), "mkinstaller")
+	out := t.TempDir()
+	if b, err := exec.Command("sh", script, out).CombinedOutput(); err != nil {
+		t.Fatalf("mkinstaller: %v\n%s", err, b)
+	}
+	if _, err := os.Stat(filepath.Join(out, "install.sh")); err != nil {
+		t.Fatalf("install.sh not copied: %v", err)
+	}
+	list, err := exec.Command("tar", "-tzf", filepath.Join(out, "scagent-installer.tar.gz")).Output()
+	if err != nil {
+		t.Fatalf("tar -t: %v", err)
+	}
+	for _, want := range []string{
+		"install/install.sh", "install/lib.sh", "install/uninstall.sh",
+		"install/etc/config.yaml.tmpl", "install/etc/containers.conf.tmpl",
+		"install/units/scagent.service", "install/units/scagent-firewall.service",
+		"install/units/scagent-update.service",
+	} {
+		if !strings.Contains(string(list), want+"\n") {
+			t.Fatalf("bundle missing %s:\n%s", want, list)
+		}
+	}
+	if strings.Contains(string(list), "install/test") {
+		t.Fatal("bundle must not ship the installer tests")
+	}
+}

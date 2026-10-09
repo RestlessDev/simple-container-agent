@@ -6,13 +6,19 @@ see the sprint plan in the docs repo.
 
 ## Repository layout
 
-- `cmd/` — entry points: `scagent` (the daemon) and `scactl` (the on-host
-  admin CLI) and `fakecp`, `admin-key`, `sign-release` tools.
+- `cmd/` — entry points: `scagent` (the daemon), `scactl` (a CLI over the
+  Go SDK), `scagent-wg` (the WireGuard sidecar) and `fakecp` (the fake
+  control plane used by the VM harness). `hack/` holds release tooling
+  (`relwrap`, `mkinstaller`, `sign-release`, `verify-release.sh`) and the
+  test-vector generator (`hack/testvectors`).
 - `pkg/` — public packages:
   - `pkg/apitypes` — the API wire types, canonical JSON, and the guide
     fixture contract.
   - `pkg/client` — the Go client for a control plane, whose `RouteTable`
-    is the authoritative list of routes.
+    is the authoritative list of routes; `pkg/client/helpers` (sealing,
+    fleet signing, setup codes).
+  - `pkg/cpkit` — CP-side helpers: registration/heartbeat/config handlers,
+    agent-request and webhook verification, overlay allocation, peer files.
 - `internal/` — implementation:
   - `apiserver/` — the HTTP server and the per-surface handler packages
     (`agentapi`, `deployments`, `logsapi`, `eventsapi`, `metricsapi`,
@@ -24,8 +30,10 @@ see the sprint plan in the docs repo.
   - `engine/`, `podman/`, `compose/`, `firewall/`, `wireguard/`,
     `capacity/`, `state/`, `ops/`, `fleet/`, `identity/`, `register/`,
     `selfupdate/`, `events/`, `version/`.
-- `docs/` — the finished public documentation: `spec/`, `api/`,
-  `guides/`, `deploy/`, and `sprints/`.
+- `docs/` — the public documentation: `spec/` (incl. `testvectors/`),
+  `api/openapi.yaml`, `guides/`, `deploy/`, `releasing.md`. The API guide
+  itself is the body of the root `README.md` (mirrored in the docs repo's
+  `spec/api-documentation.md`, which the guide-fixture tests read).
 - `install/` — the installer and its tests.
 - `dev/` — development scripts including `vm-test.sh` for the VM-based
   integration harness.
@@ -53,18 +61,23 @@ make vm-test            # VM integration tests (needs the VM harness)
 
 ## Debugging
 
-- Logs: journald structured logs from `scagent`; `scagent doctor logs`
-  for a non-root view.
-- Diagnostics: `scagent doctor` prints a numbered health report.
+- Logs: `journalctl -u scagent` (structured slog lines).
+- Diagnostics: `scagent doctor` prints one line per check.
 - The fake control plane (`cmd/fakecp`) drives registration and config
-  without a real CP: `fakecp serve`, then register an agent against it.
+  without a real CP; `dev/vm-test.sh` starts it for the VM suites.
 
 ## Adding a VM-backed test
 
-The integration harness lives in `dev/vm-test.sh` with scenarios under
-`install/test/`. A scenario builds a clean VM, runs the installer, and
-asserts `scagent doctor` shows no `FAIL`. Locally these need libvirt and a
-`default` network (`make vm-up`, then `make vm-test`).
+The harness is `dev/vm-test.sh` (libvirt/QEMU + cloud-init, snapshot
+revert). Integration tests are `//go:build integration` files next to the
+code they test; end-to-end scenarios live in `test/e2e` (`//go:build
+e2e`); installer shell tests are `install/test/install_test.sh` (run with
+`sh`, no VM needed). `make vm-up`, then `make vm-test` (or
+`vm-integration`, `vm-e2e`).
+
+When a wire format changes, regenerate the published vectors with
+`SCA_WRITE_VECTORS=1 go test ./hack/testvectors` (the test fails while
+they are stale).
 
 ## Tooling expectations
 

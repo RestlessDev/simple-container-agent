@@ -101,6 +101,7 @@ func (e *Engine) runCreate(opID string, req apitypes.DeploymentRequest, specHash
 		e.failCreate(ctx, r, err)
 		return
 	}
+	e.emitCreated(ctx, r)
 	if err := e.deps.Ops.Succeed(ctx, opID, r.result); err != nil {
 		e.deps.Log.Error("ops succeed", "op", opID, "err", err)
 	}
@@ -264,4 +265,20 @@ func portRequests(p *compose.Project) []ports.Request {
 		}
 	}
 	return out
+}
+
+// emitCreated appends deployment.created (guide §15.3) once a create or
+// restore has finished successfully; data carries the resulting state.
+func (e *Engine) emitCreated(ctx context.Context, r *run) {
+	st := apitypes.StateStopped
+	if r.willRun {
+		st = apitypes.StateRunning
+	}
+	if _, err := e.deps.Store.AppendEvent(ctx, state.Event{
+		Type:         apitypes.EventDeploymentCreated,
+		DeploymentID: r.depID,
+		DataJSON:     mustJSON(map[string]any{"state": st}),
+	}); err != nil {
+		e.deps.Log.Warn("append created event", "deployment", r.depID, "err", err)
+	}
 }

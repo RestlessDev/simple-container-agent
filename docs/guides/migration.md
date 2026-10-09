@@ -1,61 +1,24 @@
 # Migration Guide
 
-How to move workloads into, within, and out of a fleet managed by
-`simple-container-agent`.
+## Moving a deployment between agents
 
-## From a plain Docker/Podman host
+Migration is backup + restore (README §16.7):
 
-`simple-container-agent` manages Podman compose-style stacks. To adopt an
-existing host:
+1. `POST /v1/deployments/{id}/backups` on the old agent with `"consistency": "stop"` and your recipient key; wait for the operation. The stack is restarted after the snapshot.
+2. Read `<prefix>/<deployment_id>/<backup_id>/manifest.json` from the bucket (or `GET /v1/backups?target=…` on any agent), unwrap the data key with your recipient private key (§16.2), seal `{"kid","data_key"}` to the **new** agent's `enc` key with AAD `<new deployment id>|restore_key`.
+3. `POST /v1/deployments` on the new agent with `restore_from` (and optional `overrides`); it allocates fresh host ports and returns the deployment.
+4. Switch your proxy routes to the new `(tunnel_ip, host_port)`, verify, then `DELETE /v1/deployments/{id}` on the old agent.
 
-1. Install the agent (see the operator guide).
-2. Encode each existing stack as a compose project and deploy it via the
-   control plane. The agent applies the same resource limits and network
-   model you would configure by hand, but it owns the lifecycle.
-3. Point your load at the published tunnel endpoints instead of raw host
-   ports. Support host networking in the stack only where you must; the
-   default is internal + tunnel publication.
+For less downtime: a `live` backup and restore first, then a short `stop` backup for the final copy (there are no incremental backups yet, so the second backup is a full one). `run: once` post-deploy scripts run again on the restored deployment; make them idempotent.
 
-Running containers are owned by Podman; an agent restart or upgrade never
-restarts them. Only explicit lifecycle calls change workload
-state.
+## Replacing a VM
 
-## Moving between VMs
+Agents are replaceable; the CP holds the specs and backups hold the data (§18.5). Provision a new VM with a new setup code, restore or redeploy its deployments there, decommission the old agent (`POST /v1/agent/decommission`), remove its peer file and destroy it.
 
-Because state is in the control plane and workloads are Podman containers,
-you can drain a VM (stop deployments, wait, decommission) and re-provision
-another:
+## Bringing existing containers under the agent
 
-1. `POST /v1/agent/decommission` drains and deregisters the agent.
-2. Provision and register a replacement VM.
-3. Let the control plane reschedule the deployments to the new VM.
+There is no adoption of running containers. Express each stack as a compose document plus overlay (§11.1), copy its data in through a backup of a fresh deployment or by restoring into it, and switch traffic.
 
-## Backup and restore (the safety net)
+## Agent versions
 
-Backups are client-side encrypted to S3-compatible targets:
-
-- **Back up** with `POST /v1/deployments/{id}/backups` (choose consistency
-  `stop`, `hooks`, or `live`).
-- **Verify** a restore source with `POST /v1/deployments/{id}/backups/verify`
-  before trusting it.
-- **Restore** by creating a deployment with `restore_from` set to a target
-  and backup id. The agent unseals the data key, downloads, verifies the
-  manifest MAC and parts, and rebuilds the stack.
-
-The archive format and key wrapping are documented in the backup spec
-(guide §16.1–§16.6). Keep a copy of the owner keys that wrapped the data
-key; without them a backup cannot be decrypted even by the agent.
-
-## From v0.x to v1.0
-
-The API is `v1`. If you relied on draft (pre-1.0) endpoints, re-check the
-exact routes in `docs/api/openapi.yaml`; the client `RouteTable` is the
-authoritative list of current routes.
-
-## Rollback
-
-The daemon keeps the previous binary at `scagent.prev` across updates. If
-a newly updated agent does not report healthy within 60 seconds it rolls
-back automatically. You can force a rollback as an operator with
-`systemctl restart scagent` if you need to return to the previous release
-during troubleshooting (see the troubleshooting guide).
+The API is `v1` (`GET /v1/agent/info` lists `api_versions`). Within `v1` fields and endpoints are only added. Agents upgrade in place with `POST /v1/agent/upgrade` and keep the previous binary for automatic rollback.

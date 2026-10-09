@@ -1047,6 +1047,12 @@ func (f *Fake) closeEventSub(s *sub[Event]) {
 // emit appends e to the event log and broadcasts it to subscribers.
 func (f *Fake) emit(e Event) {
 	f.mu.Lock()
+	// Like libpod, container events carry the container's labels.
+	if e.Labels == nil {
+		if c, ok := f.containers[e.ID]; ok {
+			e.Labels = copyLabels(c.spec.Labels)
+		}
+	}
 	f.events = append(f.events, e)
 	subs := append([]*sub[Event](nil), f.eventSubs...)
 	f.mu.Unlock()

@@ -153,7 +153,7 @@ func backupRm(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "backup rm: %v\n", err)
 		return 1
 	}
-	op, err := c.DeleteBackup(context.Background(), *deployment, backupID)
+	op, err := c.DeleteBackup(context.Background(), *target, *deployment, backupID)
 	if err != nil {
 		return apiError(stderr, "backup rm", err)
 	}

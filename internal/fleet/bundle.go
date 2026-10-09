@@ -13,6 +13,7 @@ import (
 	"github.com/RestlessDev/simple-container-agent/internal/state"
 	"github.com/RestlessDev/simple-container-agent/internal/sys"
 	"github.com/RestlessDev/simple-container-agent/internal/wireguard"
+	"github.com/RestlessDev/simple-container-agent/pkg/apitypes"
 )
 
 // LocalConfig is the local settings the safety rails read (guide §17.4:
@@ -81,6 +82,9 @@ type Manager struct {
 	OnHeartbeatInterval func(time.Duration)
 	OnWebhookURL        func(string)
 	OnMetricsURL        func(*string)
+	// OnBackupTargets receives the bundle's backup_targets (guide §16.1:
+	// targets are deliverable fleet-wide); nil or empty is ignored.
+	OnBackupTargets func(map[string]apitypes.BackupTarget)
 
 	// resolver caches direct-mode host resolutions (60 s re-resolve,
 	// last-known addresses kept up to 24 h when resolution fails).

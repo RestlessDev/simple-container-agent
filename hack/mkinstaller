@@ -1,0 +1,21 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+#
+# mkinstaller: package the installer bundle (scagent-installer.tar.gz)
+# and a copy of install.sh into a release directory.
+#
+# usage: mkinstaller <out_dir>
+#
+# The bundle holds install/{install.sh,lib.sh,uninstall.sh,etc/,units/}.
+# install.sh run as `curl … | sh -s -- …` downloads this bundle from the
+# same release location as the agent binary and re-runs itself from it.
+set -eu
+
+out_dir="${1:?usage: mkinstaller <out_dir>}"
+root="$(cd "$(dirname "$0")/.." && pwd)"
+mkdir -p "$out_dir"
+( cd "$root" && tar -czf "$out_dir/scagent-installer.tar.gz" \
+	--owner=0 --group=0 --mode='u+rwX,go+rX,go-w' \
+	install/install.sh install/lib.sh install/uninstall.sh install/etc install/units )
+cp "$root/install/install.sh" "$out_dir/install.sh"
+echo "[-] installer: $out_dir/scagent-installer.tar.gz (+ install.sh)"

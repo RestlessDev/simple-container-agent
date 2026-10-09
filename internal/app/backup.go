@@ -5,6 +5,7 @@ package app
 import (
 	"context"
 	cryptorand "crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,6 +22,7 @@ import (
 	"github.com/RestlessDev/simple-container-agent/internal/backup/archive"
 	"github.com/RestlessDev/simple-container-agent/internal/crypto/seal"
 	"github.com/RestlessDev/simple-container-agent/internal/engine"
+	"github.com/RestlessDev/simple-container-agent/internal/events"
 	"github.com/RestlessDev/simple-container-agent/internal/ops"
 	"github.com/RestlessDev/simple-container-agent/internal/state"
 	"github.com/RestlessDev/simple-container-agent/internal/sys"
@@ -305,20 +307,42 @@ type backupConfig struct {
 	stagingDir     string
 }
 
-// registerBackup assembles the production backup API surface (orchestrator,
-// restorer, target store) and returns the restore handler for the
-// deployments create route.
-func registerBackup(s *apiserver.Server, d registerDeps, b backupConfig) deployments.RestoreHandler {
-	targets := &backupTargets{st: d.st, open: func(ctx context.Context, sv apitypes.SealedValue, aad []byte) ([]byte, error) {
-		return seal.Open(d.ident.EncPriv, sv, aad)
+// backupWiring is what registerBackup hands back: the restore handler
+// for the deployments create route and the backup scheduler loop.
+type backupWiring struct {
+	restore  deployments.RestoreHandler
+	schedule *backup.Schedule
+}
+
+// newBackupTargets is the target store over the state KV.
+func openBackupTargets(st *state.Store, encPriv []byte) *backupTargets {
+	return &backupTargets{st: st, open: func(ctx context.Context, sv apitypes.SealedValue, aad []byte) ([]byte, error) {
+		return seal.Open(encPriv, sv, aad)
 	}}
+}
+
+// registerBackup assembles the production backup API surface (orchestrator,
+// restorer, target store, scheduler) and returns the restore handler for
+// the deployments create route and the scheduler.
+func registerBackup(s *apiserver.Server, d registerDeps, b backupConfig) backupWiring {
+	targets := openBackupTargets(d.st, d.ident.EncPriv)
 	restorer := backup.NewRestorer(engine.NewRestoreEngine(d.eng))
 	restorer.Store = targets
 	restorer.ResolveCredentials = targets.Credentials
 	restorer.AllowInsecureEndpoint = b.allowInsecure
 	restorer.BandwidthLimit = b.bandwidthLimit
 
+	var recovery *[32]byte
+	if k := d.cfg.Backup.RecoveryPublicKey; k != "" {
+		if raw, err := base64.StdEncoding.DecodeString(k); err == nil && len(raw) == 32 {
+			recovery = new([32]byte)
+			copy(recovery[:], raw)
+		}
+	}
 	orchestrator := &backup.Orchestrator{
+		RecoveryPubKey:     recovery,
+		StagingDir:         d.cfg.Backup.StagingDir,
+		BandwidthLimit:     int64(d.cfg.Backup.BandwidthLimit),
 		Targets:            targets,
 		Deployment:         backupEngineOps{st: d.st, e: d.eng, ops: d.ops, clk: d.clk, log: d.log},
 		DataKeyRand:        cryptoRand(),
@@ -332,15 +356,18 @@ func registerBackup(s *apiserver.Server, d registerDeps, b backupConfig) deploym
 		// allowed (test mirrors / MinIO in development); mirror the
 		// restorer's knob (task 47a scenario 12).
 		AllowInsecure: b.allowInsecure,
+		ExitEventFn:   backupEventPublisher(d),
 	}
+	depState := backupDeploymentState{d.st}
 
-	return backupapi.Register(s, backupapi.Deps{
+	h := backupapi.Register(s, backupapi.Deps{
 		Backup:   orchestrator,
 		Ops:      d.ops,
-		State:    backupDeploymentState{d.st},
+		State:    depState,
 		Targets:  targets,
 		Verifier: restorer,
 		Restorer: restorer,
+		Deleter:  restorer,
 		Log:      d.log,
 		// Discovery lists the target bucket directly (guide §16.5);
 		// mirror the orchestrator's insecure-endpoint knob.
@@ -349,6 +376,115 @@ func registerBackup(s *apiserver.Server, d registerDeps, b backupConfig) deploym
 			return seal.Open(d.ident.EncPriv, sv, aad)
 		},
 	})
+	return backupWiring{
+		restore:  h,
+		schedule: newBackupSchedule(d, orchestrator, restorer, depState),
+	}
+}
+
+// backupEventPublisher emits backup.completed / backup.failed (guide
+// §15.3) for every backup, API-requested or scheduled.
+func backupEventPublisher(d registerDeps) func(ctx context.Context, depID string, failed bool, res *backup.BackupResult) {
+	if d.bus == nil {
+		return nil
+	}
+	return func(ctx context.Context, depID string, failed bool, res *backup.BackupResult) {
+		typ := apitypes.EventBackupCompleted
+		data := map[string]any{}
+		if res != nil {
+			data["backup_id"] = res.BackupID
+			data["target"] = res.Target
+		}
+		if failed {
+			typ = apitypes.EventBackupFailed
+		} else if res != nil {
+			data["bytes"] = res.Bytes
+			data["volumes"] = res.Volumes
+			data["duration_s"] = res.DurationS
+			data["restarted"] = res.Restarted
+		}
+		raw, err := json.Marshal(data)
+		if err != nil {
+			return
+		}
+		d.bus.Publish(events.Event{Type: typ, DeploymentID: depID, Data: raw})
+	}
+}
+
+// newBackupSchedule wires the per-deployment backup schedule (guide
+// §16.4): deployments whose spec has backup.schedule are backed up on
+// their 5-field UTC cron, then pruned to backup.retain backups on the
+// target (never the last one).
+func newBackupSchedule(d registerDeps, o *backup.Orchestrator, r *backup.Restorer, ds backupDeploymentState) *backup.Schedule {
+	settings := func(ctx context.Context, depID string) (*apitypes.BackupSettings, error) {
+		dep, err := d.st.GetDeployment(ctx, depID)
+		if err != nil {
+			return nil, err
+		}
+		var spec apitypes.DeploymentRequest
+		if err := json.Unmarshal(dep.SpecJSON, &spec); err != nil {
+			return nil, err
+		}
+		return spec.Backup, nil
+	}
+	return &backup.Schedule{
+		Logger: d.log,
+		Now:    func() time.Time { return d.clk.Now().UTC() },
+		Provider: func(ctx context.Context) ([]backup.ScheduledDeployment, error) {
+			deps, err := d.st.ListDeployments(ctx, state.DeploymentFilter{})
+			if err != nil {
+				return nil, err
+			}
+			var out []backup.ScheduledDeployment
+			for _, dep := range deps {
+				var spec apitypes.DeploymentRequest
+				if json.Unmarshal(dep.SpecJSON, &spec) != nil || spec.Backup == nil ||
+					spec.Backup.Schedule == "" || spec.Backup.Target == "" {
+					continue
+				}
+				sd := backup.ScheduledDeployment{
+					DeploymentID: dep.ID, Target: spec.Backup.Target, Schedule: spec.Backup.Schedule,
+					Retain: spec.Backup.Retain, Consistency: spec.Backup.Consistency,
+				}
+				if raw, err := d.st.KVGet(ctx, backupLastBackupKey+dep.ID); err == nil {
+					_ = sd.LastBackupAt.UnmarshalText(raw)
+				}
+				out = append(out, sd)
+			}
+			return out, nil
+		},
+		RunOne: func(ctx context.Context, depID string) (string, error) {
+			bs, err := settings(ctx, depID)
+			if err != nil || bs == nil {
+				return "", fmt.Errorf("backup schedule: %s: no backup settings (%v)", depID, err)
+			}
+			res, err := o.RunToBackup(ctx, backup.BackupRequest{
+				DeploymentID: depID, Target: bs.Target, Consistency: bs.Consistency,
+			})
+			if err != nil {
+				return "", err
+			}
+			if bs.Retain > 0 {
+				ret := &backup.Retention{
+					List: func(ctx context.Context, dep string) ([]backup.BackupInfo, error) {
+						return r.ListBackups(ctx, bs.Target, dep)
+					},
+					Delete: func(ctx context.Context, dep, id string) error {
+						_, err := r.DeleteBackup(ctx, bs.Target, dep, id)
+						return err
+					},
+					Now: d.clk.Now,
+				}
+				if n, err := ret.Prune(ctx, depID, backup.RetainParams{Keep: bs.Retain}); err != nil {
+					d.log.Warn("backup retention failed", "deployment", depID, "err", err)
+				} else if n > 0 {
+					d.log.Info("backup retention pruned backups", "deployment", depID, "deleted", n)
+				}
+			}
+			return res.BackupID, nil
+		},
+		UpdateLastBackupAt: ds.SetLastBackupAt,
+	}
 }
 
 // agentIDOf resolves the registered agent id ("unset" before

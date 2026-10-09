@@ -4,7 +4,8 @@ name: release
 # On a v* tag it produces, for amd64 and arm64:
 #   scagent-<version>-linux-<arch>.tar.gz (+ .sig)   versioned artifacts
 #   scagent_linux_<arch>.tar.gz                     names install.sh uses
-#   SHA256SUMS                                      covering every arch
+#   scagent-installer.tar.gz, install.sh            the installer (curl | sh)
+#   SHA256SUMS                                      covering every arch + installer
 # pushes the ghcr.io/restlessdev/scagent-wg sidecar image, and creates a
 # GitHub Release with notes from the CHANGELOG.md section of the version.
 #
@@ -50,7 +51,7 @@ jobs:
           done
           # One authoritative checksums file over every arch's
           # installer-named asset: "<hex>  <name>" (sha256sum -c format).
-          ( cd "dist/releases/${VERSION}" && sha256sum scagent_linux_*.tar.gz > SHA256SUMS )
+          ( cd "dist/releases/${VERSION}" && sha256sum scagent_linux_*.tar.gz scagent-installer.tar.gz > SHA256SUMS )
         env:
           SCA_RELEASE_KEY: ${{ secrets.SCA_RELEASE_KEY }}
       - name: Push the scagent-wg sidecar image
@@ -83,3 +84,4 @@ jobs:
             dist/releases/*/*.tar.gz
             dist/releases/*/*.sig
             dist/releases/*/SHA256SUMS
+            dist/releases/*/install.sh

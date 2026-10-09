@@ -261,7 +261,18 @@ func (r *Restorer) buildClient(ctx context.Context, t Target) (*s3.Client, error
 
 // objBase is the object prefix under which a backup's objects live.
 func objBase(t Target, depID, backupID string) string {
-	return strings.TrimSuffix(t.Prefix, "/") + "/" + depID + "/" + backupID
+	return depPrefix(t, depID) + backupID
+}
+
+// depPrefix is the key prefix of one deployment's backups on a target:
+// <prefix>/<deployment_id>/ (guide §16.2), or <deployment_id>/ when the
+// target has no prefix.
+func depPrefix(t Target, depID string) string {
+	p := strings.Trim(t.Prefix, "/")
+	if p == "" {
+		return depID + "/"
+	}
+	return p + "/" + depID + "/"
 }
 
 // openObject returns a streaming reader for one part object under base.

@@ -5,7 +5,7 @@
 # exact POST /v1/agent/upgrade request body (guide §18.2).
 #
 # usage:
-#   relwrap <version> [arch] [os]
+#   relwrap <version> [os] [arch]      (defaults: linux amd64)
 #
 # Requires: go, tar/gzip, and SCA_RELEASE_KEY (or SCA_RELEASE_KEY_FILE)
 # set when signing. The private key is never written into the repo.
@@ -16,11 +16,14 @@
 #   scagent-<version>-linux-<arch>.tar.gz.sig  its Ed25519 signature
 #   scagent_linux_<arch>.tar.gz            the exact name install.sh
 #                                          downloads (byte-identical copy)
-# The workflow job that calls relwrap for every arch then writes the
-# single SHA256SUMS covering all scagent_linux_* tarballs.
+#   scagent-installer.tar.gz, install.sh   the installer bundle (mkinstaller)
+#   SHA256SUMS                             over every scagent_linux_* tarball
+#                                          built so far + the installer bundle
+# Run it once per arch; the directory is then a complete, self-hostable
+# release (serve it over HTTPS and pass --release-base to install.sh).
 set -eu
 
-version="${1:?usage: relwrap <version> [arch] [os]}"
+version="${1:?usage: relwrap <version> [os] [arch]}"
 os="${2:-linux}"
 arch="${3:-amd64}"
 
@@ -49,6 +52,12 @@ rm -rf "$stage"
 # under that name as well.
 stable="${out_dir}/scagent_linux_${arch}.tar.gz"
 cp "$tarball" "$stable"
+
+# The installer bundle and a SHA256SUMS covering everything install.sh
+# downloads (rewritten on every per-arch run, so it always lists all
+# arches built into this directory).
+"$root/hack/mkinstaller" "$out_dir"
+( cd "$out_dir" && sha256sum scagent_linux_*.tar.gz scagent-installer.tar.gz > SHA256SUMS )
 
 sha="$(sha256sum "$tarball" | cut -d' ' -f1)"
 echo "[-] tarball: $tarball"

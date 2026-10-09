@@ -232,6 +232,9 @@ type Event struct {
 	Labels   map[string]string
 	Time     time.Time
 	ExitCode int
+	// Health is the health status carried by a health_status event
+	// ("healthy", "unhealthy", "starting"); empty otherwise.
+	Health string
 }
 
 // VersionInfo is the podman/libpod version.

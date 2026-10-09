@@ -1,78 +1,48 @@
 # Troubleshooting Guide
 
-This guide helps operators diagnose the common failure modes of a VM
-running `simple-container-agent`.
+Start with `scagent doctor` on the VM (one line per check: podman, state, identity, registered, nft, wireguard, quota, disk; non-zero exit on any failure) and `journalctl -u scagent`. README §6.6 covers tunnel problems in detail.
 
-## First step: run the self-check
+## Installation
 
-```bash
-scagent doctor
-```
+| Symptom | Cause / fix |
+|---|---|
+| `refusing to format /dev/… without --yes (stdin is not a TTY)` | A blank data disk was found under cloud-init. Pass `--yes`, or name it with `--data-device`, or `--no-data-disk`. |
+| `Podman X is too old (need >= 4.9)` | Use Ubuntu 24.04 or Debian 12 (Ubuntu 22.04 ships an older Podman). |
+| `installer bundle checksum verification failed` / `checksum verification failed` | The release location is incomplete or a file was replaced; re-publish the whole `dist/releases/<version>/` directory. |
+| `curl: (22) … 404` while fetching `scagent-installer.tar.gz` or a binary | The release location is wrong, the GitHub repository is private, or the tag has no release yet. Use `--release-base` with a self-hosted copy. |
+| Locked out of SSH after registration | `SCA_ADMIN_SSH_CIDRS` / `firewall.admin_ssh_cidrs` was empty. Use the provider console, set the key in `/etc/scagent/config.yaml`, `systemctl restart scagent`. |
+| `register: … 401` | The setup code is unknown, expired or already used (the CP answers all three identically). Issue a new code; the installer can be re-run. |
 
-It prints health lines in order: system, ordering, firewall, identity,
-storage, control-plane connectivity, tunnel, and registration. A line
-prefixed `FAIL` is a real problem; `WARN` is informational. `doctor` exits
-non-zero when any `FAIL` is present. Start every diagnosis here — it
-wires the most likely causes.
+## API calls from the CP
 
-## Symptoms, causes, fixes
+| Symptom | Cause / fix |
+|---|---|
+| TLS handshake fails, or the first read fails | Your client certificate's key is not in `cp.tls_client_spki` / `cp_tls_client_spki`, or you pinned the wrong agent SPKI (compare with `public_keys.tls_spki` from registration). |
+| `401 unauthorized` `reason: signature` | Canonical string mismatch (path encoding, query sorting, body bytes) or wrong `X-SCA-Key-Id`. Check against `docs/spec/testvectors/signing.json`. |
+| `401` `reason: stale` / `replayed` | Clock off by more than 60 s (run NTP), or a reused nonce on retry. |
+| `403 forbidden` | `read-only` key on a mutating call; for `exec`, `details.reason: feature_disabled`. |
+| `409 operation_in_progress` | Another operation on the deployment is running (`details.operation_id`); wait for it. |
+| `409 backup_in_progress` | One backup at a time per agent. |
+| `422 invalid_config` on a fleet push | Signature over different bytes than sent (see `docs/spec/testvectors/fleet_config.json`) or a local safety rail (`details.reason`). |
+| `503 not_ready` | Agent starting, or fail-closed (firewall not applied). |
 
-### The control plane cannot reach the agent (TLS/signature errors)
+## Deployments
 
-- **mTLS / hostname mismatch:** the agent pins the control-plane's TLS
-  client SPKI. Verify the cert the agent holds matches the CP's current
-  key.
-- **`signature` / `stale` / `replayed` errors:** the request signature is
-  wrong, too old (clock skew), or replayed. Check both clocks and that the
-  request's canonical JSON matches the spec; a mismatch in key ordering is
-  the usual cause of `invalid_config`.
+| Symptom | Cause / fix |
+|---|---|
+| `409 insufficient_capacity` | `details.resource` names memory, cpu, disk, ports or deployments; place elsewhere or stop something (`details.running_deployments`). |
+| `409 host_disk_low` | Free disk below `disk.low_free_percent`; a `host.disk_low` event was emitted and unused images pruned. Free space. |
+| `422 image_pull_failed` | Wrong image name, missing `registry_auth`, or registry not in `features.registry_allowlist`. |
+| `422 post_deploy_failed` | The script failed; output is in the operation result. |
 
-### A deployment fails with `insufficient_capacity`
+## Backups
 
-The deployment's requested limits exceed the VM's available capacity.
-Reduce the request or free capacity (`POST /v1/agent/decommission` after
-stopping deployments). `GET /v1/agent/capacity` shows the current
-envelope.
+| Symptom | Cause / fix |
+|---|---|
+| Operation fails `backup_verification_failed` | `details.part` names a missing or corrupt part; or the manifest MAC failed (tampering or wrong data key). Do not trust that backup. |
+| `422 invalid_sealed_value` on restore/verify | `sealed_key` not sealed to this agent's `enc` key with AAD `<deployment_id>|restore_key` (the **new** id for a restore, the path id for verify). |
+| Scheduled backups fail with `no recipients` | Scheduled runs use the target's `recipients` (and `backup.recovery_public_key`); configure at least one. |
 
-### Backups fail verification
+## Self-update
 
-You get `backup_verification_failed` (422) with details:
-
-- **A part is missing or corrupt** — re-create the backup.
-- **The manifest signature/auth failed** — the archive was tampered with
-  or the manifest MAC does not match. Do not trust this backup.
-- **The key is wrong** — the operator opening the archive does not hold
-  the recipient key that wrapped the data key.
-
-### The firewall is fail-closed
-
-Under a valid fleet config the input chain ends in an explicit drop. If
-you cannot reach services, check the applied fleet config and that the
-desired allow-rules (admin SSH CIDRs, published ports) are present.
-`scactl` uses the admin key over the API, so it does not depend on the
-public firewall unless you closed SSH.
-
-### The agent cannot apply a new fleet config
-
-`Apply rules` require: a verifiable signature against pinned CP keys, a
-`generation` strictly greater than the applied one, and passing local
-safety rails. `applied_generation` is reported on the next heartbeat. A
-flat-plining generation usually means the CP is not sending a newer,
-valid bundle.
-
-### Self-update rolled back
-
-The updated binary did not report healthy within 60 seconds, so the agent
-swapped back to `scagent.prev`. Check the new version's changes, then
-retry. The previous binary is preserved for manual rollback.
-
-## Logs
-
-`journalctl -u scagent -f`. The agent logs structured lines; grep for the
-deployment id or operation id. Non-root users use `scagent doctor logs`.
-
-## Escalation
-
-If the agent's own state is inconsistent, decommission and re-register.
-Contact the maintainers per `SECURITY.md` for anything that looks like a
-security issue rather than an operational one.
+If the new binary does not report healthy within 60 seconds the watchdog restores `scagent.prev` and the operation fails with `details.rolled_back`. A signature failure means the release was not signed with the key compiled into the agent (see `docs/releasing.md`).

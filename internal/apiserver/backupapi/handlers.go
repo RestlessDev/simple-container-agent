@@ -32,8 +32,10 @@ type Deps struct {
 	Targets  TargetStore
 	Verifier Verifier
 	Restorer RestoreRunner
-	Open     func(sv apitypes.SealedValue, aad []byte) ([]byte, error)
-	Log      *slog.Logger
+	// Deleter removes a backup's objects from its target (guide §16.5).
+	Deleter BackupDeleter
+	Open    func(sv apitypes.SealedValue, aad []byte) ([]byte, error)
+	Log     *slog.Logger
 	// AllowInsecure relaxes the https-only S3 endpoint rule for backup
 	// discovery (test mirrors / MinIO in development), mirroring the
 	// orchestrator's and restorer's knob.
@@ -44,6 +46,15 @@ type Deps struct {
 type BackupRunner interface {
 	RunToBackup(ctx context.Context, req backup.BackupRequest) (*backup.BackupResult, error)
 }
+
+// BackupDeleter deletes one backup's objects, manifest first.
+type BackupDeleter interface {
+	DeleteBackup(ctx context.Context, targetName, depID, backupID string) (*backup.DeleteResult, error)
+}
+
+// busyReporter is implemented by a BackupRunner that can tell whether a
+// backup is already running (one at a time per agent, guide §16.3).
+type busyReporter interface{ Busy() bool }
 
 // Verifier validates a backup's manifest and parts (guide §16.6); backed
 // by the backup package's Restorer in production.
@@ -106,6 +117,10 @@ func (h *handlers) create(w http.ResponseWriter, r *http.Request) {
 		apiserver.WriteError(w, r, targetErr(err))
 		return
 	}
+	if b, ok := h.d.Backup.(busyReporter); ok && b.Busy() {
+		apiserver.WriteError(w, r, errBackupInProgress())
+		return
+	}
 
 	op, err := h.d.Ops.Start(r.Context(), id, apitypes.OpBackupCreate, "snapshot", "upload", "manifest")
 	if err != nil {
@@ -140,10 +155,13 @@ func (h *handlers) runBackupOp(bctx context.Context, op apitypes.Operation, id s
 		if h.d.Log != nil {
 			h.d.Log.Error("backup failed", "deployment", id, "op", op.ID, "err", rerr)
 		}
+		if errors.Is(rerr, backup.ErrBusy) {
+			rerr = errBackupInProgress()
+		}
 		_ = h.d.Ops.Fail(bctx, op.ID, rerr)
 		return
 	}
-	_ = h.d.Ops.Step(bctx, op.ID, "manifest", "completed", "")
+	_ = h.d.Ops.Step(bctx, op.ID, "manifest", apitypes.OpSucceeded, "")
 	_ = h.d.Ops.Succeed(bctx, op.ID, map[string]any{
 		"backup_id":  res.BackupID,
 		"target":     res.Target,
@@ -216,7 +234,7 @@ func (h *handlers) runVerifyOp(bctx context.Context, op apitypes.Operation, id s
 		_ = h.d.Ops.Fail(bctx, op.ID, verr)
 		return
 	}
-	_ = h.d.Ops.Step(bctx, op.ID, "verify", "completed", "")
+	_ = h.d.Ops.Step(bctx, op.ID, "verify", apitypes.OpSucceeded, "")
 	_ = h.d.Ops.Succeed(bctx, op.ID, map[string]any{
 		"ok":    res.OK,
 		"parts": res.Parts,
@@ -400,9 +418,77 @@ func sortBackups(items []apitypes.BackupInfo) {
 
 // delete handles DELETE /v1/deployments/{id}/backups/{backup_id}
 // (guide §16.5). Implemented by task 45/46; until then 503.
+// delete handles DELETE /v1/deployments/{id}/backups/{backup_id}?target=
+// (deployment-scoped form of guide §16.5's delete).
 func (h *handlers) delete(w http.ResponseWriter, r *http.Request) {
-	apiserver.WriteError(w, r, apierr.NewCode(apierr.NotReady,
-		"backup deletion is not available yet"))
+	id, err := pathID(r)
+	if err != nil {
+		apiserver.WriteError(w, r, err)
+		return
+	}
+	h.startDelete(w, r, id)
+}
+
+// deleteByQuery handles DELETE /v1/backups/{backup_id}?target=&deployment_id=
+// (guide §16.5).
+func (h *handlers) deleteByQuery(w http.ResponseWriter, r *http.Request) {
+	id := r.URL.Query().Get("deployment_id")
+	if !apitypes.IDPattern.MatchString(id) {
+		apiserver.WriteError(w, r, apierr.NewCode(apierr.InvalidRequest,
+			"deployment_id query parameter is required").WithDetails("parameter", "deployment_id"))
+		return
+	}
+	h.startDelete(w, r, id)
+}
+
+// startDelete validates a backup deletion and runs it as a backup.delete
+// operation: 202 + operation; the result is {backup_id, deployment_id,
+// target, objects, bytes}. The manifest goes first, so the backup
+// disappears atomically.
+func (h *handlers) startDelete(w http.ResponseWriter, r *http.Request, depID string) {
+	backupID := r.PathValue("backup_id")
+	if !apitypes.IsBackupID(backupID) {
+		apiserver.WriteError(w, r, apierr.NewCode(apierr.InvalidRequest,
+			"invalid backup_id").WithDetails("parameter", "backup_id"))
+		return
+	}
+	targetName := r.URL.Query().Get("target")
+	if targetName == "" {
+		apiserver.WriteError(w, r, apierr.NewCode(apierr.InvalidRequest,
+			"target query parameter is required").WithDetails("parameter", "target"))
+		return
+	}
+	if h.d.Deleter == nil {
+		apiserver.WriteError(w, r, apierr.NewCode(apierr.NotReady,
+			"backup deletion is not available"))
+		return
+	}
+	if _, err := h.d.Targets.Get(r.Context(), targetName); err != nil {
+		apiserver.WriteError(w, r, targetErr(err))
+		return
+	}
+	op, err := h.d.Ops.Start(r.Context(), depID, apitypes.OpBackupDelete, "delete")
+	if err != nil {
+		apiserver.WriteError(w, r, err)
+		return
+	}
+	go func(bctx context.Context) {
+		res, derr := h.d.Deleter.DeleteBackup(bctx, targetName, depID, backupID)
+		if derr != nil {
+			if h.d.Log != nil {
+				h.d.Log.Error("backup delete failed", "op", op.ID, "deployment", depID, "backup", backupID, "err", derr)
+			}
+			_ = h.d.Ops.Fail(bctx, op.ID, derr)
+			return
+		}
+		_ = h.d.Ops.Step(bctx, op.ID, "delete", apitypes.OpSucceeded, "")
+		_ = h.d.Ops.Succeed(bctx, op.ID, res)
+	}(context.WithoutCancel(r.Context()))
+	writeOperation(w, r, op)
+}
+
+func errBackupInProgress() error {
+	return apierr.NewCode(apierr.BackupInProgress, "a backup is already running on this agent")
 }
 
 func writeOperation(w http.ResponseWriter, r *http.Request, op apitypes.Operation) {

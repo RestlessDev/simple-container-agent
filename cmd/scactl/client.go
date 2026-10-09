@@ -14,6 +14,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/RestlessDev/simple-container-agent/pkg/client"
 )
@@ -107,7 +108,15 @@ func loadSignKey(keyDir string) (ed25519.PrivateKey, string, error) {
 		return nil, "", errors.New("sign.key: not an Ed25519 key")
 	}
 	pub := ed.Public().(ed25519.PublicKey)
+	// The key id the agent pinned this key under: the contents of an
+	// optional "key-id" file in the key dir (e.g. "k1"), else the
+	// base64url public key (the id `scactl keygen` prints).
 	keyID := base64.RawURLEncoding.EncodeToString(pub)
+	if raw, err := os.ReadFile(filepath.Join(keyDir, "key-id")); err == nil {
+		if id := strings.TrimSpace(string(raw)); id != "" {
+			keyID = id
+		}
+	}
 	return ed, keyID, nil
 }
 

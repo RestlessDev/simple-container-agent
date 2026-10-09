@@ -24,6 +24,8 @@ func Register(s *apiserver.Server, d Deps) *handlers {
 	s.HandleFunc("GET /v1/backups", h.discover)
 	s.HandleFunc("DELETE /v1/deployments/{id}/backups/{backup_id}", h.delete,
 		apiserver.RequireRole(sign.RoleAdmin))
+	s.HandleFunc("DELETE /v1/backups/{backup_id}", h.deleteByQuery,
+		apiserver.RequireRole(sign.RoleAdmin))
 	s.HandleFunc("PUT /v1/agent/backup-targets", h.putTargets,
 		apiserver.RequireRole(sign.RoleAdmin))
 	s.HandleFunc("GET /v1/agent/backup-targets", h.listTargets)

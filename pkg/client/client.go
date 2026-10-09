@@ -239,6 +239,7 @@ var RouteTable = map[string]string{
 	"GET /v1/deployments/{id}/backups":                "ListBackups",
 	"GET /v1/backups":                                 "DiscoverBackups",
 	"DELETE /v1/deployments/{id}/backups/{backup_id}": "DeleteBackup",
+	"DELETE /v1/backups/{backup_id}":                  "DeleteBackup",
 	"POST /v1/deployments/{id}/backups/verify":        "VerifyBackup",
 	"GET /v1/metrics/host":                            "HostMetrics",
 	"GET /v1/metrics/host/history":                    "HostMetricsHistory",

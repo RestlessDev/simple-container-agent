@@ -46,6 +46,10 @@ type ScheduledDeployment struct {
 	Schedule     string
 	Retain       int
 	Consistency  string
+	// LastBackupAt is the persisted time of the last successful backup
+	// (zero if none). On first sight after an agent start it decides
+	// whether a run missed while the agent was down is caught up.
+	LastBackupAt time.Time
 }
 
 func (s *Schedule) logger() *slog.Logger {
@@ -78,6 +82,14 @@ func (s *Schedule) Start(ctx context.Context) {
 	s.mu.Unlock()
 
 	go s.loop(ctx)
+}
+
+// Run starts the scheduler and blocks until ctx is done (the app's
+// background-loop contract), then stops it and waits for in-flight runs.
+func (s *Schedule) Run(ctx context.Context) {
+	s.Start(ctx)
+	<-ctx.Done()
+	s.Stop()
 }
 
 // Stop halts the scheduler loop.
@@ -132,8 +144,17 @@ func (s *Schedule) evaluate(ctx context.Context) {
 		last, known := s.lastRun[dep.DeploymentID]
 		next := s.next[dep.DeploymentID]
 		if !known {
-			next = c.nextAfter(now.Add(-1 * time.Minute))
-			s.next[dep.DeploymentID] = next
+			if _, seen := s.next[dep.DeploymentID]; !seen {
+				// First sight (agent start or a newly scheduled
+				// deployment): a run that fell due in the last hour and
+				// has not happened yet is run once now (guide §16.4).
+				from := now.Add(-1 * time.Hour)
+				if dep.LastBackupAt.After(from) {
+					from = dep.LastBackupAt
+				}
+				next = c.nextAfter(from)
+				s.next[dep.DeploymentID] = next
+			}
 		}
 		due := !next.IsZero() && !now.Before(next)
 		lad := now.Sub(last).Hours()

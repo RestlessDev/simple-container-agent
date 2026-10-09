@@ -354,6 +354,7 @@ func (r *RestoreEngine) BuildStack(ctx context.Context, depID string, start bool
 	if err := e.stepFinalize(ctx, br); err != nil {
 		return nil, fmt.Errorf("engine: restore build: finalize: %w", err)
 	}
+	e.emitCreated(ctx, br)
 	// stepFinalize's result embeds post_deploy output as a generic map
 	// when hooks ran (resultWithHooks); the restore result is the plain
 	// deployment object (guide §16.6: it carries the new ports).

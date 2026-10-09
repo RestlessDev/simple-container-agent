@@ -45,11 +45,17 @@ func (c *Client) DiscoverBackups(ctx context.Context, target, prefix string) ([]
 	return out.Items, nil
 }
 
-// DeleteBackup deletes a backup (guide §16.5).
-// DeleteBackup deletes a deployment's backup (guide §16.5).
-func (c *Client) DeleteBackup(ctx context.Context, id, backupID string) (*apitypes.Operation, error) {
+// DeleteBackup deletes one backup's objects from a target (guide §16.5:
+// DELETE /v1/backups/{backup_id}?target=&deployment_id=). It returns the
+// backup.delete operation; its result is {backup_id, deployment_id,
+// target, objects, bytes}. A backup that does not exist fails the
+// operation with not_found.
+func (c *Client) DeleteBackup(ctx context.Context, target, deploymentID, backupID string, opts ...CallOption) (*apitypes.Operation, error) {
+	q := url.Values{}
+	q.Set("target", target)
+	q.Set("deployment_id", deploymentID)
 	var out apitypes.Operation
-	if err := c.do(ctx, "DELETE", "/v1/deployments/"+id+"/backups/"+backupID, nil, nil, &out); err != nil {
+	if err := c.do(ctx, "DELETE", "/v1/backups/"+url.PathEscape(backupID), q, nil, &out, opts...); err != nil {
 		return nil, err
 	}
 	return &out, nil

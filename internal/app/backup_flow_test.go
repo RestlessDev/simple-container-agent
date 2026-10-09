@@ -36,6 +36,7 @@ import (
 	"github.com/RestlessDev/simple-container-agent/internal/crypto/seal"
 	"github.com/RestlessDev/simple-container-agent/internal/crypto/sign"
 	"github.com/RestlessDev/simple-container-agent/internal/engine"
+	"github.com/RestlessDev/simple-container-agent/internal/events"
 	"github.com/RestlessDev/simple-container-agent/internal/identity"
 	"github.com/RestlessDev/simple-container-agent/internal/ops"
 	"github.com/RestlessDev/simple-container-agent/internal/podman"
@@ -158,6 +159,7 @@ func (flowDisk) FreePercent(ctx context.Context) (float64, error) { return 50, n
 // flowAgent is the in-process agent: API over TLS plus the fakes.
 type flowAgent struct {
 	c      *client.Client
+	bus    *events.Bus
 	eng    *engine.Engine
 	pod    *podman.Fake
 	encPub []byte
@@ -203,15 +205,18 @@ func newFlowAgent(t *testing.T) *flowAgent {
 		Logger: log,
 		Ops:    opsSvc,
 	})
+	bus := events.NewBus(st, clk)
+	t.Cleanup(bus.Close)
 	d := registerDeps{
-		st: st, ident: &identity.Identity{EncPriv: encPriv, EncPub: encPub},
+		bus: bus,
+		st:  st, ident: &identity.Identity{EncPriv: encPriv, EncPub: encPub},
 		reg: register.NewIdentityStore(st), pod: pod, eng: eng, cfg: cfg, clk: clk, log: log, ops: opsSvc,
 	}
 	deployments.Register(s, deployments.Deps{
 		Engine: eng, Lifecycle: eng,
 		State:     deploymentState{st: st, pod: pod, clk: clk},
 		Ops:       opsSvc,
-		Restore:   registerBackup(s, d, backupConfig{allowInsecure: true}),
+		Restore:   registerBackup(s, d, backupConfig{allowInsecure: true}).restore,
 		Hostnames: hostnameIndex{st: st},
 		Features:  featureSource{cfg: cfg},
 		Clock:     clk,
@@ -230,7 +235,7 @@ func newFlowAgent(t *testing.T) *flowAgent {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &flowAgent{c: c, eng: eng, pod: pod, encPub: encPub}
+	return &flowAgent{c: c, bus: bus, eng: eng, pod: pod, encPub: encPub}
 }
 
 func (a *flowAgent) wait(t *testing.T, op *apitypes.Operation) *apitypes.Operation {
@@ -496,6 +501,43 @@ func TestBackupRestoreFlow_InProcess(t *testing.T) {
 	}
 	if b, err := os.ReadFile(filepath.Join(newDir, "marker")); err != nil || string(b) != "payload-123\n" {
 		t.Fatalf("marker after source delete = %q (err %v)", b, err)
+	}
+
+	// 10. The backup produced a backup.completed event.
+	evs, err := a.bus.Since(ctx, 0, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	completed := false
+	for _, e := range evs {
+		if e.Type == apitypes.EventBackupCompleted && e.DeploymentID == srcID {
+			completed = true
+		}
+	}
+	if !completed {
+		t.Fatalf("no backup.completed event for %s in %d events", srcID, len(evs))
+	}
+
+	// 11. Delete the backup (guide §16.5 form): manifest first, every
+	// object gone, discovery empty, a second delete is not_found.
+	del := func() *apitypes.Operation {
+		op, err := a.c.DeleteBackup(ctx, targetName, srcID, bk.BackupID)
+		if err != nil {
+			t.Fatalf("delete backup: %v", err)
+		}
+		return a.wait(t, op)
+	}
+	if op = del(); op.State != apitypes.OpSucceeded {
+		t.Fatalf("backup delete = %s (%+v)", op.State, op.Error)
+	}
+	if keys := bucket.keys(); len(keys) != 0 {
+		t.Fatalf("objects left after delete: %v", keys)
+	}
+	if left, _ := a.c.DiscoverBackups(ctx, targetName, ""); len(left) != 0 {
+		t.Fatalf("discovery after delete = %+v", left)
+	}
+	if op = del(); op.State != apitypes.OpFailed || op.Error == nil || op.Error.Code != "not_found" {
+		t.Fatalf("second delete = %s (%+v), want failed not_found", op.State, op.Error)
 	}
 }
 

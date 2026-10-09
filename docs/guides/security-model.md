@@ -16,9 +16,11 @@ vulnerability, see `SECURITY.md`.
 3. **Defense in depth.** Authentication, tenant isolation, firewall, and
    client-side encryption are independent layers; no single compromise
    grants the host, tenant data, or backups.
-4. **Least privilege.** The daemon runs as a confined user, workloads run
-   in their own name-space (user-name-space remapping), and admin
-   operations require an `admin`-role key.
+4. **Least privilege.** The daemon runs as root (rootful Podman) inside a
+   hardened systemd unit (`ProtectSystem=strict`, a bounded capability
+   set, `NoNewPrivileges`); every deployment runs in its own user
+   namespace (container root maps to an unprivileged host range), and
+   mutating API calls require an `admin`-role key.
 
 ## Assets and threat actors
 
@@ -33,17 +35,23 @@ vulnerability, see `SECURITY.md`.
 
 ### Transport and application authentication
 
-- Every request is over mTLS (agent pins the CP's TLS client SPKI) and
-  carries an Ed25519 request signature over canonical JSON plus the prior
-  UID for replay prevention (§7 of the spec). `signature`/`stale`/
-  `replayed` are distinct `unauthorized` reasons.
+- Every request is over TLS 1.3 mutual TLS (the agent pins the CP's
+  client-certificate SPKI; the CP pins the agent's) and carries an
+  Ed25519 signature over a canonical request string (method, path, sorted
+  query, timestamp, nonce, body hash — README §7.2). Timestamps outside
+  ±60 s and repeated nonces are refused; `signature`, `stale` and
+  `replayed` are the only `unauthorized` reasons, so a caller learns
+  nothing about which keys exist.
 
 ### Tenant isolation
 
 - Workloads run as Podman containers isolated from the host and from each
-  other, with user-name-space remapping so container root is not host
-  root. The agent fabricates published ports over an encrypted WireGuard
-  tunnel rather than exposing them on the host interface.
+  other, with user-namespace remapping so container root is not host
+  root, a dropped capability set, `no-new-privileges`, PID and memory
+  limits, and per-stack networks. Published ports bind to the tunnel IP
+  and are reachable only from proxy-group peers; tenants cannot reach the
+  host, the metadata service, private ranges or the overlay (README
+  §13.5).
 
 ### Host firewall
 
@@ -54,18 +62,20 @@ vulnerability, see `SECURITY.md`.
 
 ### Backups
 
-- Backups are encrypted client-side with an AES-256-GCM stream; the data
-  key is wrapped (HPKE) to the owner's recipient keys, and the archive
-  carries a manifest MAC (HMAC-SHA256) computed over the canonical manifest
-  minus `mac`. Tampering, missing parts, a wrong key, or a bad MAC is
+- Backups are encrypted client-side with chunked AES-256-GCM streams; the
+  data key is wrapped (HPKE) to the recipient keys (agents never hold
+  recipient private keys), and the manifest carries a MAC (HMAC-SHA256)
+  over the canonical manifest minus `mac` and `recipients`. Tampering, missing parts, a wrong key, or a bad MAC is
   detected at verify/restore. Keep the recipient keys; without them even
   the agent cannot decrypt.
 
 ### Secrets at rest
 
-- Sensitive values (e.g. S3 credentials for backup targets) are stored
-  encrypted at rest with context-bound AAD so a sealed value cannot be
-  replayed against a different target or deployment.
+- Secrets arrive sealed to the agent's own X25519 key (HPKE, README §8)
+  with context-bound AAD, so a sealed value cannot be replayed against a
+  different field, target or deployment. They are stored encrypted at rest
+  (XChaCha20-Poly1305 under a local data key) and never returned by the
+  API.
 
 ### Config integrity
 
@@ -77,8 +87,9 @@ vulnerability, see `SECURITY.md`.
 ### Update integrity
 
 - Self-updates verify an Ed25519 release signature over
-  `scagent-release-v1\n<version>\n<sha256>`, download over https from
-  pinned hosts, check the checksum, self-test, then atomically swap keeping
+  `scagent-release-v1\n<version>\n<sha256>` with the release key compiled
+  into the agent, download over https from GitHub or the release host
+  the agent was installed from, check the checksum, then atomically swap keeping
   `scagent.prev`. A binary that does not report healthy back in 60 seconds
   is rolled back.
 

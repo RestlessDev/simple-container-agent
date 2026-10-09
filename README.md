@@ -1,25 +1,159 @@
 # Simple Container Agent
 
-A single Go binary that runs on a dedicated Linux VM and manages Podman containers (compose-style stacks) on behalf of a control plane — a web app, platform, or service that deploys and manages containers on VMs running `simple-container-agent`. It enforces resource limits, publishes container ports over an encrypted WireGuard tunnel, manages the VM firewall, and reports logs, metrics, capacity and lifecycle events.
+A single Go binary (`scagent`) that runs on a dedicated Linux VM and manages Podman containers (compose-style stacks) on behalf of a **control plane** (CP): your web app, platform or service that deploys and manages containers on many such VMs. The agent enforces resource limits, publishes container ports over an encrypted WireGuard tunnel, manages the VM firewall, backs up and restores deployments, and reports logs, metrics, capacity and lifecycle events.
 
-**Status:** in development (pre-1.0). The API is `v1`, specification draft 0.5.
+**Status:** `v0.1` release candidate (pre-1.0). API `v1`. Everything described in this README is implemented unless it is listed under [Implementation status](#implementation-status-v01).
 
-## Building
+## Start here
+
+This README is the complete integration reference. If you are building a control plane, read it in this order:
+
+1. [Architecture in one minute](#architecture-in-one-minute) — what runs where.
+2. [Deploying agents to new VMs](#deploying-agents-to-new-vms) — keys, releases, cloud-init, verification.
+3. [Implementation status (v0.1)](#implementation-status-v01) — what is not built yet, so you don't build on it.
+4. The [API and Integration Guide](#api-and-integration-guide) below — every endpoint, payload, error and event (sections 1–22).
+
+Supporting material, all in this repository:
+
+| Path | What it is |
+|---|---|
+| [`docs/api/openapi.yaml`](docs/api/openapi.yaml) | OpenAPI 3.1 description of every agent route (kept in sync with the server's route table by a test). |
+| [`docs/spec/testvectors/`](docs/spec/testvectors/) | Language-neutral test vectors generated from the agent's own code: request signing, sealed secrets, fleet-config signing, backup format, setup codes. Implement against these first. |
+| [`docs/spec/control-plane-contract.md`](docs/spec/control-plane-contract.md) | The short list of what a CP must implement. |
+| [`docs/spec/compose-support.md`](docs/spec/compose-support.md) | The authoritative compose key matrix and policy rule ids. |
+| [`docs/spec/simple-container-agent.md`](docs/spec/simple-container-agent.md) | The design specification (the *why*). |
+| [`docs/deploy/install.md`](docs/deploy/install.md) | Installer reference: every step, flag and environment variable. |
+| [`docs/guides/`](docs/guides/) | Operator guide, CP integration notes, migration, security model, troubleshooting, development. |
+| [`docs/releasing.md`](docs/releasing.md) | How releases are built and signed (you need a release before you can install agents). |
+| [`pkg/client`](pkg/client), [`pkg/client/helpers`](pkg/client/helpers), [`pkg/cpkit`](pkg/cpkit), [`pkg/apitypes`](pkg/apitypes) | Go SDK (every endpoint, signing, pinning), sealing/fleet-signing helpers, CP-side helpers (setup codes, WireGuard peer files, overlay allocation), and the shared wire types. |
+| [`cmd/scactl`](cmd/scactl) | A CLI over the SDK (`scactl info`, `deploy`, `backup …`, …) — handy for debugging your integration. |
+| [`fakecp`](fakecp) | A minimal fake control plane used by the test harness; a working reference for the agent → CP endpoints. |
+
+## Architecture in one minute
+
+```
+ your CP (+ reverse proxy) ── WireGuard sidecar ("core") ◄──── UDP 51820 ──── agent VM 1 … N
+          │  HTTPS (public URL)                                                │
+          └◄──────────── register / heartbeat / config pull (agent → CP) ──────┘
+```
+
+- Every agent VM dials **out** to your core's WireGuard endpoint; agent VMs need **no inbound ports**.
+- Your CP calls the agent API at `https://<agent tunnel IP>:8443/v1/...` **through the tunnel**, with mutual TLS (pinned keys, no CA) and an Ed25519 signature on every request ([§7](#7-authentication-and-request-signing)).
+- The agent calls your CP's public HTTPS URL for registration, heartbeats and config pulls ([§5.3](#53-the-agent--cp-endpoints-you-implement)).
+- Tenant traffic flows proxy → tunnel → `<tunnel IP>:<host port>` → container ([§13](#13-ports-hostnames-and-routing-traffic-to-containers)).
+
+## Deploying agents to new VMs
+
+The agent binary is generic: nothing about your CP is compiled in. A VM becomes *your* agent when it runs the installer with a **setup code** your CP issued. Today you hand an operator the cloud-init below; later your CP can call a cloud provider's API with exactly the same user-data (see [Automating with a cloud API](#automating-with-a-cloud-api)).
+
+### One-time preparation (per CP environment)
+
+1. **Make an agent release reachable over HTTPS.** VMs download the installer bundle and the binary from a *release location*: a directory that serves these files (all produced by the release pipeline, see [`docs/releasing.md`](docs/releasing.md)):
+
+   | File | Purpose |
+   |---|---|
+   | `install.sh` | The installer entry point (fetched by `curl … \| sh`). |
+   | `scagent-installer.tar.gz` | The installer bundle (`install.sh`, `lib.sh`, systemd units, config templates). `install.sh` downloads it when piped into `sh`. |
+   | `scagent_linux_amd64.tar.gz`, `scagent_linux_arm64.tar.gz` | The agent binary per architecture. |
+   | `SHA256SUMS` | Checksums of the three tarballs; the installer refuses anything that does not match. |
+
+   Two ways to provide it:
+   - **GitHub Releases** (default when `--release-base` is not given): pushing a `v*` tag runs `.github/workflows/release.yml`, which builds, signs and publishes all of the above. URLs: `https://github.com/RestlessDev/simple-container-agent/releases/download/v<version>/<file>` (or `…/releases/latest/download/<file>`). **This only works while the repository is public**; VMs download anonymously.
+   - **Self-hosted** (works with a private repository): run `hack/relwrap <version> linux amd64` and `hack/relwrap <version> linux arm64` (set `SCA_RELEASE_KEY` to sign for self-update), then serve `dist/releases/<version>/` over HTTPS — from your CP, an object-store bucket, or a CDN — and pass that URL as `--release-base`. Plain HTTP is refused.
+
+   Before the first real release, generate the **release signing key** (`go run ./hack/sign-release keygen`), commit its public half to `internal/selfupdate/release-key.pub` and keep the private half as the `SCA_RELEASE_KEY` secret: agents verify every self-update ([§18.1](#181-upgrades)) against the key compiled into them, and the repository's placeholder key rejects all upgrades. Installing does not depend on it.
+
+2. **Generate the CP keys** ([§4.1](#41-cp-keys)): an Ed25519 signing key and a client TLS certificate (the same key may serve both). `scactl keygen --dir <dir>` writes `client.crt`, `client.key` and `sign.key` and prints the public key, or use OpenSSL / your language's crypto library. Give the key an id (e.g. `k1`) and role `admin`; add a separate `read-only` key for monitoring. These go into every registration response and fleet-config bundle.
+
+3. **Run the core** (your CP + reverse proxy + the `ghcr.io/restlessdev/scagent-wg` WireGuard sidecar) on a stable public address with UDP `51820` open ([§4.2](#42-overlay-addressing-and-the-core-endpoint), [§4.3](#43-the-core-deployment-and-the-wireguard-sidecar)).
+
+4. **Implement the three agent → CP endpoints** ([§5.3](#53-the-agent--cp-endpoints-you-implement)): `POST /api/agents/register`, `POST /api/agents/{agent_id}/heartbeat`, `GET /api/agents/{agent_id}/config`. On registration you validate the one-time token, allocate a tunnel IP, write the agent's WireGuard peer file on the core, and return the CP keys, tunnel address and a signed fleet config. `fakecp/` is a compact working example; `pkg/cpkit` has the overlay allocator, peer-file writer, setup-code store and fleet-config signer.
+
+### Per VM
+
+1. **Create a VM record and a setup code** ([§5.1](#51-setup-codes)): `sca1.` + base64url of `{"u": "<your CP base URL>", "t": "<256-bit one-time token>", "p": "<optional sha256 pin of your CP's TLS cert>", "l": {<labels>}}`. Store only a hash of the token, single use, short-lived (1 hour is the default in `pkg/cpkit`). `apitypes.EncodeSetupCode` builds the string in Go; `docs/spec/testvectors/setup_code.json` has a vector.
+
+2. **Create the VM** with these properties:
+   - Ubuntu 24.04 LTS or Debian 12 (amd64 or arm64), systemd, cgroup v2, kernel ≥ 5.10, ≥ 2 GiB RAM, Podman ≥ 4.9 available from the distribution (Ubuntu 22.04's Podman is too old).
+   - Recommended: an **attached, empty data disk** for container storage. The installer formats it XFS with project quotas and mounts it at `/var/lib/scagent`. Without one it creates a loopback XFS image (4 GiB by default, `SCA_LOOP_SIZE`); with `--no-data-disk` it uses the root filesystem and disk quotas are unavailable (`disk_quota: false` in `GET /v1/agent/info`).
+   - Outbound access (no inbound access is needed): HTTPS to your CP URL, the release location, the distribution's package mirrors and the container registries your tenants use; UDP to your core endpoint (`51820`).
+   - The user-data below.
+
+3. **User-data** (cloud-init). Your CP renders this per VM; replace the release URL, the SSH CIDR and the setup code:
+
+   ```yaml
+   #cloud-config
+   package_update: true
+   packages: [curl, ca-certificates]
+   runcmd:
+     - [ sh, -c, "curl -fsSL https://releases.example.com/scagent/0.1.0/install.sh | SCA_ADMIN_SSH_CIDRS='203.0.113.0/24' sh -s -- --release-base https://releases.example.com/scagent/0.1.0 --yes --setup-code 'sca1.eyJ1…'" ]
+   ```
+
+   With GitHub Releases, use `https://github.com/RestlessDev/simple-container-agent/releases/download/v0.1.0/install.sh` and `--version 0.1.0` instead of `--release-base`.
+
+   What each part does:
+   - `curl … | sh -s -- …`: `install.sh` notices it is not running from an unpacked bundle, downloads `scagent-installer.tar.gz` from the same release location, verifies it against `SHA256SUMS`, and re-runs itself from there. Every step is wrapped in functions, so a truncated download executes nothing.
+   - `--yes`: consent to **format the empty data disk** the installer detects. cloud-init has no terminal, so without `--yes` (or an explicit `--data-device /dev/…`) the installer stops rather than format a disk. It never formats a disk that already has a filesystem, the root disk, or a mounted disk.
+   - `SCA_ADMIN_SSH_CIDRS`: comma-separated CIDRs that may still reach SSH once the agent applies its **default-deny firewall** (immediately after registration). **Leave it empty and SSH is closed for good** (console access only). Set it to your operator network or bastion.
+   - `--setup-code`: the code from step 1. It is written to `/etc/scagent/setup-code` (mode `0600`) and deleted after a successful registration. The code is a secret: deliver user-data only through your provider's API, never by email or chat.
+
+   Other installer flags (`install.sh --help`): `--version V`, `--release-base URL`, `--data-device DEV`, `--no-data-disk`, `--cp-url URL --token T [--cp-pin sha256:…]` (instead of a setup code), `--no-register`, `--dry-run`, `--allow-old-podman`, `--allow-insecure-cp` (development only). Each flag has an `SCA_*` environment equivalent (`SCA_SETUP_CODE`, `SCA_VERSION`, `SCA_RELEASE_BASE`, `SCA_DATA_DEVICE`, `SCA_YES=1`, …).
+
+4. **What the installer does**, in order: preflight (root, systemd, architecture, kernel, cgroup v2, RAM, clock) → `apt-get update` and install Podman, nftables, WireGuard tools, XFS tools → storage (data disk / loopback / root) → Podman configuration, subordinate UID/GID range for user namespaces → kernel settings and the WireGuard module → download and verify the agent binary into `/usr/local/bin/scagent` → `/etc/scagent/config.yaml` (never overwritten if present) → systemd units `scagent.service`, `scagent-firewall.service`, `scagent-update.service` → **registration** (`scagent register`) → start the services → `scagent doctor` (the installer fails if any check fails). Output goes to `/var/log/cloud-init-output.log`.
+
+5. **Registration and verification.** During registration the agent calls `POST {u}/api/agents/register`; your CP allocates the tunnel IP, writes the peer file and answers with the CP keys and the first fleet config ([§5.4](#54-what-registration-does-step-by-step)). The agent then applies its firewall, brings up `wg-sca`, dials your core, and starts its API on `https://<tunnel_ip>:8443`. Your CP should then:
+   - call `GET /v1/agent/info` over the tunnel and check that `public_keys.tls_spki`, `public_keys.sign` and `public_keys.enc` equal what the agent registered;
+   - check `GET /v1/agent/health` is `ok` and capabilities fit what you will place there (`disk_quota`, …);
+   - mark the agent active. Heartbeats (`POST /api/agents/{id}/heartbeat`, every 30 s by default) keep arriving outside the tunnel.
+
+   If registration fails, the installer exits non-zero and the setup code is kept on disk; issue a new code if the old one was consumed. `scagent doctor` on the VM prints each check.
+
+6. **Local configuration** lives in `/etc/scagent/config.yaml` and is **not** changeable by your CP ([§18.2](#182-local-configuration-vs-remote-configuration)). Keys an operator commonly sets: `firewall.admin_ssh_cidrs`, `features.exec` (allow `exec` at all), `features.registry_allowlist`, `limits.max_deployments`, `limits.overcommit.{cpu,memory,disk}`, `limits.reserve_memory`, `ports.range`, `disk.low_free_percent`, `backup.recovery_public_key` (an offline X25519 key added to every backup), `backup.staging_dir`, `backup.bandwidth_limit`, `backup.allow_insecure_endpoint`, `wireguard.allow_direct`, `firewall.allow_broad_cidrs`. Validate edits with `scagent config check` and apply with `systemctl restart scagent` (containers keep running).
+
+### Automating with a cloud API
+
+The same flow works unattended; your CP replaces the operator:
+
+1. Create the VM record and setup code (store the token hash, expiry, and the labels you will expect).
+2. Call the provider API with the rendered user-data, the image (Ubuntu 24.04 / Debian 12), the instance size, and an empty attached volume (DigitalOcean `user_data` + a volume, AWS `UserData` (base64) + an EBS volume, Hetzner `user_data` + a volume, GCP `metadata.user-data` + a persistent disk). No inbound firewall rules are needed beyond optional SSH from `SCA_ADMIN_SSH_CIDRS`.
+3. Record the provider's instance id. At registration, compare it with `agent.cloud_instance_id` in the request (and the public IP with `facts.public_ips`) before accepting the token — this binds the token to the VM you created ([§5.1](#51-setup-codes)).
+4. Wait for the registration call (time out after, e.g., 15 minutes and destroy the VM if it never registers), then verify as in step 5 above.
+5. To retire an agent: `POST /v1/agent/decommission` with `{"confirm": "<agent_id>"}`, remove its peer file from the core, then destroy the VM through the provider API.
+
+Never bake a *registered* VM into an image: identity keys are created on first start and the agent refuses to start if its machine or instance id changes ([§5.5](#55-identity-cloning-and-re-registration)). Baking an image with the installer's packages pre-installed (but not registered) is fine and speeds up provisioning.
+
+## Implementation status (v0.1)
+
+Everything in the API guide below is implemented, with these exceptions. Do not build features on them yet:
+
+| Area | Status in v0.1 |
+|---|---|
+| `quota.exceeded` event | Defined in the event catalog but **not emitted**. |
+| Disk quotas | Disk limits are admitted against capacity, but per-volume enforcement (`volumes.*.quota_bytes`, `disk_quota_bytes`) has **not passed its live-VM test yet** (the quota manager and Podman's volume location disagree); treat it as not enforced. Per-service writable-layer quotas (`layer_quota_bytes`) are accepted but **not enforced** by the XFS backend. |
+| Disk pressure | Below `disk.low_free_percent` the agent refuses new deployments and starts (`409 host_disk_low`), emits `host.disk_low` and prunes unused images. `disk.pressure_policy: stop_largest` is accepted but **not acted on** (no stack is stopped automatically). |
+| Backups `consistency: hooks` | Accepted, but per-service `pre_backup`/`post_backup` commands are **not implemented**; it behaves like `live`. |
+| Backup `retain` | A **count** only (no age-based retention); applied after scheduled backups. |
+| `features.persist_secrets: false` | Accepted in `config.yaml` but **not enforced**: secrets are always persisted (encrypted at rest). |
+| `min_agent_version` (fleet config) | Stored, **not enforced**. |
+| Heartbeat `clock_skew_ms` | Always `0` (not measured yet). |
+| Incremental backups | Not available (planned). |
+| Verification | The full VM test matrix (Ubuntu 24.04 + Debian 12, data disk + loopback) and an install from a tagged GitHub release on a real cloud VM are still to be run for the `v0.1.0` tag. |
+
+## Building and testing
 
 Requires Go 1.25+ and `make`.
 
 ```bash
-make build    # build cmd/* into dist/
+make build    # build cmd/* (scagent, scactl, scagent-wg, fakecp) into dist/
 make test     # unit tests
-make check    # fmt-check, vet, lint, test-race
+make check    # fmt-check, vet, lint (if golangci-lint is installed), race tests, shell syntax
 ```
 
-The daemon binary is `dist/scagent` (subcommands: `version`, `register`). VM-based integration tests: `make vm-up`, `make vm-test`, `make vm-integration`, `make vm-e2e`, `make vm-down` (see `dev/vm-test.sh`).
+`scagent` subcommands: `run` (the daemon, started by systemd), `register`, `doctor`, `config check`, `admin-key`, `update`, `version`. The VM harness (`dev/vm-test.sh`, libvirt/QEMU + cloud-init) runs integration and end-to-end tests: `make vm-up`, `make vm-test`, `make vm-integration`, `make vm-e2e`, `make vm-down` (see [`docs/guides/development.md`](docs/guides/development.md)).
 
 ## Repository layout
 
-- This repository (`simple-container-agent`) holds the agent implementation and the finished, public-facing documentation: `cmd/` (the daemon), `internal/` (implementation), `pkg/` (public packages, including the API types in `pkg/apitypes`), and `docs/` (the specification and API contract).
-- The working documentation — in-progress specs, sprint plans, ADRs — lives in the separate, private `simple-container-agent-docs` repository. Finished documents are copied from there into `docs/` as they stabilize.
+`cmd/` (binaries), `internal/` (implementation), `pkg/` (public Go packages: `apitypes`, `client`, `client/helpers`, `cpkit`), `install/` (installer, systemd units, templates), `images/scagent-wg/` (the sidecar image), `fakecp/` (reference fake CP), `hack/` (release tooling, test-vector generator), `test/e2e/` (VM end-to-end suite), `docs/` (this documentation set).
 
 ## License
 
@@ -30,7 +164,7 @@ Apache-2.0. See [LICENSE](LICENSE).
 # API and Integration Guide
 
 **Audience:** developers building a control plane (CP) — a web app, platform, or service — that deploys and manages containers on VMs running `simple-container-agent`.
-**Applies to:** agent API `v1`, specification draft 0.5 (`docs/spec/simple-container-agent.md`). The specification explains *why*; this guide explains *how to integrate*. Where the two disagree, the specification is authoritative and this guide should be fixed.
+**Applies to:** agent API `v1`, specification draft 0.5 (`docs/spec/simple-container-agent.md`). The specification explains *why*; this guide explains *how to integrate*. For anything a CP can observe on the wire (paths, fields, codes, events, formats), **this guide is authoritative**; report any difference from the agent's behavior as a bug.
 **License:** Apache-2.0.
 
 ---
@@ -135,7 +269,7 @@ What the agent deliberately does **not** do: DNS, tenant TLS certificates, HTTP 
            the stack is stopped and the error is on the deployment and its operation.
 ```
 
-States reported on a deployment: `creating`, `running`, `stopped`, `updating`, `failed`, `degraded` (an update failed and could not be rolled back cleanly), `deleting`. Per-service states: `created`, `running`, `paused`, `exited`, `unhealthy`, `crashlooping`, `dead`.
+States reported on a deployment: `creating`, `running`, `stopped`, `updating`, `failed`, `deleting`. A failed update that could not be rolled back cleanly leaves the deployment `failed` with `last_error.details.rollback_failed: true`. Per-service states are Podman's container states (`created`, `running`, `paused`, `exited`, `stopped`, `dead`), with `stopped` reported for a service whose container does not exist; health is reported separately in `health`.
 
 ---
 
@@ -157,7 +291,7 @@ Do these in order. Each item links to the section that explains it.
 12. Publish **fleet config** and manage proxy groups — [§17](#17-fleet-configuration-and-proxy-groups).
 13. Configure **backups** and rehearse migration — [§16](#16-backups-restore-and-migration).
 
-**Language support.** A Go SDK (`pkg/client`) and a CP helper library (`pkg/cpkit`) implement everything in this guide. Any other language can integrate from this document, the OpenAPI 3.1 file (`docs/api/openapi.yaml`), and the published test vectors (`docs/spec/testvectors/`) for signing and sealing. Implement the vectors first; almost every integration bug is a canonicalization or encoding mistake that the vectors catch.
+**Language support.** A Go SDK (`pkg/client`, with sealing and fleet-signing helpers in `pkg/client/helpers`) and a CP helper library (`pkg/cpkit`) implement everything in this guide. Any other language can integrate from this document, the OpenAPI 3.1 file (`docs/api/openapi.yaml`), and the published test vectors in `docs/spec/testvectors/` (`signing.json`, `sealed.json`, `fleet_config.json`, `backup.json`, `setup_code.json`), which are generated from the agent's own code and checked by its test suite. Implement the vectors first; almost every integration bug is a canonicalization or encoding mistake that the vectors catch.
 
 ---
 
@@ -286,21 +420,27 @@ Implementation notes:
 - The token is a **secret**. Store only a hash (SHA-256) server-side, bind it to the VM record (and optionally to an expected public IP or cloud instance id), and mark it used atomically on registration.
 - Treat the whole code as a secret in transit: deliver it via cloud-init user-data over your provider's API, not email or chat. The agent writes it to `/etc/scagent/setup-code` (mode `0600`) and deletes it after successful registration.
 - The agent also accepts the parts separately (`--cp-url`, `--token`, `--cp-pin`) for operators who prefer flags.
-- A setup code generator is in `pkg/client` and `pkg/cpkit` (`SetupCodes.Issue`).
+- In Go, `apitypes.EncodeSetupCode` builds the string and `pkg/cpkit` adds an issuing store (`SetupCodes.Issue`, default lifetime 1 hour). `docs/spec/testvectors/setup_code.json` is a vector for other languages.
 
 ### 5.2 Provisioning a VM
 
-Any provider that supports cloud-init user-data works identically. Minimal user-data:
+Any provider that supports cloud-init user-data works identically. Minimal user-data (the release location, flags and the full procedure are in the README's *Deploying agents to new VMs*):
 
 ```yaml
 #cloud-config
+package_update: true
+packages: [curl, ca-certificates]
 runcmd:
-  - [ sh, -c, "curl -fsSL https://raw.githubusercontent.com/RestlessDev/simple-container-agent/main/install/install.sh | sh -s -- --setup-code 'sca1.eyJ1…'" ]
+  - [ sh, -c, "curl -fsSL https://releases.example.com/scagent/0.1.0/install.sh | SCA_ADMIN_SSH_CIDRS='203.0.113.0/24' sh -s -- --release-base https://releases.example.com/scagent/0.1.0 --yes --setup-code 'sca1.eyJ1…'" ]
 ```
 
-Recommended VM shape: Ubuntu 24.04 LTS or Debian 12/13 (amd64 or arm64), with an **attached, empty data disk** (the installer formats it XFS with project quotas and mounts it for container storage; without one it falls back to a loopback XFS image, and if quotas cannot be provided the agent starts with `disk_quota=false` and *rejects* deployments that request disk limits rather than ignoring them).
+- `--release-base` points at an HTTPS directory holding a release (`install.sh`, `scagent-installer.tar.gz`, `scagent_linux_<arch>.tar.gz`, `SHA256SUMS`); without it the installer uses GitHub Releases (`--version`, default latest).
+- `--yes` lets the installer format the empty data disk it detects (cloud-init has no terminal to confirm on).
+- `SCA_ADMIN_SSH_CIDRS` keeps SSH reachable from those CIDRs once the default-deny firewall is applied; empty means SSH is closed.
 
-The installer installs Podman, nftables, WireGuard tools and the agent, hardens the host, and starts the agent, which then registers itself.
+Recommended VM shape: Ubuntu 24.04 LTS or Debian 12 (amd64 or arm64; Podman ≥ 4.9), with an **attached, empty data disk** (the installer formats it XFS with project quotas and mounts it at `/var/lib/scagent`; without one it falls back to a loopback XFS image, and if quotas cannot be provided the agent starts with `disk_quota=false` and *rejects* deployments that request disk limits rather than ignoring them).
+
+The installer installs Podman, nftables, WireGuard tools and the agent, configures the host, registers the agent with your CP, starts it, and runs `scagent doctor`.
 
 ### 5.3 The agent → CP endpoints you implement
 
@@ -492,7 +632,7 @@ Sent every `heartbeat_interval_s` (default 30). Signed by the agent.
 }
 ```
 
-Respond `200` with any small JSON body (or `204`). Your reply may include `"latest_generation": 43`; if it exceeds the agent's applied generation the agent pulls config immediately instead of waiting for its next interval. **Use `applied_generation` to show per-agent lag and alert on stragglers.**
+`clock_skew_ms` is always `0` in v0.1 (not measured yet). Respond `200` with any small JSON body (or `204`). Your reply may include `"latest_generation": 43`; if it exceeds the agent's applied generation the agent pulls config immediately instead of waiting for its next interval. **Use `applied_generation` to show per-agent lag and alert on stragglers.**
 
 Missing heartbeats mean the agent, its tunnel, or its network is down, **not** that its containers stopped: running containers are owned by Podman and keep running through any CP outage.
 
@@ -548,8 +688,10 @@ From the CP side of the tunnel, after registration:
 ping -c1 10.77.0.7
 
 # authenticated API check (see §7 for how to sign; scactl does it for you)
-scactl --agent https://10.77.0.7:8443 --key-dir ~/.config/scactl/prod info
-scactl ... wireguard          # last handshake, transfer counters
+scactl info --agent https://10.77.0.7:8443 --key-dir ~/.config/scactl/prod --agent-pin sha256:<tls_spki>
+scactl wireguard --agent https://10.77.0.7:8443 --key-dir ~/.config/scactl/prod --agent-pin sha256:<tls_spki>
+# key dir: client.crt, client.key, sign.key (from `scactl keygen`) and an optional
+# key-id file holding the id the agent pinned the key under (default: base64url public key)
 ```
 
 Programmatically: `GET /v1/agent/wireguard` returns the interface state:
@@ -724,7 +866,7 @@ def sign_headers(priv: ed25519.Ed25519PrivateKey, key_id: str, method: str, url:
 
 > Python's `urlencode` uses `quote_plus`, which matches Go's `Values.Encode()` for ordinary keys and values. If you use unusual characters in query values, check them against the test vectors.
 
-**Go** (`pkg/client` does all of this): sign with `sign.Sign(priv, keyID, req, body, time.Now(), nonce)`, which sets the four headers.
+**Go:** `pkg/client` signs every request it sends (and pins the agent certificate); you only supply `SignKey` and `KeyID` in `client.Options`. `docs/spec/testvectors/signing.json` holds this example plus vectors for empty bodies, multi-parameter queries and escaped paths.
 
 ### 7.3 Roles and what a `401`/`403` means
 
@@ -797,13 +939,13 @@ Any decryption failure yields the same opaque error (`invalid_sealed_value`); th
 
 ### 8.3 Libraries
 
-Use a maintained RFC 9180 implementation: Go — `pkg/client` (`seal.Seal`), or `github.com/cloudflare/circl/hpke`; Rust — `hpke`; Python — `pyhpke`; JavaScript — `hpke-js`; Java/Kotlin — Bouncy Castle. Validate against the **RFC 9180 Appendix A.2** vectors (DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, ChaCha20-Poly1305), and against the frozen envelope in `docs/spec/testvectors/`, which the agent must always be able to open.
+Use a maintained RFC 9180 implementation: Go — `pkg/client/helpers` (`SealValue`, `SealForAgent`), or `github.com/cloudflare/circl/hpke`; Rust — `hpke`; Python — `pyhpke`; JavaScript — `hpke-js`; Java/Kotlin — Bouncy Castle. Validate against the **RFC 9180 Appendix A.2** vectors (DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, ChaCha20-Poly1305), and against `docs/spec/testvectors/sealed.json` (a recipient key pair plus sealed values for every AAD form; your implementation must open them).
 
 ### 8.4 Handling rules
 
 - Fetch and cache the agent's `enc` key at registration; verify it again in `GET /v1/agent/info` if in doubt (it must match).
 - Secrets are **never** returned by the API. Responses redact env values and omit registry credentials.
-- By default the agent stores secrets encrypted at rest (XChaCha20-Poly1305 under a local data key), so `redeploy`, `recreate`, and scheduled backups work after a reboot without you re-sending them. An operator can set `features.persist_secrets: false` locally on a VM, in which case secrets live only until reboot and you must re-send them for the operations above.
+- The agent stores secrets encrypted at rest (XChaCha20-Poly1305 under a local data key), so `redeploy`, `recreate`, restores and scheduled backups work after a reboot without you re-sending them. (`features.persist_secrets: false` is accepted in the local config but not enforced in v0.1.)
 - Do not log request bodies on your side; the sealed values are safe, but `env` (non-secret) may still be sensitive.
 
 ---
@@ -866,14 +1008,14 @@ Pulls, deploys, updates, backups, restores and deletes can take a long time. The
 
 | Field | Meaning |
 |---|---|
-| `kind` | One of `deployment.create`, `deployment.update`, `deployment.start`, `deployment.stop`, `deployment.restart`, `deployment.redeploy`, `deployment.delete`, `deployment.restore`, `deployment.exec`, `backup.create`, `backup.verify`, `backup.delete`, `agent.upgrade`, `agent.decommission`. |
+| `kind` | One of `deployment.create`, `deployment.update`, `deployment.patch`, `deployment.start`, `deployment.stop`, `deployment.restart`, `deployment.redeploy`, `deployment.delete`, `deployment.restore`, `deployment.exec`, `backup.create`, `backup.verify`, `backup.delete`, `agent.upgrade`, `agent.decommission`. |
 | `state` | `pending`, `running`, `succeeded`, `failed`. |
 | `steps[]` | Named steps with their own states and optional `detail`; useful for progress UIs. Step names are informative and may grow over time. |
-| `result` | On success, the kind-specific result (for a create: the deployment object; for a backup: `backup_id`, `objects`, `bytes`; for a delete: `freed_bytes`, `removed`). Post-deploy script output (capped at 64 KiB) is included here. |
+| `result` | On success, the kind-specific result: for a create, update or restore, the deployment object (plus `post_deploy_output` when scripts ran, capped at 64 KiB per stream); for a delete, `freed_bytes`, `removed` (and `kept`); for `backup.create`, `backup_id`, `target`, `bytes`, `volumes`, `duration_s`, `restarted`; for `backup.verify`, `ok`, `parts`, `bytes`; for `backup.delete`, `backup_id`, `deployment_id`, `target`, `objects`, `bytes`; for exec, `exit_code`, `stdout`, `stderr`, `truncated`, `timed_out`. |
 | `error` | On failure, an error object `{code, message, details}` (same shape as HTTP errors). Only stable codes and messages are stored; never raw internal errors. |
 
 - **Poll:** `GET /v1/operations/{id}` returns the operation (`404` if unknown; operations are kept for at least 24 hours).
-- **Wait:** add **`?wait=true`** to the original request to make it synchronous, up to **120 seconds**. If the operation finishes in time you get the final result (`201`/`200` with the resource); otherwise `202` with the operation, and you continue polling. Disconnecting never cancels the operation, which runs in the agent independently of your request.
+- **Wait:** add **`?wait=true`** to the original request to make it synchronous, up to **120 seconds**. If the operation succeeds in time you get the final result (`201`/`200` with the deployment; for `DELETE`, `200` with the finished operation); if it fails in time you get its error as the HTTP error response (same `code` and status as the operation's `error`); otherwise `202` with the operation, and you continue polling. `?wait=true` is supported on the deployment endpoints (create, update, patch, hostnames, start, stop, restart, redeploy, delete, exec), not on backup endpoints. Disconnecting never cancels the operation, which runs in the agent independently of your request.
 - **Mutual exclusion:** the agent serializes work on one deployment. A second *mutating* request for a deployment that has an operation in flight returns `409 operation_in_progress` with the running operation id in `details.operation_id`; retry after it finishes.
 - **Crash safety:** operations are journaled. If the agent restarts mid-operation, the reconciler rolls it forward or cleans up, and the operation ends `succeeded` or `failed`; a deployment never stays half-created.
 
@@ -903,7 +1045,7 @@ Every non-2xx response has this body:
 
 ### 9.5 Pagination and filtering
 
-List endpoints accept `limit` (default 50, max 200) and an opaque `cursor`; responses are `{ "items": [...], "next": "<cursor or null>" }`. Filters are given per endpoint (`state`, `label=key=value` repeatable, `hostname`).
+List responses are `{ "items": [...], "next": "<cursor or null>" }`. `GET /deployments` is paginated: `limit` (default 50, max 200) and an opaque `cursor` (pass `next` back). The other lists (`/hostnames`, backups, discovery) return everything with `next: null`. Metric history endpoints take their own `cursor` ([§15.2](#152-metrics)); events use `since=<seq>` ([§15.3](#153-events)). Filters are given per endpoint (`state`, `label=key=value` repeatable, `hostname`).
 
 ### 9.6 Health and readiness of the API itself
 
@@ -924,6 +1066,7 @@ All paths are relative to `/v1`. **Role** shows the minimum role: `read` (either
 | PUT | `/agent/network` | admin | Push proxy groups + generation. |
 | PUT | `/agent/config` | admin | Push a signed fleet-config bundle (superset of network). |
 | PUT | `/agent/backup-targets` | admin | Define named S3-compatible backup targets. |
+| GET | `/agent/backup-targets` | read | List the configured targets (credentials are never returned). |
 | PUT | `/agent/webhooks` | admin | Register the event webhook URL. |
 | POST | `/agent/rotate-key` | admin | Rotate the agent's API/identity key. |
 | POST | `/agent/upgrade` | admin | Self-update the agent. |
@@ -971,18 +1114,16 @@ Use it to verify the pin and keys after registration, to discover capabilities (
 {
   "status": "ok",
   "checks": {
-    "podman": { "ok": true, "version": "5.0.3" },
-    "firewall": { "ok": true, "applied_generation": 42 },
+    "podman": { "ok": true },
     "wireguard": { "ok": true, "last_handshake": "2026-09-20T15:03:58Z" },
-    "quota_backend": { "ok": true, "backend": "xfs-project" },
-    "clock": { "ok": true, "skew_ms": -12 },
-    "cp_reachable": { "ok": true }
+    "fleet_config": { "ok": true, "applied_generation": 42 },
+    "disk": { "ok": true }
   },
   "degraded_reasons": []
 }
 ```
 
-`status` is `ok`, `degraded` (serving, but something is wrong; see `degraded_reasons` such as `tunnel_stale`, `disk_low`, `clock_skew`), or `failing`. Roll out upgrades and place new deployments only on agents that are `ok`.
+`status` is `ok`, `degraded` (serving, but something is wrong), or `failing` (Podman unreachable). `checks` currently has `podman`, `wireguard` (not ok when the last handshake is older than 3 minutes), `fleet_config` (the applied generation) and `disk` (disk pressure). `degraded_reasons` are human-readable strings (`"tunnel handshake stale"`, `"disk pressure"`, `"podman unreachable"`) — show them, don't parse them; use the `checks` booleans programmatically. Roll out upgrades and place new deployments only on agents that are `ok`.
 
 ### 10.3 `PUT /agent/network` and `PUT /agent/config`
 
@@ -1018,11 +1159,11 @@ See [§18.3](#183-key-rotation) for the full procedure (your pin must be updated
 
 <!-- fixture-skip: abbreviated signature value -->
 ```json
-{ "version": "0.2.0", "url": "https://github.com/RestlessDev/simple-container-agent/releases/download/v0.2.0/scagent_0.2.0_linux_amd64.tar.gz",
+{ "version": "0.2.0", "url": "https://github.com/RestlessDev/simple-container-agent/releases/download/v0.2.0/scagent-0.2.0-linux-amd64.tar.gz",
   "sha256": "…", "signature": "base64 Ed25519 signature by the release key" }
 ```
 
-`202` + operation. `signature` is an Ed25519 signature by the release key over the ASCII bytes `scagent-release-v1\n<version>\n<sha256 hex>`. Add `"allow_downgrade": true` to install an older version. Details in [§18.1](#181-upgrades).
+`202` + operation. `signature` is the base64 Ed25519 signature by the release key over the ASCII bytes `scagent-release-v1\n<version>\n<sha256 hex>` (no trailing newline; `hack/relwrap` prints the complete request body for each release). The `url` must be HTTPS on GitHub or on the self-hosted release host the agent was installed from (`--release-base`). Add `"allow_downgrade": true` to install an older version. Details in [§18.1](#181-upgrades).
 
 ### 10.8 `POST /agent/decommission`
 
@@ -1175,6 +1316,8 @@ How the pieces fit together:
 }
 ```
 
+In v0.1 `GET /deployments/{id}` does not fill `disk` (use the deployment metrics, [§15.2](#152-metrics)) or `post_deploy` (script results are in the operation result); every other field above is returned. `env` lists your variable names with values redacted as `"***"`, and `backup` appears when the deployment has a backup schedule.
+
 **`host_ip` and `host_port` are what your proxy connects to.** In the default `wireguard` data path, `host_ip` is the agent's tunnel IP; in `direct` mode it is the VM's own address. Persist `(deployment_id, service, container_port, protocol) → (host_ip, host_port)` in your routing table.
 
 #### Dry run
@@ -1258,7 +1401,7 @@ All of these return `202` + operation (`?wait=true` supported), except that a no
 - Volumes are preserved. Volumes removed from the compose file are **kept** (reported as orphaned) unless `?prune_volumes=true`.
 - Ports stay stable for unchanged `(service, container port, protocol)` keys; new ones are allocated; removed ones are released.
 - Capacity is re-checked for the *delta* (the deployment's own current usage is excluded).
-- A failed update **rolls back** to the previous revision (the operation ends `failed` with `result.rolled_back: true`); if rollback itself fails the deployment is marked `degraded` and events say so.
+- A failed update **rolls back** to the previous revision (the operation ends `failed` with `result.rolled_back: true` and `error.details.rolled_back: true`); if rollback itself fails the deployment is marked `failed` with `details.rollback_failed: true`.
 - Sending an identical spec is a no-op (no revision bump).
 - The `deployment_id` in the body must match the path (`400 id_mismatch`).
 
@@ -1442,7 +1585,7 @@ Defaults: memory overcommit 1.0 (none), CPU 4.0x, disk 1.0x, configurable locall
 
 ### 14.4 Disk-pressure protection
 
-When free disk drops below a threshold (default 10 %) the agent emits a `host.disk_low` event, **refuses new deployments and starts** (`409 host_disk_low`), and prunes unused images and dangling layers. At a critical threshold (default 3 %) it stops stacks only if the operator has configured `disk_pressure_policy: "stop_largest"`.
+When free disk drops below a threshold (`disk.low_free_percent`, default 10 %) the agent **refuses new deployments and starts** (`409 host_disk_low`), emits a `host.disk_low` event (`data.level`: `low` or `critical`, `data.free_percent`, `data.pruned_image_bytes`) once per episode, and prunes unused images. The critical threshold (`disk.critical_free_percent`, default 3 %) is reported as `level: critical`; the optional `disk.pressure_policy: "stop_largest"` (stop the largest stack) is accepted but not acted on in v0.1.
 
 ---
 
@@ -1546,10 +1689,10 @@ Notes: `cpu_percent` is relative to one core (a service using two cores fully sh
 | `deployment.created`, `deployment.state_changed`, `deployment.deleted` | Lifecycle. |
 | `deployment.ports_changed` | Host ports changed (new or removed mappings). Rebuild proxy routes. |
 | `operation.finished` | An operation reached `succeeded`/`failed` (`data.operation_id`, `data.state`). |
-| `service.started`, `service.died`, `service.oom`, `service.unhealthy`, `service.crashloop` | Container-level events. `crashloop`: restarts are backing off exponentially (1 s → 5 min); after repeated failures the deployment is marked crashlooping until you act. |
-| `quota.exceeded` | A volume or layer hit its disk quota. |
+| `service.started`, `service.died`, `service.oom`, `service.unhealthy`, `service.crashloop` | Container-level events, with `service` set. `service.died` carries `data.exit_code` and `data.oom_killed`; every event carries `data.container_id` where known. They are reported for managed containers whether the stop was intended (stop, update) or not. `crashloop`: restarts are backing off exponentially (1 s → 5 min); after repeated failures the deployment is marked crashlooping until you act. |
+| `quota.exceeded` | A volume or layer hit its disk quota. **Not emitted in v0.1.** |
 | `host.disk_low` | Free disk crossed the threshold. |
-| `backup.completed`, `backup.failed` | Scheduled or requested backups. |
+| `backup.completed`, `backup.failed` | Scheduled or requested backups (`data.backup_id`, `data.target`; completed adds `bytes`, `volumes`, `duration_s`, `restarted`). |
 | `config.applied` | A fleet-config generation was applied (`data.generation`). |
 | `agent.upgraded` | Self-update finished. |
 
@@ -1599,8 +1742,8 @@ Targets are S3-compatible endpoints (AWS S3, Backblaze B2's S3 API, Cloudflare R
 }
 ```
 
-- **Credentials** are sealed ([§8.2](#82-algorithm-hpke-rfc-9180-base-mode)) and stored encrypted at rest. They may instead be supplied per request. Plain-HTTP endpoints are refused unless the operator has allowed them locally (for MinIO in development).
-- **Recipients** are the public keys that can unwrap each backup's data key. **Strongly recommended: two recipients**, your app-level key plus a **second, offline recovery key** stored outside your normal secret storage, so losing your CP's key does not strand every backup. Recipients can also be supplied per request (per-tenant keys are possible without any format change).
+- **Credentials** are sealed ([§8.2](#82-algorithm-hpke-rfc-9180-base-mode)) and stored encrypted at rest; they are unsealed only when a backup, restore, verify, listing or delete runs. Plain-HTTP endpoints are refused unless the operator has allowed them locally (`backup.allow_insecure_endpoint`, for MinIO in development). Targets in fleet config are stored the same way as targets pushed with `PUT /agent/backup-targets`.
+- **Recipients** are the public keys that can unwrap each backup's data key. **Strongly recommended: two recipients**, your app-level key plus a **second, offline recovery key** stored outside your normal secret storage, so losing your CP's key does not strand every backup. An operator can also set `backup.recovery_public_key` locally, which is added to every backup as recipient `recovery`. Recipients can also be supplied per backup request (per-tenant keys are possible without any format change). `pub` is a base64 X25519 public key (standard or URL alphabet, padded or not).
 - The agent always encrypts client-side. **A leaked bucket or object-store credential yields only ciphertext**, and agents never hold recipient private keys, so a compromised agent cannot decrypt other deployments' backups.
 
 ### 16.2 What a backup contains
@@ -1609,10 +1752,11 @@ Targets are S3-compatible endpoints (AWS S3, Backblaze B2's S3 API, Cloudflare R
 <prefix>/<deployment_id>/<backup_id>/
   manifest.json            plaintext: format version, agent version, created_at, sha256 of every part,
                            wrapped data keys (one per recipient); authenticated
-  spec.json.enc            encrypted: normalized compose, overlay, hostnames, port *requests* (not host ports),
-                           post_deploy, image references and digests
-  secrets.json.enc         encrypted: the deployment's secrets, so a restore works without you re-sending them
-  volumes/<name>.tar.zst.enc.000 …    encrypted, chunked, one object set per volume
+  spec.json.enc.000        encrypted: normalized compose, overlay, hostnames, port *requests* (not host ports),
+                           post_deploy, image references and digests (stream "spec")
+  secrets.json.enc.000     encrypted: the deployment's secrets, so a restore works without you re-sending them
+                           (stream "secrets")
+  volumes/<name>.tar.zst.enc.000 …    encrypted, chunked, one object set per volume (stream "volume:<name>")
 ```
 
 - **Image layers are not backed up.** The manifest records references and digests; the restoring host pulls them (registry credentials are in `secrets.json.enc`, or you re-supply them).
@@ -1685,21 +1829,21 @@ Returns `202` + operation; on success `result` is:
 | `hooks` | Run per-service `pre_backup`/`post_backup` **in-container** commands (`pg_dump`, `redis-cli save`, a flush/lock) while the stack runs, then archive. |
 | `live` | Archive running volumes directly. Crash-consistent at best. |
 
-Practicalities: one backup at a time per agent by default (a second returns `409`); the agent needs free local disk for the snapshot (about the largest volume) and refuses with `insufficient_capacity` (`disk`) otherwise; backups run with low I/O priority and a bandwidth cap; the stack is **always restarted**, even if the backup fails.
+Practicalities: one backup at a time per agent (a second returns `409 backup_in_progress`); `stop` mode stages the encrypted parts on local disk (`backup.staging_dir`, default the system temp directory) and, when a staging dir is configured, refuses with `insufficient_capacity` (`disk`) if it lacks room; uploads honour `backup.bandwidth_limit`; the stack is **always restarted**, even if the backup fails. In v0.1 `hooks` behaves like `live` (per-service `pre_backup`/`post_backup` commands are not implemented yet).
 
 ### 16.4 Scheduling and retention
 
-Per-deployment, in `backup` (on create or `PATCH`): `{ "target": "b2-main", "schedule": "0 3 * * *", "retain": 7, "consistency": "stop" }`. `schedule` is 5-field cron in **UTC** (`*/N`, lists and ranges supported); `retain` is a count (or age). Retention deletes the oldest backup sets on the target, never the last remaining one. Results appear as `backup.completed`/`backup.failed` events. A scheduled run missed because the agent was down is run once at startup if it is less than an hour late. You may instead drive backups yourself with the API.
+Per-deployment, in `backup` (on create or `PATCH`): `{ "target": "b2-main", "schedule": "0 3 * * *", "retain": 7, "consistency": "stop" }`. `schedule` is 5-field cron in **UTC** (`*/N`, lists and ranges supported); `retain` is a count. After each scheduled backup, retention deletes the oldest backup sets of that deployment on the target, never the last remaining one. Scheduled backups use the target's recipients (and the local recovery key), so configure `recipients` on the target. Results appear as `backup.completed`/`backup.failed` events and update `backup.last_backup_at` on the deployment. A scheduled run missed because the agent was down is run once at startup if it is less than an hour late. You may instead drive backups yourself with the API.
 
 ### 16.5 Listing and deleting backups
 
-Roles: `GET` calls need `read`; `POST` and `DELETE` (backups, verify) need `admin`. Discovery items are `{"deployment_id", "backup_id", "created_at", "bytes", "target"}` inside the usual `{items,next}` envelope; `DELETE` returns `202` + operation.
+Roles: `GET` calls need `read`; `POST` and `DELETE` (backups, verify) need `admin`. Listing items are `{"deployment_id", "backup_id", "created_at", "bytes", "target"}` (newest first) inside the usual `{items,next}` envelope; both listings read the manifests in the bucket. `DELETE` returns `202` + a `backup.delete` operation whose result is `{"backup_id", "deployment_id", "target", "objects", "bytes"}`; deleting a backup that does not exist fails the operation with `not_found`.
 
 | Call | Description |
 |---|---|
-| `GET /deployments/{id}/backups` | Backups this agent knows about for the deployment (id, created_at, bytes, target). |
-| `GET /backups?target=b2-main&prefix=prod/app-7f3a9c/` | List or discover backups directly in a target: this is how you find backups to restore on a **different** host. |
-| `DELETE /backups/{id}?target=b2-main&deployment_id=app-7f3a9c` | Delete a backup's objects (manifest first, so it disappears atomically). |
+| `GET /deployments/{id}/backups[?target=b2-main]` | The deployment's backups under `<target prefix>/<deployment_id>/`, on one target or on every configured target. |
+| `GET /backups?target=b2-main&prefix=prod/app-7f3a9c/` | List or discover backups directly in a target: this is how you find backups to restore on a **different** host. `prefix` is an object-key prefix at any depth (default: the target's prefix). |
+| `DELETE /backups/{backup_id}?target=b2-main&deployment_id=app-7f3a9c` | Delete a backup's objects (manifest first, so it disappears atomically). `DELETE /deployments/{id}/backups/{backup_id}?target=b2-main` is the same call. |
 
 ### 16.6 Restore
 
@@ -1722,8 +1866,9 @@ Restore is a create: `POST /deployments` with `restore_from` instead of `compose
 
 - **The key handshake:** the CP downloads (or asks any agent to list) the `manifest.json`, **unwraps the data key** with its private recipient key, and sends it to the restoring agent **sealed to that agent's `enc` key** (`sealed_key`, [§8.2](#82-algorithm-hpke-rfc-9180-base-mode)). The bucket alone is useless; the agent never holds your private key.
 - The agent capacity-checks first (disk for volumes; memory/CPU if starting), downloads and **verifies** every part (per-part SHA-256 and the authenticated manifest), recreates volumes with their quotas, extracts into a temporary directory and swaps it in only when complete, pulls images, creates the stack with **fresh ports**, applies overrides, runs `post_deploy` per its `run` policy, and starts it.
-- The result carries the new `ports` for you to route to. A failed or truncated restore leaves nothing behind.
-- Only the deployment's hostnames, resources and env may be overridden; everything else comes from the backup.
+- `start` defaults to `true`, as for any create. The operation result (and the `?wait=true` response) is the new deployment object, with the new `ports` for you to route to. A failed or truncated restore leaves nothing behind; an integrity failure is `backup_verification_failed`, an unopenable `sealed_key` is `422 invalid_sealed_value`.
+- `post_deploy` scripts with `run: once` run again on the restored deployment (it is a new deployment id); make them idempotent.
+- Only the deployment's hostnames, resources and env may be overridden (in `overrides`); everything else comes from the backup.
 - Verify without restoring: `POST /deployments/{id}/backups/verify` with body `{"target": "b2-main", "backup_id": "2026-09-20T03-00-00Z", "sealed_key": {…}}` (AAD `<deployment_id>|restore_key`, `deployment_id` being the path id) downloads and decrypts every part to nowhere and returns an operation whose result is `{"ok": true, "parts": 4, "bytes": 79691776}`. Run it regularly to prove recoverability.
 
 ### 16.7 Migration recipe (CP-orchestrated)
@@ -1832,8 +1977,10 @@ A JSON document **signed by a CP key**:
 | `proxy_groups` | Named groups of proxy identities ([§17.2](#172-proxy-groups)). |
 | `api_sources` | **Direct mode only:** who may reach the API port. In WireGuard mode the API is reachable only from peers marked `"api": true` (normally the core) and only on the tunnel interface. |
 | `feature_flags` | Toggles (for example `exec`); an operator's local settings can forbid what the CP enables, never the reverse. |
+| `backup_targets` | Same shape as `PUT /agent/backup-targets`; stored on apply. |
+| `heartbeat_interval_s`, `webhook_url`, `metrics_url` | Applied on the next interval / delivery. `min_agent_version` is stored but not enforced in v0.1. |
 
-**Signature:** Ed25519 over the **canonical JSON** of the bundle: object keys sorted lexicographically at every level, no insignificant whitespace, UTF-8, arrays in their given order, with the `signature` field removed. Publish the signing test vector from `docs/spec/testvectors/` before your first rollout; canonicalization mismatches are the usual cause of `invalid_config`.
+**Signature:** Ed25519 over the **canonical JSON** of the bundle exactly as you send it: object keys sorted lexicographically at every level, no insignificant whitespace, UTF-8, arrays in their given order, `null` and empty fields kept as sent, with only the `signature` field removed (`signed_by` stays in). The agent canonicalizes the raw bytes it receives, so sign the same JSON you transmit. Check your signer against `docs/spec/testvectors/fleet_config.json` before your first rollout; canonicalization mismatches are the usual cause of `invalid_config`.
 
 ### 17.2 Proxy groups
 
@@ -2002,11 +2149,13 @@ c, err := client.New(client.Options{
     SignKey:      cpSignKey,
     KeyID:        "k1",
 })
-op, err := c.CreateDeployment(ctx, apitypes.DeploymentSpec{ /* … */ },
+op, err := c.CreateDeployment(ctx, apitypes.DeploymentRequest{ /* … */ },
     client.WithIdempotencyKey("create-"+order.ID), client.WithWait())
-if apiErr := (*client.APIError)(nil); errors.As(err, &apiErr) && apiErr.Code == "insufficient_capacity" {
+if client.IsAPIError(err, "insufficient_capacity") {
     // place on another agent
 }
+// helpers.SealForAgent(ctx, c, "app-7f3a9c|env_secret", plaintext, rand.Reader) seals secrets;
+// helpers.SignFleetConfig signs fleet bundles; pkg/cpkit has setup codes and peer files.
 ```
 
 ### 21.4 Minimal deployment (single container)

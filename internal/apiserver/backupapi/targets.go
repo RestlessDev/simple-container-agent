@@ -34,24 +34,12 @@ func (h *handlers) putTargets(w http.ResponseWriter, r *http.Request) {
 				"each target needs endpoint and bucket").WithDetails("parameter", name))
 			return
 		}
-		for name, tg := range req.Targets {
-			t := backup.Target{
-				Name:       name,
-				Endpoint:   tg.Endpoint,
-				Region:     tg.Region,
-				Bucket:     tg.Bucket,
-				Prefix:     tg.Prefix,
-				PathStyle:  tg.PathStyle != nil && *tg.PathStyle,
-				Recipients: toBackupRecipients(tg.Recipients),
-			}
-			var sealed apitypes.SealedValue
-			if tg.SealedCredentials != nil {
-				sealed = *tg.SealedCredentials
-			}
-			if err := h.d.Targets.Put(r.Context(), name, t, sealed); err != nil {
-				apiserver.WriteError(w, r, err)
-				return
-			}
+	}
+	for name, tg := range req.Targets {
+		t, sealed := TargetFromWire(name, tg)
+		if err := h.d.Targets.Put(r.Context(), name, t, sealed); err != nil {
+			apiserver.WriteError(w, r, err)
+			return
 		}
 	}
 	apiserver.WriteJSON(w, http.StatusNoContent, nil)
@@ -76,6 +64,26 @@ func (h *handlers) listTargets(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	apiserver.WriteJSON(w, http.StatusOK, out)
+}
+
+// TargetFromWire converts one wire target (PUT /agent/backup-targets or
+// fleet config backup_targets) to the stored form plus its sealed
+// credentials.
+func TargetFromWire(name string, tg apitypes.BackupTarget) (backup.Target, apitypes.SealedValue) {
+	t := backup.Target{
+		Name:       name,
+		Endpoint:   tg.Endpoint,
+		Region:     tg.Region,
+		Bucket:     tg.Bucket,
+		Prefix:     tg.Prefix,
+		PathStyle:  tg.PathStyle != nil && *tg.PathStyle,
+		Recipients: toBackupRecipients(tg.Recipients),
+	}
+	var sealed apitypes.SealedValue
+	if tg.SealedCredentials != nil {
+		sealed = *tg.SealedCredentials
+	}
+	return t, sealed
 }
 
 func toBackupRecipients(rs []apitypes.Recipient) []archive.Recipient {

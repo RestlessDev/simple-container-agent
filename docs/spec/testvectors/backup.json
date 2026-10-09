@@ -1,0 +1,66 @@
+{
+  "backup_id": "2026-09-20T03-00-00Z",
+  "data_key_b64": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+  "deployment_id": "app-7f3a9c",
+  "manifest": {
+    "v": 1,
+    "backup_id": "2026-09-20T03-00-00Z",
+    "deployment_id": "app-7f3a9c",
+    "agent_id": "agt_01HZXK3M9P",
+    "agent_version": "0.1.0",
+    "created_at": "2026-09-20T03:00:12Z",
+    "consistency": "stop",
+    "cipher": "aes-256-gcm-chunked-v1",
+    "chunk_size": 16,
+    "compression": "zstd",
+    "recipients": [
+      {
+        "kid": "app-1",
+        "enc": "EEXh6QK3jX90xmhxawIr1RM3jVUqUm1lM-8W4oZ0nD0",
+        "ct": "tImg7PJKJ1l2o_Azx5751Hf6Oy0MgELWU7Hr5Gi0VkTSlQ1qxnX4XepJOMxzowvV"
+      }
+    ],
+    "parts": [
+      {
+        "name": "spec.json.enc.000",
+        "size": 64,
+        "sha256": "e5a702f56d04f3af0f76799ef45d6411df854b26eb3e9e633e7ca625328f892a"
+      },
+      {
+        "name": "spec.json.enc.001",
+        "size": 55,
+        "sha256": "38e15de09c49ce5411556546f20aa78d5ec5bd0172885dacb5bb72c2c43b8f91"
+      }
+    ],
+    "volumes": null,
+    "mac": "SjOIrg02aUMDVWarsJWfPN1cws_jQbvY-EH0-ceLD7s"
+  },
+  "recipient_private_key_b64": "z/bIMRkYLYsNIaHeB62EqeBJCEiPj5WSVA62lp6tFYU=",
+  "recipient_public_key_b64": "utdi4JhEbLzFizDH6AT4KEe4uREYWZZYKvnye/1Oh18=",
+  "spec": "guide §16.2: data key wrapped per recipient with HPKE (info \"scagent-backup-v1\", aad \"<deployment_id>|<backup_id>|data_key\"); streams AES-256-GCM with key HKDF-SHA256(data_key, salt empty, info \"scagent-part-v1|<stream>\"), nonce 4 zero bytes + 8-byte big-endian chunk index, AAD \"<backup_id>|<stream>|\" + 'M' or 'F' (final chunk); manifest MAC = HMAC-SHA256 keyed HKDF(data_key, info \"scagent-manifest-mac-v1\") over canonical JSON without mac and recipients, base64url",
+  "stream": {
+    "chunk_size": 16,
+    "parts": [
+      {
+        "ciphertext_b64": "cq+cqm/E2lArhg7nAw7FbJnpVI+gcL/DAUPvte3AsEp4r0EtAXyM/S2gKBPCIiVNeXidD4CyjV0cREgLWWZQeQ==",
+        "name": "spec.json.enc.000",
+        "sha256": "e5a702f56d04f3af0f76799ef45d6411df854b26eb3e9e633e7ca625328f892a",
+        "size": 64
+      },
+      {
+        "ciphertext_b64": "vaoSO4TuNCt/HDHVtUyXOYC8YGnj5yMywk0x8RxrOt9qT7jhI6mjZEtI1uFhdX+EvAKB6Fb8uQ==",
+        "name": "spec.json.enc.001",
+        "sha256": "38e15de09c49ce5411556546f20aa78d5ec5bd0172885dacb5bb72c2c43b8f91",
+        "size": 55
+      }
+    ],
+    "plaintext": "{\"compose\":\"services: {}\",\"deployment_id\":\"app-7f3a9c\"}",
+    "stream": "spec",
+    "stream_key_hex": "4550bff3f3df3ac41011487e9a55f3cdab8954e781ee7c6a066f0d685634dd5a"
+  },
+  "wrapped_data_key": {
+    "ct": "tImg7PJKJ1l2o_Azx5751Hf6Oy0MgELWU7Hr5Gi0VkTSlQ1qxnX4XepJOMxzowvV",
+    "enc": "EEXh6QK3jX90xmhxawIr1RM3jVUqUm1lM-8W4oZ0nD0",
+    "kid": "app-1"
+  }
+}

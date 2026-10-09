@@ -157,7 +157,13 @@ type Deps struct {
 	Heartbeat   Heartbeater
 	ConfigPull  ConfigPuller
 	MetricsPush MetricsPusher
-	Server      APIServer
+	// Backups runs the per-deployment backup schedule (guide §16.4);
+	// nil skips it.
+	Backups interface{ Run(context.Context) }
+	// DiskWatch emits host.disk_low and prunes images under disk
+	// pressure (guide §14.4); nil skips it.
+	DiskWatch interface{ Run(context.Context) }
+	Server    APIServer
 
 	// RecoverUpgrade finishes an interrupted agent.upgrade operation in
 	// the process that restarts after the binary swap (task 46). It runs
@@ -287,6 +293,12 @@ func (a *App) Start(ctx context.Context) error {
 	a.startLoop(loopCtx, a.deps.Heartbeat, "heartbeat")
 	a.startLoop(loopCtx, a.deps.ConfigPull, "config pull")
 	a.startLoop(loopCtx, a.deps.MetricsPush, "metrics push")
+	if a.deps.Backups != nil {
+		a.startLoop(loopCtx, a.deps.Backups, "backup schedule")
+	}
+	if a.deps.DiskWatch != nil {
+		a.startLoop(loopCtx, a.deps.DiskWatch, "disk pressure watch")
+	}
 	// Step 9: API listener.
 	addr, err := a.listenAddr(ctx)
 	if err != nil {

@@ -3,6 +3,7 @@
 package config
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"strings"
@@ -52,6 +53,11 @@ func (c *Config) Validate() error {
 	for _, entry := range c.Features.RegistryAllowlist {
 		if strings.ContainsAny(entry, "/ ") {
 			errs = append(errs, fmt.Errorf("features.registry_allowlist entry %q must be a bare registry host (no path or space)", entry))
+		}
+	}
+	if k := c.Backup.RecoveryPublicKey; k != "" {
+		if b, err := base64.StdEncoding.DecodeString(k); err != nil || len(b) != 32 {
+			errs = append(errs, fmt.Errorf("backup.recovery_public_key must be a base64 32-byte X25519 public key"))
 		}
 	}
 	return errors.Join(errs...)

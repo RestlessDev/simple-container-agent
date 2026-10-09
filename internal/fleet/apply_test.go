@@ -184,6 +184,25 @@ func TestApply_NotifiesSubscribers(t *testing.T) {
 	}
 }
 
+// guide §16.1: backup targets delivered in fleet config reach the
+// target store.
+func TestApply_DeliversBackupTargets(t *testing.T) {
+	env := newTestEnv(t)
+	var got map[string]apitypes.BackupTarget
+	env.m.OnBackupTargets = func(ts map[string]apitypes.BackupTarget) { got = ts }
+	raw := env.bundle(map[string]any{
+		"backup_targets": map[string]any{
+			"b2-main": map[string]any{"endpoint": "https://s3.example.com", "bucket": "bk"},
+		},
+	})
+	if _, _, err := env.m.Apply(context.Background(), raw, "push"); err != nil {
+		t.Fatal(err)
+	}
+	if got["b2-main"].Bucket != "bk" || got["b2-main"].Endpoint != "https://s3.example.com" {
+		t.Fatalf("backup targets = %+v", got)
+	}
+}
+
 func TestApplyNetworkOnly_MergesNonNetworkFields(t *testing.T) {
 	env := newTestEnv(t)
 	// Apply a full bundle with a webhook URL.

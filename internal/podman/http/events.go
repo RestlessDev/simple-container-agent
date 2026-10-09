@@ -93,8 +93,9 @@ func (c *Client) readEventsOnce(ctx context.Context, since time.Time, ch chan<- 
 				ID         string            `json:"ID"`
 				Attributes map[string]string `json:"Attributes"`
 			} `json:"Actor"`
-			Time     int64 `json:"time"`
-			TimeNano int64 `json:"timeNano"`
+			Time         int64  `json:"time"`
+			TimeNano     int64  `json:"timeNano"`
+			HealthStatus string `json:"HealthStatus"`
 		}
 		if err := dec.Decode(&raw); err != nil {
 			return last, err
@@ -110,6 +111,10 @@ func (c *Client) readEventsOnce(ctx context.Context, since time.Time, ch chan<- 
 			Name:   raw.Actor.Attributes["name"],
 			Labels: raw.Actor.Attributes,
 			Time:   t,
+		}
+		e.Health = raw.HealthStatus
+		if e.Health == "" {
+			e.Health = raw.Actor.Attributes["health_status"]
 		}
 		if code, err := strconv.Atoi(raw.Actor.Attributes["containerExitCode"]); err == nil {
 			e.ExitCode = code

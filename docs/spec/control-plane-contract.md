@@ -1,63 +1,38 @@
 # Control-Plane Contract
 
-The agent-facing contract a control plane (CP) must implement so an
-agent can register and stay in sync (spec §10, expanded from the summary
-table there). One agent binary serves many different CPs; which CP it
-works for is decided at first boot from the setup code, not at compile
-time (spec §4).
+What a control plane (CP) must implement so agents can register, stay in sync and be managed. One agent binary serves any CP: which CP an agent belongs to is decided at first boot by its setup code. Field-level detail is in the API guide (the body of the repository [README](../../README.md)); section numbers below refer to it.
 
-## Channel model
+## Channels
 
-- Agent → CP traffic: HTTPS (the CP's own hostnames), signed as described
-  in spec §3.3 (message-level protection) — the agent signs registration
-  and heartbeat requests with its per-host key.
-- CP → Agent traffic: the whole `/v1` agent API (§5), carried over the
-  WireGuard tunnel to `https://<agent_tunnel_ip>:8443`. The tunnel
-  admits only the core's identity, so tenant traffic can't reach a
-  container without passing the proxy (spec §10.1).
+- **Agent → CP:** ordinary HTTPS to the CP's public base URL `u` (from the setup code). Registration carries the one-time token; every later call is signed by the agent's identity key with the same scheme as §7.2 (`X-SCA-Key-Id` = `agent_id`, verify with the registered `public_keys.sign`, ±60 s window, nonce cache).
+- **CP → Agent:** the `/v1` API at `https://<agent tunnel IP>:8443`, through the WireGuard tunnel, with mutual TLS (pinned keys, no CA) and a signature on every request (§7).
 
-## Endpoints the CP must serve
+## Endpoints the CP serves
 
-| Direction | Endpoint | Purpose |
+| Endpoint | Purpose | Reference |
 |---|---|---|
-| Agent → CP | `POST /api/agents/register` | Exchange setup token and agent public keys (incl. WireGuard) for identity, tunnel address, fleet config, and CP keys. Request body is the setup code (`sca1.…`); the CP allocates the overlay IP. |
-| Agent → CP | `POST /api/agents/{id}/heartbeat` | Liveness, versions, applied generation, capacity. |
-| Agent → CP | `GET /api/agents/{id}/config` | Pull the signed fleet config bundle (spec §8); supports ETag so the agent can skip unchanged bundles. |
-| Agent → CP | `POST <webhook_url>` | Signed event delivery, optional (§5.5). |
-| Agent → CP | `POST <metrics_url>` | Metrics push, optional (§5.4). |
-| CP → Agent | `/v1/*` via the tunnel | All commands (§5): deployments, logs, metrics, backups, hostnames, secrets, agent lifecycle. |
+| `POST {u}/api/agents/register` | Body: `token`, `agent` (version, machine/instance ids), `public_keys` (`sign`, `enc`, `wg`, `tls_spki`), `labels`, `facts`. Validate the token (single use, unexpired, bound to the VM record), allocate a tunnel IP, write the agent's peer file on the core, answer `agent_id`, `cp` keys and client pins, `tunnel`, the first signed `fleet_config`, `heartbeat_interval_s`, `webhook_url`. `401` for any bad token, `409` if the VM is already registered, `422` for unacceptable facts. | §5.3, §5.4; `cpkit.Registrar` |
+| `POST {u}/api/agents/{agent_id}/heartbeat` | Liveness, version, `applied_generation`, capacity summary. Reply `200`/`204`; optionally `{"latest_generation": N}` to trigger an immediate config pull. | §5.3; `cpkit.HeartbeatHandler` |
+| `GET {u}/api/agents/{agent_id}/config` | The current signed fleet-config bundle for that agent, with `ETag`; `304` when unchanged. | §5.3, §17; `cpkit.ConfigHandler` |
+| `POST <webhook_url>` *(optional)* | Signed event batches `{agent_id, events[]}`; at-least-once, dedupe by `(agent_id, seq)`; `2xx` acknowledges. | §15.3; `cpkit.VerifyWebhook`, `cpkit.SeqDeduper` |
+| `POST <metrics_url>` *(optional)* | Signed metrics batches. | §15.2 |
 
-Reference server helpers live in `pkg/cpkit` (register/heartbeat/config
-handlers, overlay IP allocation, WireGuard peer management for the
-`scagent-wg` sidecar) and the Go client in `pkg/client` (request
-signing, HPKE sealing, typed API client, setup-code generation, fleet
-config signing, proxy-list management, WireGuard peer-config generation).
-The in-repo `cmd/fakecp` implements the whole register/heartbeat/config
-surface and is used by the e2e suite.
+## What the CP is responsible for
 
-## What the CP should do (spec §8.3)
+- **Keys:** CP signing keys (ids and roles) and client-certificate pins, delivered at registration and in every fleet bundle; rotation by overlap (§4.1, §18.3). A backup recipient key, plus an offline recovery key (§16.1).
+- **The core:** WireGuard hub on a stable endpoint, one peer file per agent (§4.3); remove it on decommission.
+- **Setup codes and provisioning:** issue codes, render cloud-init, bind tokens to VM records (README *Deploying agents to new VMs*).
+- **Fleet config:** increasing generations, signed over the canonical JSON you send (§17.1); push with `PUT /v1/agent/config`, serve for pull, watch `applied_generation`.
+- **Desired state:** deployment specs, tenant secrets (sealed per agent, §8), routing table `hostname → (tunnel_ip, host_port)` (§13), custom-domain ownership checks, public L4 port allocations.
+- **Reconciliation:** idempotency keys, operation tracking, event cursors, periodic re-listing (§19).
+- **Backups:** targets and recipients, unwrapping data keys and re-sealing them for restores (§16).
 
-- Own the deployment specs, tenant data, and routing table
-  (`hostname → (agent tunnel_ip, host_port)`).
-- Push a signed **fleet config bundle** (§8.1): allowed/safe compose
-  keys, caps, resource caps, quota limits, hostname patterns, clock
-  skew allowance, backup schedule, endpoint-pinning overrides.
-- React to agent-reported events (deploy, delete, hostname change,
-  `ports_changed`, health) to rebuild proxy configuration dynamically.
-- Reconcile drift after a restart (startup sync + periodic sync), and
-  re-register lost agents.
-- Verify ownership of custom domains before adding them to a
-  deployment's hostnames (§10.1).
-- Keep public L4 port allocations (`32000–32999`) stable for the life of
-  a deployment; users' connection strings must not change.
+## Verifying your implementation
 
-## Versioning and compatibility
+- Language-neutral vectors: `docs/spec/testvectors/` (signing, sealing, fleet signing, backup format, setup codes), generated from the agent's code.
+- `fakecp/` is a complete minimal CP used by the VM end-to-end suite.
+- `docs/api/openapi.yaml` lists every agent route; `pkg/client.RouteTable` is checked against the server's routes in both directions.
 
-- API versioned in the agent path (`/v1`); supported versions listed in
-  `GET /v1/agent/info`.
-- The contract endpoints are intentionally small so a new app can become
-  a CP in a few dozen lines; the Go client (`pkg/client`) and server
-  helpers (`pkg/cpkit`) are the reference implementations, and the
-  OpenAPI spec (`docs/api/openapi.yaml`) is the wire contract. Cross-
-  language test vectors in `docs/spec/testvectors/` are planned for a
-  future sprint.
+## Versioning
+
+The agent API is versioned in the path (`/v1`); `GET /v1/agent/info` lists `api_versions`. Within `v1` only optional fields and new endpoints are added.

@@ -19,7 +19,7 @@ An agent self-update downloads a `.tar.gz` and must verify both:
    <sha256 hex, lowercase>
    ```
 
-   i.e. `scagent-release-v1\n<version>\n<sha256 hex>\n`. The signature
+   i.e. `scagent-release-v1\n<version>\n<sha256 hex>` (no trailing newline). The signature
    therefore **binds the version to the exact artifact bytes** the
    operator names. `signature` is base64 of the raw 64-byte Ed25519
    signature.
@@ -48,13 +48,49 @@ export SCA_RELEASE_KEY="<base64 of the PKCS8 Ed25519 private key>"
 ./hack/relwrap 0.2.0 linux amd64
 ```
 
-`relwrap` builds `/usr`-style binary for the given `version/os/arch`,
+`relwrap` builds the agent binary for the given `version/os/arch`,
 packages `scagent-<version>-linux-<arch>.tar.gz`, signs it (writing
 `<tarball>.sig`), publishes a byte-identical copy as
-`scagent_linux_<arch>.tar.gz` (the name `install.sh` downloads), and prints
-the exact `POST /v1/agent/upgrade` request body (version / url / sha256 /
-signature). With no `SCA_RELEASE_KEY` it still builds and packages but
-skips signing, so a maintainer can sign offline.
+`scagent_linux_<arch>.tar.gz` (the name `install.sh` downloads), writes the
+installer bundle `scagent-installer.tar.gz` plus a copy of `install.sh`
+(`hack/mkinstaller`), rewrites `SHA256SUMS` over every installer-named file
+in the directory, and prints the exact `POST /v1/agent/upgrade` request
+body (version / url / sha256 / signature). With no `SCA_RELEASE_KEY` it
+still builds and packages but skips signing, so a maintainer can sign
+offline.
+
+Run it once per architecture into the same directory:
+
+```sh
+./hack/relwrap 0.1.0 linux amd64
+./hack/relwrap 0.1.0 linux arm64
+ls dist/releases/0.1.0/
+# install.sh  scagent-installer.tar.gz  scagent_linux_amd64.tar.gz
+# scagent_linux_arm64.tar.gz  SHA256SUMS  scagent-0.1.0-linux-*.tar.gz(.sig)
+```
+
+## Release locations: GitHub Releases or self-hosted
+
+VMs install from a *release location*: any HTTPS directory serving
+`install.sh`, `scagent-installer.tar.gz`, `scagent_linux_<arch>.tar.gz` and
+`SHA256SUMS`.
+
+- **GitHub Releases** (the installer's default): the release workflow
+  uploads all of these to the tag's release. VMs fetch them anonymously,
+  so this needs a **public** repository.
+- **Self-hosted** (works with a private repository): copy
+  `dist/releases/<version>/` to any HTTPS location (your control plane, an
+  object-store bucket, a CDN) and install with
+  `--release-base https://<that location>`. The installer records the
+  release host in a systemd drop-in
+  (`/etc/systemd/system/scagent.service.d/10-release-host.conf`,
+  `SCA_UPDATE_ALLOWED_HOSTS`), so later `POST /v1/agent/upgrade` requests may
+  download from that host; by default the agent downloads upgrades only from
+  GitHub.
+
+The installer verifies every download against `SHA256SUMS` from the same
+location; the trust anchor for installation is therefore that HTTPS
+location. Self-updates additionally require the release signature below.
 
 ## Verifying a staged release
 
@@ -77,6 +113,11 @@ against the embedded release public key for exactly that version.
 
 ## Full release checklist
 
+0. Once per project: `go run ./hack/sign-release keygen`, commit the
+   public key to `internal/selfupdate/release-key.pub` (the repository
+   carries an all-zero placeholder, which makes every self-update fail
+   signature verification), and store the private key as the
+   `SCA_RELEASE_KEY` Actions secret.
 1. Bump `VERSION` where appropriate and finalize changelog.
 2. `git tag v0.2.0 && git push origin v0.2.0`.
 3. Nightmare-case check: confirm `SCA_RELEASE_KEY` is a secret the workflow

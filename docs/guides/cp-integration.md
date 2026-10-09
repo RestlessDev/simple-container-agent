@@ -1,83 +1,34 @@
 # Control-Plane Integration Guide
 
-**Audience:** developers building a control plane (CP) that deploys and
-manages containers on VMs running `simple-container-agent`.
+**Audience:** developers building a control plane (CP) that deploys and manages containers on VMs running `simple-container-agent`.
 
-## The model
+The complete reference is the repository [README](../../README.md): *Deploying agents to new VMs*, *Implementation status*, and the API and Integration Guide (§1–§22). This page is the short version with pointers into it.
 
-The agent exposes a `v1` HTTPS API to the control plane. The control
-plane is the source of truth for fleet policy; the agent runs workloads,
-enforces limits, and reports state. The full request/response contract is
-`docs/api/openapi.yaml`; the detailed guide is `docs/spec/simple-container-agent.md`.
+## What you build
 
-## Transport and authentication
+1. **Keys** (README §4.1): an Ed25519 signing key per environment (plus a `read-only` key for monitoring) and a client TLS certificate whose key the agents pin. `scactl keygen --dir <dir>` produces a usable set.
+2. **A core** (§4.2–4.3): your CP and reverse proxy sharing a network namespace with the `scagent-wg` WireGuard sidecar, reachable on UDP `51820` at a stable address.
+3. **Three agent → CP endpoints** (§5.3): `POST /api/agents/register`, `POST /api/agents/{id}/heartbeat`, `GET /api/agents/{id}/config`. In Go, `pkg/cpkit` provides them: `Registrar` (token check, overlay allocation via `NewOverlayAllocator`, peer files via `FilePeerWriter`, idempotent retry window, `409` for an already-registered VM), `HeartbeatHandler`, `ConfigHandler` (ETag/`304`), and `NewAgentVerifier` / `VerifyWebhook` / `SeqDeduper` for the agent's signed requests and webhook batches. `fakecp/` shows them wired together.
+4. **Agent provisioning**: setup codes (§5.1; `cpkit.SetupCodes`, `apitypes.EncodeSetupCode`) and cloud-init user-data (README *Deploying agents to new VMs*).
+5. **An agent API client** (§7–§9): mutual TLS with SPKI pinning, an Ed25519 signature on every request, sealed secrets. In Go use `pkg/client` (every route; `client.RouteTable` is checked against the server's routes by a test) and `pkg/client/helpers` (`SealValue`, `SealForAgent`, `SignFleetConfig`). In any other language implement §7.2 and §8 and check them against `docs/spec/testvectors/`.
+6. **Fleet configuration** (§17): a signed bundle per generation, pushed with `PUT /v1/agent/config` and served for pull from `GET /api/agents/{id}/config`.
+7. **Reconciliation** (§19): persist intent, use `Idempotency-Key`, keep operation ids, consume events/webhooks by `seq`, periodically re-list deployments.
 
-- Every connection is TLS with mutual authentication (the agent pins the
-  control-plane's TLS client SPKI).
-- Every request carries a signature over its canonical JSON (plus the
-  prior UID for replay prevention). The agent verifies the signature
-  against the pinned control-plane keys before processing.
-- Admin operations require a key with role `admin`; read-only operations
-  accept a `read-only` key.
+## Calling the agent
 
-## Registering a VM
+- Base URL `https://<agent tunnel IP>:8443/v1`, reachable only through the tunnel (or the VM address in direct mode).
+- Long-running calls return `202` + an operation (`Location: /v1/operations/{id}`); poll it or add `?wait=true` (§9.3).
+- Errors are `{ "error": { "code", "message", "details" } }`; handle by `code` (§20).
+- Lists are `{ "items": [...], "next": ... }`; only `GET /deployments` paginates (§9.5).
 
-1. Provision a VM and install the agent.
-2. Have the agent register with your control plane: `scagent register
-   --url https://cp.example --pin <spki> ...`, or push a signed fleet
-   bundle that the agent applies at startup.
-3. Confirm with the agent's health endpoint and by observing the first
-   heartbeat arrive at the CP.
+## Deployments
 
-`scagent doctor` on the agent reports the same readiness you should check
-from the CP before scheduling to a VM.
+`POST /v1/deployments` with `deployment_id`, `compose` (YAML as a string) and the overlay fields (`resources`, `services`, `volumes`, `hostnames`, `network`, `post_deploy`, `backup`, `labels`, `env`, `env_secret`, `registry_auth`) — §11.1. Validate first with `POST /v1/compose/validate` or `?dry_run=true`. Store the returned `ports` (`host_ip:host_port` per `(service, container_port, protocol)`) in your routing table (§13). Lifecycle: `start`, `stop`, `restart`, `redeploy`, `PUT`, `PATCH`, `PUT …/hostnames`, `DELETE` (§11.4–§11.5).
 
-## Deploying a stack
+## Backups and migration
 
-```http
-POST /v1/deployments        { stack: { service: { image, ... } } }
-POST /v1/deployments/dry-run
-```
-
-Deployments are long-running operations: the `POST` returns an operation
-object; poll `GET /v1/operations/{id}` until it is `succeeded` or
-`failed`. On success you can read logs (`GET /v1/deployments/{id}/logs`),
-metrics (`GET /v1/deployments/{id}/metrics`), and lifecycle events
-(`GET /v1/deployments/{id}/events`). Update with `PUT`/`PATCH`, stop/start/
-restart via `POST /v1/deployments/{id}/{stop,start,restart}`.
-
-## Capacity and scheduling
-
-`GET /v1/agent/capacity` and `GET /v1/agent/info` give you the VM's
-resource envelope. `GET /v1/metrics/host` gives live host metrics. The
-agent enforces per-deployment limits, so schedule against the reported
-capacity and let the agent reject over-commit.
-
-## Fleet configuration
-
-Fleet policy (endpoints, keys, tunnel, proxy groups, backup targets,
-feature flags) is delivered as a **signed bundle**. Verification is over
-the canonical JSON minus the `signature` field (§17.1, see the signing
-test vectors). Apply a bundle with:
-
-```text
-PUT /v1/agent/config       (full config)
-PUT /v1/agent/network      (network section only)
-```
-
-The agent rejects stale generations, invalid signatures, and bundles that
-violate local safety rails, and reports the applied generation in the next
-heartbeat.
+Targets (`PUT /v1/agent/backup-targets` or fleet config), backups (`POST /v1/deployments/{id}/backups`), discovery (`GET /v1/backups?target=&prefix=`), restore as a create with `restore_from` and a re-sealed data key, verify, delete — §16, including the migration recipe in §16.7.
 
 ## Monitoring
 
-The agent emits events you can subscribe to (`GET /v1/events`, plus a
-webhook target configured via `PUT /v1/agent/webhooks`) and a Prometheus
-text endpoint (`GET /v1/metrics/prometheus`).
-
-## The Go client
-
-`pkg/client` is the official Go client. `client.New` pins to the agent's
-SPKI and signs every request. Every client method maps to a server route;
-the `TestContract_*` suite in the repo enforces that the client and server
-cannot drift apart.
+`GET /v1/agent/health`, `GET /v1/agent/capacity`, heartbeats, events (`GET /v1/events?since=<seq>`, webhooks via `PUT /v1/agent/webhooks`), metrics (`/v1/metrics/*`, Prometheus text at `/v1/metrics/prometheus`) — §10, §14, §15.

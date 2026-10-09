@@ -158,6 +158,7 @@ type Config struct {
 	Wireguard WireguardConfig `yaml:"wireguard"`
 	Reconcile ReconcileConfig `yaml:"reconcile"`
 	Metrics   MetricsConfig   `yaml:"metrics"`
+	Backup    BackupConfig    `yaml:"backup"`
 	LogLevel  string          `yaml:"-"` // SCA_LOG_LEVEL env only
 }
 
@@ -304,6 +305,23 @@ type WireguardConfig struct {
 	ListenPublic      bool     `yaml:"listen_public"`
 	ListenSources     []string `yaml:"listen_sources"`
 	ReresolveInterval Duration `yaml:"reresolve_interval"`
+}
+
+// BackupConfig is the backup section (guide §16).
+type BackupConfig struct {
+	// RecoveryPublicKey is an X25519 public key (base64, 32 bytes) added
+	// as recipient "recovery" to every backup this agent takes, so an
+	// offline recovery key can always unwrap the data key.
+	RecoveryPublicKey string `yaml:"recovery_public_key"`
+	// StagingDir is where consistency=stop backups stage their parts
+	// (each backup uses a private subdirectory); "" = the system temp
+	// dir, and no free-space preflight.
+	StagingDir string `yaml:"staging_dir"`
+	// BandwidthLimit caps upload/download bytes per second (0 = none).
+	BandwidthLimit ByteSize `yaml:"bandwidth_limit"`
+	// AllowInsecureEndpoint permits plain-http S3 endpoints (MinIO in
+	// development). Also set by SCA_BACKUP_ALLOW_INSECURE=1.
+	AllowInsecureEndpoint bool `yaml:"allow_insecure_endpoint"`
 }
 
 // MetricsConfig is the metrics section.

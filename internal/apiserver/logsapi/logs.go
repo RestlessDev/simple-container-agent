@@ -10,6 +10,7 @@ package logsapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"time"
@@ -69,6 +70,9 @@ func (h *handlers) logs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err := h.d.State.GetDeployment(r.Context(), id); err != nil {
+		if errors.Is(err, state.ErrNotFound) {
+			err = apierr.NewCode(apierr.NotFound, "deployment not found").WithDetails("deployment_id", id)
+		}
 		apiserver.WriteError(w, r, err)
 		return
 	}
