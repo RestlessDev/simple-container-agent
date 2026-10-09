@@ -83,14 +83,14 @@ type inspectRaw struct {
 	Image        string `json:"Image"`
 	RestartCount int    `json:"RestartCount"`
 	State        struct {
-		Status      string `json:"Status"`
-		ExitCode    int    `json:"ExitCode"`
-		OOMKilled   bool   `json:"OOMKilled"`
-		Pid         int    `json:"Pid"`
-		StartedAt   string `json:"StartedAt"`
-		FinishedAt  string `json:"FinishedAt"`
-		CgroupPath  string `json:"CgroupPath"`
-		Health      *struct {
+		Status     string `json:"Status"`
+		ExitCode   int    `json:"ExitCode"`
+		OOMKilled  bool   `json:"OOMKilled"`
+		Pid        int    `json:"Pid"`
+		StartedAt  string `json:"StartedAt"`
+		FinishedAt string `json:"FinishedAt"`
+		CgroupPath string `json:"CgroupPath"`
+		Health     *struct {
 			Status string `json:"Status"`
 		} `json:"Health"`
 	} `json:"State"`
