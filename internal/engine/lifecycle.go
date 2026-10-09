@@ -276,12 +276,38 @@ func (e *Engine) requireService(ctx context.Context, depID, service string) erro
 // mutating operation of the deployment is pending or running. The
 // pending operation row is created synchronously before the method
 // returns, so the 409 is deterministic for any request that follows.
+type backupInternalKey struct{}
+
+// MarkBackupInternal returns a context that tells the engine's lifecycle
+// guards that the deployment's in-flight op belongs to a running backup
+// (the orchestrator stops/snapshots/restarts within one backup op).
+func MarkBackupInternal(ctx context.Context) context.Context {
+	return context.WithValue(ctx, backupInternalKey{}, true)
+}
+
+func backupInternal(ctx context.Context) bool {
+	v, _ := ctx.Value(backupInternalKey{}).(bool)
+	return v
+}
+
+// requireNoInFlight rejects operations that would overlap another
+// pending/running operation on the same deployment. The one exception:
+// a backup (consistency=stop) legitimately owns the deployment while it
+// runs — the orchestrator stops the stack, snapshots, and restarts it as
+// part of the SAME backup op. Without a bypass, that internal stop/start
+// would see the backup op itself and 409 (task 47 regression).
 func (e *Engine) requireNoInFlight(ctx context.Context, depID string) error {
 	opID, ok, err := e.deps.Ops.InFlight(ctx, depID)
 	if err != nil {
 		return err
 	}
 	if ok {
+		if backupInternal(ctx) {
+			op, gerr := e.deps.Ops.Get(ctx, opID)
+			if gerr == nil && (op.Kind == apitypes.OpBackupCreate || op.Kind == apitypes.OpBackupVerify) {
+				return nil
+			}
+		}
 		return apierr.NewCode(apierr.OperationInProgress, "operation in progress").
 			WithDetails("operation_id", opID)
 	}

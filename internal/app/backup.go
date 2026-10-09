@@ -198,7 +198,7 @@ func (o backupEngineOps) StopWholeStack(ctx context.Context, depID string) (bool
 	if !wasRunning {
 		return false, nil
 	}
-	op, err := o.e.Stop(ctx, depID, "", 0)
+	op, err := o.e.Stop(engine.MarkBackupInternal(ctx), depID, "", 0)
 	if err != nil {
 		return false, err
 	}
@@ -218,7 +218,7 @@ func (o backupEngineOps) StartWholeStack(ctx context.Context, depID string) erro
 	if dep.State == apitypes.StateRunning {
 		return nil
 	}
-	op, err := o.e.Start(ctx, depID, "")
+	op, err := o.e.Start(engine.MarkBackupInternal(ctx), depID, "")
 	if err != nil {
 		return err
 	}
