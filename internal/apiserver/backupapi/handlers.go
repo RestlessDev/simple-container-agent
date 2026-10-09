@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -29,6 +30,7 @@ type Deps struct {
 	Verifier Verifier
 	Restorer RestoreRunner
 	Open     func(sv apitypes.SealedValue, aad []byte) ([]byte, error)
+	Log      *slog.Logger
 }
 
 // BackupRunner performs a backup (the orchestrator in production).
@@ -127,6 +129,9 @@ func (h *handlers) runBackupOp(bctx context.Context, op apitypes.Operation, id s
 		Note:         req.Note,
 	})
 	if rerr != nil {
+		if h.d.Log != nil {
+			h.d.Log.Error("backup failed", "deployment", id, "op", op.ID, "err", rerr)
+		}
 		_ = h.d.Ops.Fail(bctx, op.ID, rerr)
 		return
 	}

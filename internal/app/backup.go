@@ -341,6 +341,7 @@ func registerBackup(s *apiserver.Server, d registerDeps, b backupConfig) deploym
 		Targets:  targets,
 		Verifier: restorer,
 		Restorer: restorer,
+		Log:      d.log,
 		Open: func(sv apitypes.SealedValue, aad []byte) ([]byte, error) {
 			return seal.Open(d.ident.EncPriv, sv, aad)
 		},
