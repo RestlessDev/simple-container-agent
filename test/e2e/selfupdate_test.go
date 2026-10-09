@@ -33,6 +33,9 @@ func buildAgentBinary(t *testing.T, ver, commit string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// go test runs with CWD = the package dir; the binary lives two
+	// levels up in the real repo layout.
+	repoRoot := filepath.Clean(filepath.Join(root, "..", ".."))
 	out := filepath.Join(t.TempDir(), "scagent")
 	cmd := exec.Command("go", "build",
 		"-o", out,
@@ -40,7 +43,7 @@ func buildAgentBinary(t *testing.T, ver, commit string) string {
 		"-ldflags", "-X github.com/RestlessDev/simple-container-agent/internal/version.Version="+ver+
 			" -X github.com/RestlessDev/simple-container-agent/internal/version.Commit="+commit,
 		"./cmd/scagent")
-	cmd.Dir = root
+	cmd.Dir = repoRoot
 	if b, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("build agent %s: %v\n%s", ver, err, b)
 	}

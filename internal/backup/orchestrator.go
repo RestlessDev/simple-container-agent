@@ -52,8 +52,8 @@ type BackupRequest struct {
 
 // Credentials hold the unsealed access-key data for one target.
 type Credentials struct {
-	AccessKeyID     string
-	SecretAccessKey string
+	AccessKeyID     string `json:"access_key_id"`
+	SecretAccessKey string `json:"secret_access_key"`
 }
 
 // VolumeReader is one volume's contents reader.
