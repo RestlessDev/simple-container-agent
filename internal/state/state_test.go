@@ -78,6 +78,52 @@ func TestOpen_IsIdempotent(t *testing.T) {
 	}
 }
 
+func TestOpen_ConcurrentFirstBoot(t *testing.T) {
+	// Two processes (the systemd service and `scagent doctor`, or two
+	// CLI boots) race a fresh db on first install. Both must come up
+	// without a migration error: BEGIN IMMEDIATE serializes them.
+	path := filepath.Join(t.TempDir(), "state.db")
+	clk := sys.NewFakeClock(time.Now())
+	const n = 4
+	errs := make(chan error, n)
+	for i := 0; i < n; i++ {
+		go func() {
+			s, err := Open(context.Background(), path, clk)
+			if err != nil {
+				errs <- err
+				return
+			}
+			_ = s.Close()
+			errs <- nil
+		}()
+	}
+	for i := 0; i < n; i++ {
+		if err := <-errs; err != nil {
+			t.Fatalf("concurrent first-boot Open: %v", err)
+		}
+	}
+	// The winner's migration run must be the only one recorded.
+	s, err := Open(context.Background(), path, clk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	ms, err := loadMigrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range ms {
+		var cnt int
+		if err := s.db.QueryRowContext(context.Background(),
+			`SELECT COUNT(*) FROM schema_migrations WHERE version = ?`, m.version).Scan(&cnt); err != nil {
+			t.Fatalf("query migration %d: %v", m.version, err)
+		}
+		if cnt != 1 {
+			t.Fatalf("migration %d recorded %d times on concurrent first boot, want 1", m.version, cnt)
+		}
+	}
+}
+
 func TestMigrations_AppliedInOrderAndRecorded(t *testing.T) {
 	ms, err := loadMigrations()
 	if err != nil {

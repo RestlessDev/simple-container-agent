@@ -32,6 +32,13 @@ type Store struct {
 // Open creates (or opens) the database at path, applies pending migrations,
 // and returns a ready Store. The file is created 0600 and its parent
 // directory 0700.
+//
+// First-boot callers (the systemd service and `scagent doctor` both boot
+// on a fresh install) are serialized by an exclusive flock on
+// <path>.lock held across the connect + migrate section: journal-mode
+// switching and migration DDL must not race between two fresh opens.
+// The flock is released before the Store is handed back, so a running
+// agent does not block the doctor.
 func Open(ctx context.Context, path string, clk sys.Clock) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("state: create parent dir: %w", err)
@@ -44,6 +51,11 @@ func Open(ctx context.Context, path string, clk sys.Clock) (*Store, error) {
 	if err := f.Close(); err != nil {
 		return nil, err
 	}
+	unlock, err := lockDB(path)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	dsn := "file:" + path +
 		"?_pragma=journal_mode(WAL)" +
 		"&_pragma=busy_timeout(5000)" +

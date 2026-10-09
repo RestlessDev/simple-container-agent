@@ -107,6 +107,42 @@ func TestLoadOrCreate_SecondCallLoadsSameIdentity(t *testing.T) {
 	}
 }
 
+func TestLoadOrCreate_ConcurrentFirstBoot(t *testing.T) {
+	// The systemd service and `scagent doctor` both boot on a fresh
+	// install and race the same empty identity dir. The flock must
+	// serialize them so nobody observes a half-created identity.
+	dir := filepath.Join(t.TempDir(), "identity")
+	const n = 4
+	errs := make(chan error, n)
+	for i := 0; i < n; i++ {
+		go func() {
+			_, _, err := LoadOrCreate(dir, seeded(int64(i+1)), testClock())
+			errs <- err
+		}()
+	}
+	for i := 0; i < n; i++ {
+		if err := <-errs; err != nil {
+			t.Fatalf("concurrent LoadOrCreate: %v", err)
+		}
+	}
+	// Exactly one set of files, and they must not have been replaced by
+	// a second creator winning the race.
+	_, created, err := LoadOrCreate(dir, seeded(42), testClock())
+	if err != nil {
+		t.Fatalf("LoadOrCreate: %v", err)
+	}
+	if created {
+		t.Fatalf("expected created=false after concurrent first boot")
+	}
+	entries, err := filepath.Glob(filepath.Join(dir, ".tmp-*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("leftover temp files after concurrent create: %v", entries)
+	}
+}
+
 func TestLoadOrCreate_DoesNotRewriteExistingFiles(t *testing.T) {
 	dir := t.TempDir()
 	if _, _, err := LoadOrCreate(dir, seeded(42), testClock()); err != nil {

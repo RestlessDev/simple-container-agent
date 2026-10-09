@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
+	"time"
 
 	"github.com/RestlessDev/simple-container-agent/internal/fsx"
 	"github.com/RestlessDev/simple-container-agent/internal/sys"
@@ -53,10 +55,20 @@ var identityFiles = []string{signKeyFile, encKeyFile, wgKeyFile, tlsKeyFile, tls
 // leaves the one healable partial state: all keys present, no cert. Any
 // other partial directory is an error: a half-wiped identity is
 // suspicious and must not be silently mixed with fresh keys.
+//
+// A flock on <dir>/.lock serializes concurrent first-boot callers (the
+// agent service and `scagent doctor` both boot on a fresh install): the
+// second caller blocks until the first has created the identity, then
+// loads it as a complete set instead of racing mid-creation.
 func LoadOrCreate(dir string, rnd io.Reader, clk sys.Clock) (*Identity, bool, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, false, err
 	}
+	unlock, err := lockDir(dir)
+	if err != nil {
+		return nil, false, err
+	}
+	defer unlock()
 	present := map[string]bool{}
 	for _, f := range identityFiles {
 		_, err := os.Stat(filepath.Join(dir, f))
@@ -288,4 +300,31 @@ func (id *Identity) NextTLSConfig() *tls.Config {
 		id.pending = nil
 	}
 	return &tls.Config{Certificates: []tls.Certificate{id.TLS}}
+}
+
+// lockDir takes an exclusive advisory lock on <dir>/.lock so concurrent
+// processes (the agent service and a doctor/CLI boot racing on first
+// install) serialize their identity create/load. The lock file itself
+// is persistent (an empty 0600 file); the flock vanishes with the fd.
+func lockDir(dir string) (func(), error) {
+	// #nosec G304 -- dir is the fixed identity directory.
+	f, err := os.OpenFile(filepath.Join(dir, ".lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("identity: lock dir: %w", err)
+	}
+	for {
+		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX)
+		if err == nil {
+			break
+		}
+		if err != syscall.EINTR {
+			_ = f.Close()
+			return nil, fmt.Errorf("identity: flock: %w", err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return func() {
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		_ = f.Close()
+	}, nil
 }

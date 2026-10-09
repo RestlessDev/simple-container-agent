@@ -65,6 +65,13 @@ func updateCheck(configPath string) int {
 // details.rolled_back, restores the previous binary and restarts the
 // agent so the restored binary takes over (task 46 watchdog). It
 // tolerates a missing scagent.prev (the rollback already happened).
+//
+// The restart is conditional: only when an interrupted upgrade actually
+// existed (or a previous binary was actually restored) does the watchdog
+// bounce the service. That keeps OnFailure=scagent-update.service silent
+// for non-upgrade failures (e.g. "not registered" or a first-boot DB
+// race), so systemd does not enter a restart storm rate-limited to the
+// point where a later legitimate `systemctl restart` is refused.
 func updateRollback(configPath string) int {
 	cfg, err := config.Load(configPath, os.Getenv)
 	if err != nil {
@@ -78,6 +85,7 @@ func updateRollback(configPath string) int {
 		return 1
 	}
 	defer st.Close()
+	restart := false
 	opsSvc := &ops.Service{Store: st, Clock: sys.RealClock{}}
 	if unfinished, err := opsSvc.ListUnfinished(ctx); err == nil {
 		for _, op := range unfinished {
@@ -87,13 +95,19 @@ func updateRollback(configPath string) int {
 			_ = opsSvc.FailWithResult(ctx, op.ID,
 				fmt.Errorf("self-update failed after the binary swap; rolled back"),
 				map[string]any{"rolled_back": true})
+			restart = true
 		}
 	}
 	if err := selfupdate.Rollback("/usr/local/bin"); err != nil {
 		fmt.Fprintln(os.Stderr, "update rollback:", err)
+	} else {
+		// A previous binary was restored; bounce the service onto it.
+		restart = true
 	}
-	if err := exec.CommandContext(ctx, "systemctl", "restart", "scagent").Run(); err != nil {
-		fmt.Fprintln(os.Stderr, "update rollback: restart:", err)
+	if restart {
+		if err := exec.CommandContext(ctx, "systemctl", "restart", "scagent").Run(); err != nil {
+			fmt.Fprintln(os.Stderr, "update rollback: restart:", err)
+		}
 	}
 	return 0
 }

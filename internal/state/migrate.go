@@ -7,9 +7,11 @@ import (
 	"database/sql"
 	"embed"
 	"fmt"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -24,6 +26,33 @@ type migration struct {
 	version int
 	name    string
 	sql     string
+}
+
+// lockDB takes an exclusive advisory lock on <path>.lock so two processes
+// booting a fresh database (the agent service and a doctor/CLI) serialize
+// their open + migrate. The lock file persists (an empty 0600 file); the
+// flock vanishes with the fd.
+func lockDB(path string) (func(), error) {
+	// #nosec G304 -- path is the fixed state-db path from the caller.
+	f, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("state: lock db: %w", err)
+	}
+	for {
+		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX)
+		if err == nil {
+			break
+		}
+		if err != syscall.EINTR {
+			_ = f.Close()
+			return nil, fmt.Errorf("state: flock: %w", err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return func() {
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		_ = f.Close()
+	}, nil
 }
 
 // loadMigrations reads migrations/*.sql, sorted by version. File names must
@@ -57,13 +86,33 @@ func loadMigrations() ([]migration, error) {
 }
 
 // migrate applies every migration not yet recorded in schema_migrations,
-// each in its own transaction, in version order.
+// in version order. The whole run takes
+// an immediate (exclusive) write lock first, so two processes racing a
+// fresh database (e.g. the agent service and `scagent doctor` both booting
+// on a first install) serialize: the loser waits for the winner's commit,
+// then sees every migration already recorded and applies none.
 func migrate(ctx context.Context, db *sql.DB) error {
-	if _, err := db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)`); err != nil {
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("state: conn: %w", err)
+	}
+	defer conn.Close()
+	// BEGIN IMMEDIATE takes the write lock before we touch anything, so
+	// the read of schema_migrations below reflects all committed work.
+	if _, err := conn.ExecContext(ctx, `BEGIN IMMEDIATE`); err != nil {
+		return fmt.Errorf("state: begin immediate: %w", err)
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_, _ = conn.ExecContext(context.Background(), `ROLLBACK`)
+		}
+	}()
+	if _, err := conn.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)`); err != nil {
 		return fmt.Errorf("state: ensure schema_migrations: %w", err)
 	}
 	applied := map[int]bool{}
-	rows, err := db.QueryContext(ctx, `SELECT version FROM schema_migrations`)
+	rows, err := conn.QueryContext(ctx, `SELECT version FROM schema_migrations`)
 	if err != nil {
 		return fmt.Errorf("state: read schema_migrations: %w", err)
 	}
@@ -90,21 +139,16 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		if applied[m.version] {
 			continue
 		}
-		tx, err := db.BeginTx(ctx, nil)
-		if err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, m.sql); err != nil {
-			_ = tx.Rollback()
+		if _, err := conn.ExecContext(ctx, m.sql); err != nil {
 			return fmt.Errorf("state: apply migration %s: %w", m.name, err)
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, m.version, timeNowText()); err != nil {
-			_ = tx.Rollback()
+		if _, err := conn.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, m.version, timeNowText()); err != nil {
 			return fmt.Errorf("state: record migration %s: %w", m.name, err)
 		}
-		if err := tx.Commit(); err != nil {
-			return fmt.Errorf("state: commit migration %s: %w", m.name, err)
-		}
 	}
+	if _, err := conn.ExecContext(ctx, `COMMIT`); err != nil {
+		return fmt.Errorf("state: commit migrations: %w", err)
+	}
+	committed = true
 	return nil
 }
