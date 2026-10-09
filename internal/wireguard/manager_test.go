@@ -501,7 +501,7 @@ func TestRun_ResolveFailureKeepsOldEndpoint(t *testing.T) {
 
 func dumpFixture(handshake int64) string {
 	return "wg-sca\tcHJpdmF0ZS1rZXktZm9yLWR1bXA=\tUHVibGljS2V5T2ZJbnRlcmZhY2U=\t51820\n" +
-		"Zm9vYmFyYmF6cXV4MTIzNDU2Nzg5MGFiY2RlZjAxMjM0NTY=\t198.51.100.10:51820\t10.77.1.5/32\t" +
+		"Zm9vYmFyYmF6cXV4MTIzNDU2Nzg5MGFiY2RlZjAxMjM0NTY=\t(none)\t198.51.100.10:51820\t10.77.1.5/32\t" +
 		strconv.FormatInt(handshake, 10) + "\t1048576\t2097152\t25\n"
 }
 

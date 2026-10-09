@@ -71,16 +71,19 @@ func parseDump(dump []byte, cfg Config, mtu int) (Status, error) {
 	}
 	for _, line := range lines[1:] {
 		f := strings.Split(line, "\t")
-		if len(f) < 7 {
+		// Real `wg show <if> dump` peer line has 8 columns:
+		//   pubkey  preshared-key  endpoint  allowed-ips
+		//   latest-handshake  transfer-rx  transfer-tx  persistent-keepalive
+		if len(f) < 8 {
 			continue
 		}
 		ps := PeerStatus{
 			PublicKey: f[0],
-			Endpoint:  f[1],
-			RxBytes:   atoi64(f[4]),
-			TxBytes:   atoi64(f[5]),
+			Endpoint:  f[2],
+			RxBytes:   atoi64(f[5]),
+			TxBytes:   atoi64(f[6]),
 		}
-		if hs, err := strconv.ParseInt(f[3], 10, 64); err == nil && hs > 0 {
+		if hs, err := strconv.ParseInt(f[4], 10, 64); err == nil && hs > 0 {
 			ps.LastHandshake = time.Unix(hs, 0).UTC()
 		}
 		if p, ok := byKey[f[0]]; ok {
