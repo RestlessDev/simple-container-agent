@@ -60,6 +60,7 @@ func (s *server) adminAgents(w http.ResponseWriter, r *http.Request) {
 				MachineID:    rec.MachineID,
 				TunnelIP:     rec.TunnelIP,
 				Version:      rec.Version,
+				TLSSPKI:      rec.TLSSPKI,
 				RegisteredAt: rec.RegisteredAt,
 				LastSeen:     lastSeen(rec),
 			})
@@ -188,6 +189,7 @@ type adminAgentView struct {
 	MachineID    string     `json:"machine_id"`
 	TunnelIP     string     `json:"tunnel_ip"`
 	Version      string     `json:"version"`
+	TLSSPKI      string     `json:"tls_spki"`
 	RegisteredAt time.Time  `json:"registered_at"`
 	LastSeen     *time.Time `json:"last_seen"`
 }

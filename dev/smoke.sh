@@ -68,7 +68,15 @@ if [ "$LEVEL" -ge 2 ]; then
       check "nft table inet scagent exists" vm 'sudo nft list table inet scagent >/dev/null'
       KEYDIR="$STATE_DIR/fakecp/client"
       VMIP="$("$VMT" ip)"
-      SC=("$STATE_DIR/bin/host-scactl" --agent "https://$VMIP:8443" --key-dir "$KEYDIR")
+      PIN="$(curl -fsS "$ADMIN/admin/agents" | sed -n 's/.*"tls_spki" *: *"\(sha256:[^"]*\)".*/\1/p')"
+      # scactl expects client.crt/client.key/sign.key in its key-dir; the
+      # fake CP's data dir names them cp-* (the same operator identity the
+      # agent's API pins via the fleet bundle).
+      mkdir -p "$KEYDIR"
+      cp -f "$STATE_DIR/fakecp/keys/cp-client.crt" "$KEYDIR/client.crt"
+      cp -f "$STATE_DIR/fakecp/keys/cp-client.key" "$KEYDIR/client.key"
+      cp -f "$STATE_DIR/fakecp/keys/cp-sign.key" "$KEYDIR/sign.key"
+      SC=("$STATE_DIR/bin/host-scactl" --agent "https://$VMIP:8443" --key-dir "$KEYDIR" --agent-pin "$PIN")
       cat >"$STATE_DIR/smoke-compose.yaml" <<'EOF'
 services:
   web:
