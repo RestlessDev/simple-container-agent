@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package compose parses, interpolates and normalizes compose documents
-// into a small internal model (Project) that the rest of the agent uses.
-// Later tasks never touch compose-go types directly.
+// into a small model (Project) and checks them against the agent's
+// compose policy (Check). It is the agent's source of truth for which
+// compose files are accepted, published so other software (for example
+// a control plane's linter, or an edition that runs stacks without an
+// agent) accepts and rejects exactly the same files with the same rule
+// ids (pkg/apitypes Rule* constants). It imports nothing internal.
 //
 // The parser is deliberately permissive: it records keys the model does
 // not represent in Service.Unsupported (dotted paths) instead of

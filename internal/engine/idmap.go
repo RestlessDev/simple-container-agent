@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 
 	"github.com/RestlessDev/simple-container-agent/internal/podman"
+	"github.com/RestlessDev/simple-container-agent/internal/state"
 )
 
 // Per-deployment user-namespace ID maps (SPEC-AMENDMENTS A1). Every
@@ -41,6 +42,16 @@ func IDMapForIndex(idx int) podman.IDMap {
 	return podman.IDMap{HostBase: HostBaseForIndex(idx), Size: idMapSize}
 }
 
+// IDMapFor returns the IDMap of a stored deployment: its first block's
+// base, sized by the number of blocks it owns.
+func IDMapFor(d state.Deployment) podman.IDMap {
+	m := IDMapForIndex(d.IDMapIndex)
+	if m.Size > 0 {
+		m.Size = idMapSize * max(d.IDMapBlocks, 1)
+	}
+	return m
+}
+
 // deployIDMap returns the stored idmap of the deployment (zero when
 // the row is missing or has no index yet). The run carries the idmap
 // from persist; this read covers the lifecycle/patch/reconcile paths
@@ -50,7 +61,7 @@ func (e *Engine) deployIDMap(ctx context.Context, depID string) podman.IDMap {
 	if err != nil {
 		return podman.IDMap{}
 	}
-	return IDMapForIndex(dep.IDMapIndex)
+	return IDMapFor(dep)
 }
 
 // chownVolumeData gives the volume's backing directory to the

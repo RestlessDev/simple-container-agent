@@ -39,6 +39,22 @@ type BackupResult struct {
 	Volumes   []string `json:"volumes"`
 	DurationS int64    `json:"duration_s"`
 	Restarted bool     `json:"restarted"`
+	// HookWarnings are post hooks that failed (consistency: hooks); the
+	// backup itself is complete.
+	HookWarnings []string `json:"hook_warnings,omitempty"`
+}
+
+// Backup hook phases (guide §16.3).
+const (
+	HookPre  = "pre"
+	HookPost = "post"
+)
+
+// HookRunner runs the deployment's backup hooks of one phase in its
+// running services (consistency: hooks). A pre failure aborts the
+// backup; post hooks always run and their failures become warnings.
+type HookRunner interface {
+	RunBackupHooks(ctx context.Context, depID, phase string) error
 }
 
 // BackupRequest is one backup attempt.
@@ -89,6 +105,7 @@ type Orchestrator struct {
 	DataKeyRand    io.Reader
 	Spec           SpecProvider
 	Secret         SecretProvider
+	Hooks          HookRunner // nil: consistency hooks behaves like live
 	AgentID        string
 	AgentVersion   string
 	Logger         *slog.Logger
@@ -239,7 +256,29 @@ func (o *Orchestrator) run(ctx context.Context, req BackupRequest, target Target
 			return result, err
 		}
 		_ = parts
-	case ConsistencyHooks, ConsistencyLive:
+	case ConsistencyHooks:
+		post := func() {
+			if o.Hooks == nil {
+				return
+			}
+			if err := o.Hooks.RunBackupHooks(context.WithoutCancel(ctx), req.DeploymentID, HookPost); err != nil {
+				o.logger().Warn("backup: post hook failed", "deployment", req.DeploymentID, "err", err)
+				result.HookWarnings = append(result.HookWarnings, err.Error())
+			}
+		}
+		if o.Hooks != nil {
+			if err := o.Hooks.RunBackupHooks(ctx, req.DeploymentID, HookPre); err != nil {
+				post()
+				return result, fmt.Errorf("backup: pre hook failed: %w", err)
+			}
+		}
+		sink := &objectSink{client: client, ctx: ctx, base: base}
+		werr := o.writeAll(ctx, req.DeploymentID, backupID, vols, dk, sink, &parts, &totalBytes)
+		post()
+		if werr != nil {
+			return result, werr
+		}
+	case ConsistencyLive:
 		sink := &objectSink{client: client, ctx: ctx, base: base}
 		if err := o.writeAll(ctx, req.DeploymentID, backupID, vols, dk, sink, &parts, &totalBytes); err != nil {
 			return result, err

@@ -7,11 +7,13 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -25,6 +27,7 @@ type fakeS3Server struct {
 	mu      sync.Mutex
 	objects map[string][]byte
 	order   []string // object keys in write order
+	parts   map[string]map[int][]byte
 }
 
 func (f *fakeS3Server) serve() *httptest.Server {
@@ -34,6 +37,37 @@ func (f *fakeS3Server) serve() *httptest.Server {
 		key = strings.TrimPrefix(key, "test-bucket/")
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		q := r.URL.Query()
+		// Minimal multipart upload (the streaming live/hooks path).
+		switch {
+		case r.Method == http.MethodPost && q.Has("uploads"):
+			if f.parts == nil {
+				f.parts = map[string]map[int][]byte{}
+			}
+			f.parts[key] = map[int][]byte{}
+			_, _ = io.WriteString(w, `<InitiateMultipartUploadResult><UploadId>u1</UploadId></InitiateMultipartUploadResult>`)
+			return
+		case r.Method == http.MethodPut && q.Has("partNumber"):
+			n, _ := strconv.Atoi(q.Get("partNumber"))
+			body, _ := io.ReadAll(r.Body)
+			f.parts[key][n] = body
+			w.Header().Set("ETag", fmt.Sprintf(`"p%d"`, n))
+			w.WriteHeader(200)
+			return
+		case r.Method == http.MethodPost && q.Has("uploadId"):
+			var all []byte
+			for i := 1; i <= len(f.parts[key]); i++ {
+				all = append(all, f.parts[key][i]...)
+			}
+			f.objects[key] = all
+			f.order = append(f.order, key)
+			_, _ = io.WriteString(w, `<CompleteMultipartUploadResult><ETag>"done"</ETag></CompleteMultipartUploadResult>`)
+			return
+		case r.Method == http.MethodDelete && q.Has("uploadId"):
+			delete(f.parts, key)
+			w.WriteHeader(204)
+			return
+		}
 		switch r.Method {
 		case http.MethodPut:
 			body, _ := io.ReadAll(r.Body)

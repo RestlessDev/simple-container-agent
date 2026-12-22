@@ -44,7 +44,7 @@ func (e *Engine) DryRun(ctx context.Context, req apitypes.DeploymentRequest) (ap
 		}
 	}
 
-	vs := compose.Check(project, e.deps.Cfg.Policy())
+	vs := e.policyViolations(ctx, req, project)
 	if len(vs) > 0 {
 		res.Valid = false
 		res.Violations = toAPIViolations(vs)

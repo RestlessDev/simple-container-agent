@@ -170,4 +170,8 @@ const (
 	RuleEnvTooLarge           = "env_too_large"
 	RuleUnsupportedKey        = "unsupported_key"
 	RuleRestartInvalid        = "restart_invalid"
+	RuleShmTooLarge           = "shm_too_large"
+	RuleShmExceedsMemory      = "shm_exceeds_memory"
+	RuleNestedNotAllowed      = "nested_not_allowed"
+	RuleSetuidNotAllowed      = "setuid_not_allowed"
 )

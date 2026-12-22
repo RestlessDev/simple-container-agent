@@ -236,6 +236,14 @@ func (e *Engine) runningByService(ctx context.Context, depID string) (map[string
 // the new ports (stable for unchanged keys), releases removed keys and
 // bumps the deployment to the new revision with state updating.
 func (e *Engine) stepPersistUpdate(ctx context.Context, r *run, dep state.Deployment) error {
+	// A newly requested nested profile needs a larger userns range:
+	// grow it in place (same base, so no file changes owner) or refuse.
+	if need := e.idmapBlocksFor(r.req); need > max(dep.IDMapBlocks, 1) {
+		if err := e.deps.Store.GrowIDMap(ctx, r.depID, need); err != nil {
+			return errIDMap(err)
+		}
+		r.idMap = e.deployIDMap(ctx, r.depID)
+	}
 	if err := e.deps.Store.SaveRevision(ctx, r.depID, dep.Revision, dep.SpecJSON, dep.SpecHash); err != nil {
 		return err
 	}

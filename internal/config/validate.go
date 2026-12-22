@@ -29,6 +29,21 @@ func (c *Config) Validate() error {
 	if c.Limits.MaxDeployments < 1 {
 		errs = append(errs, fmt.Errorf("limits.max_deployments (%d) must be >= 1", c.Limits.MaxDeployments))
 	}
+	if c.Nested.IDMapBlocks < 2 || c.Nested.IDMapBlocks > 64 {
+		errs = append(errs, fmt.Errorf("nested.idmap_blocks (%d) must be within 2..64", c.Nested.IDMapBlocks))
+	}
+	if p := c.Nested.SeccompProfile; p != "" && !strings.HasPrefix(p, "/") {
+		errs = append(errs, fmt.Errorf("nested.seccomp_profile %q must be an absolute path", p))
+	}
+	if c.Limits.MaxShmBytes < 0 {
+		errs = append(errs, fmt.Errorf("limits.max_shm_bytes must be >= 0"))
+	}
+	if c.Limits.NestedPidsLimit < 0 {
+		errs = append(errs, fmt.Errorf("limits.nested_pids_limit must be >= 0"))
+	}
+	if c.Agent.RuntimeDir != "" && !strings.HasPrefix(c.Agent.RuntimeDir, "/") {
+		errs = append(errs, fmt.Errorf("agent.runtime_dir %q must be an absolute path", c.Agent.RuntimeDir))
+	}
 	if c.Wireguard.DataPath != "wireguard" && c.Wireguard.DataPath != "direct" {
 		errs = append(errs, fmt.Errorf("wireguard.data_path %q must be \"wireguard\" or \"direct\"", c.Wireguard.DataPath))
 	}

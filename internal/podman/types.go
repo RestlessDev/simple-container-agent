@@ -107,6 +107,26 @@ type ContainerSpec struct {
 	Log                                      LogConfig
 	StorageOpts                              map[string]string
 	Sysctls                                  map[string]string
+	// The fields below are omitted from the JSON when unset so the spec
+	// hash of containers that do not use them is unchanged (no drift,
+	// no recreate after an agent upgrade).
+
+	// ShmSizeBytes sizes /dev/shm (0 = Podman's 64 MiB default).
+	ShmSizeBytes int64 `json:",omitempty"`
+	// Devices are host device paths passed through at the same path
+	// (only the nested profile sets them: /dev/fuse, /dev/net/tun).
+	Devices []string `json:",omitempty"`
+	// Security relaxes LSM/seccomp/masking for the nested profile; nil
+	// is Podman's defaults.
+	Security *SecurityOpts `json:",omitempty"`
+}
+
+// SecurityOpts are the confinement settings the nested profile changes.
+type SecurityOpts struct {
+	LabelDisable       bool     // SELinux label=disable
+	SeccompProfilePath string   // "" = Podman's default profile
+	AppArmorProfile    string   // "" = Podman's default profile
+	Unmask             []string // masked /proc paths to unmask (e.g. /proc/*)
 }
 
 // SecretMount mounts a secret file into a container.

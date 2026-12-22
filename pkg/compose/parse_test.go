@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/RestlessDev/simple-container-agent/internal/apierr"
 	"github.com/RestlessDev/simple-container-agent/internal/testutil"
 )
 
@@ -175,12 +174,9 @@ services:
       D: ${A:?missing A}
 `)
 	_, err := Parse(context.Background(), yaml, nil, "interp")
-	var ae *apierr.Error
+	var ae *ParseError
 	if !errors.As(err, &ae) {
-		t.Fatalf("Parse: got %v, want *apierr.Error", err)
-	}
-	if ae.Code != apierr.InvalidCompose {
-		t.Fatalf("code: got %q, want %q", ae.Code, apierr.InvalidCompose)
+		t.Fatalf("Parse: got %v, want *ParseError", err)
 	}
 	if !strings.Contains(ae.Message, "A") {
 		t.Fatalf("message %q does not name the missing variable", ae.Message)
@@ -329,12 +325,9 @@ services:
           memory: 1g
 `)
 	_, err := Parse(context.Background(), yaml, nil, "deploy")
-	var ae *apierr.Error
+	var ae *ParseError
 	if !errors.As(err, &ae) {
-		t.Fatalf("Parse: got %v, want *apierr.Error", err)
-	}
-	if ae.Code != apierr.InvalidCompose {
-		t.Fatalf("code: got %q, want %q", ae.Code, apierr.InvalidCompose)
+		t.Fatalf("Parse: got %v, want *ParseError", err)
 	}
 }
 
@@ -380,12 +373,9 @@ services:
 
 func TestParse_InvalidYAMLError(t *testing.T) {
 	_, err := Parse(context.Background(), fixture(t, "bad_yaml.yaml"), nil, "bad")
-	var ae *apierr.Error
+	var ae *ParseError
 	if !errors.As(err, &ae) {
-		t.Fatalf("Parse: got %v, want *apierr.Error", err)
-	}
-	if ae.Code != apierr.InvalidCompose {
-		t.Fatalf("code: got %q, want %q", ae.Code, apierr.InvalidCompose)
+		t.Fatalf("Parse: got %v, want *ParseError", err)
 	}
 	if !strings.Contains(ae.Message, "line") {
 		t.Fatalf("message %q does not contain a line number", ae.Message)
@@ -422,8 +412,8 @@ func TestParse_ProjectNameValidation(t *testing.T) {
 				t.Fatalf("Parse: %v", err)
 			}
 			if !tc.ok {
-				var ae *apierr.Error
-				if !errors.As(err, &ae) || ae.Code != apierr.InvalidCompose {
+				var ae *ParseError
+				if !errors.As(err, &ae) {
 					t.Fatalf("Parse: got %v, want InvalidCompose", err)
 				}
 			}
@@ -435,12 +425,9 @@ func TestParse_SizeLimit(t *testing.T) {
 	big := bytes.Repeat([]byte("a"), 300<<10)
 	yaml := append([]byte("services:\n  web:\n    image: "), big...)
 	_, err := Parse(context.Background(), yaml, nil, "big")
-	var ae *apierr.Error
+	var ae *ParseError
 	if !errors.As(err, &ae) {
-		t.Fatalf("Parse: got %v, want *apierr.Error", err)
-	}
-	if ae.Code != apierr.InvalidCompose {
-		t.Fatalf("code: got %q, want %q", ae.Code, apierr.InvalidCompose)
+		t.Fatalf("Parse: got %v, want *ParseError", err)
 	}
 	if !strings.Contains(ae.Message, "256 KiB") {
 		t.Fatalf("message %q does not mention the size limit", ae.Message)

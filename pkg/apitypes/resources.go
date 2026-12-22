@@ -22,7 +22,40 @@ type ServiceResources struct {
 type ServiceOverlay struct {
 	Resources *ServiceResources `json:"resources,omitempty"`
 	Ports     []PortSpec        `json:"ports,omitempty"`
+	// Profile selects a confinement profile: "" (default hardening) or
+	// "nested" (run containers inside this one; guide §12.5). Needs the
+	// local and fleet nested_containers features.
+	Profile string `json:"profile,omitempty"`
+	// AllowSetuid turns off no-new-privileges for this service so setuid
+	// binaries (sudo) work; needs the local and fleet allow_setuid
+	// features (guide §12.5).
+	AllowSetuid *bool `json:"allow_setuid,omitempty"`
+	// BackupHooks run around a consistency: hooks backup (guide §16.3).
+	BackupHooks *BackupHooks `json:"backup_hooks,omitempty"`
 }
+
+// Confinement profiles (guide §12.5).
+const (
+	ProfileDefault = ""
+	ProfileNested  = "nested"
+)
+
+// BackupHooks are commands run in a service around a consistency: hooks
+// backup (guide §16.3): pre before the volumes are read (for example a
+// database dump into a volume), post after (always, even when the
+// backup failed). Each is an argv run with exec (no shell unless the
+// argv names one).
+type BackupHooks struct {
+	Pre      []string `json:"pre,omitempty"`
+	Post     []string `json:"post,omitempty"`
+	TimeoutS *int     `json:"timeout_s,omitempty"` // per hook; default 300, max 3600
+}
+
+// Backup hook timeouts (guide §16.3).
+const (
+	DefaultBackupHookTimeoutS = 300
+	MaxBackupHookTimeoutS     = 3600
+)
 
 // PortSpec is one published port request (guide §11.1).
 type PortSpec struct {

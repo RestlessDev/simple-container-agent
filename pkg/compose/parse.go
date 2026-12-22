@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/RestlessDev/simple-container-agent/internal/apierr"
 	"github.com/compose-spec/compose-go/v2/loader"
 	"github.com/compose-spec/compose-go/v2/types"
 	"gopkg.in/yaml.v3"
@@ -45,22 +44,22 @@ var serviceKeyAllowlist = map[string]bool{
 	"userns_mode": true, "cgroup": true, "cgroup_parent": true,
 	"devices": true, "device_cgroup_rules": true, "security_opt": true,
 	"sysctls": true, "build": true,
+	// Sized /dev/shm (browser desktops); capped by Policy.MaxShmBytes.
+	"shm_size": true,
 }
 
 // Parse turns a compose document into the normalized internal model.
 // Interpolation resolves ${VAR} from vars only — the agent's own
 // environment is never visible. name is the CP-supplied project name
-// (it wins over any name: in the document). Errors are *apierr.Error
-// with code invalid_compose; messages never include interpolated
-// variable values or the document body.
+// (it wins over any name: in the document). Document errors are
+// *ParseError; messages never include interpolated variable values or
+// the document body.
 func Parse(ctx context.Context, yaml []byte, vars map[string]string, name string) (*Project, error) {
 	if len(yaml) > maxComposeSize {
-		return nil, apierr.NewCode(apierr.InvalidCompose, "compose document exceeds the 256 KiB limit").
-			WithDetails("size", len(yaml))
+		return nil, &ParseError{Message: "compose document exceeds the 256 KiB limit", Details: map[string]any{"size": len(yaml)}}
 	}
 	if !projectNameRe.MatchString(name) {
-		return nil, apierr.NewCode(apierr.InvalidCompose, "invalid project name").
-			WithDetails("name", name)
+		return nil, &ParseError{Message: "invalid project name", Details: map[string]any{"name": name}}
 	}
 	// compose-go may read the working directory (e.g. for .env); point
 	// it at an empty temp dir so nothing on the host is ever consulted.
@@ -90,17 +89,33 @@ func Parse(ctx context.Context, yaml []byte, vars map[string]string, name string
 	return convert(proj, yaml)
 }
 
-// composeError wraps a compose-go error into an *apierr.Error with code
-// invalid_compose, carrying the first line number found in the message.
+// ParseError is a compose document the parser cannot accept (malformed
+// YAML, an interpolation error, an over-size document, a bad project
+// name). The agent maps it to 400 invalid_compose with Details as the
+// error details.
+type ParseError struct {
+	Message string
+	// Line is the 1-based line of the problem when compose-go reports
+	// one (0 otherwise); it is also in Details["line"].
+	Line    int
+	Details map[string]any
+}
+
+// Error implements error.
+func (e *ParseError) Error() string { return e.Message }
+
+// composeError wraps a compose-go error into a *ParseError carrying the
+// first line number found in the message.
 func composeError(err error) error {
 	msg := err.Error()
-	ae := apierr.NewCode(apierr.InvalidCompose, msg)
+	pe := &ParseError{Message: msg}
 	if m := lineRe.FindStringSubmatch(msg); len(m) == 2 {
 		if n, perr := strconv.Atoi(m[1]); perr == nil {
-			ae = ae.WithDetails("line", n)
+			pe.Line = n
+			pe.Details = map[string]any{"line": n}
 		}
 	}
-	return ae
+	return pe
 }
 
 // convert maps a compose-go project onto the internal model.
@@ -209,6 +224,7 @@ func convertService(name string, s types.ServiceConfig, unsupported []string) Se
 		SecurityOpt:     s.SecurityOpt,
 		Sysctls:         map[string]string(s.Sysctls),
 		Build:           s.Build != nil,
+		ShmSize:         int64(s.ShmSize),
 		Unsupported:     unsupported,
 	}
 	for _, d := range s.Devices {

@@ -289,7 +289,7 @@ func (r *RestoreEngine) BuildStack(ctx context.Context, depID string, start bool
 	if err := validateRequest(br.req); err != nil {
 		return nil, fmt.Errorf("engine: restore build: %w", err)
 	}
-	if vs := compose.Check(br.project, e.deps.Cfg.Policy()); len(vs) > 0 {
+	if vs := e.policyViolations(ctx, br.req, br.project); len(vs) > 0 {
 		return nil, fmt.Errorf("engine: restore build: %w", compose.ToAPIError(vs))
 	}
 	if br.req.EnvSecret != nil {

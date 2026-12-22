@@ -151,3 +151,20 @@ func TestBuildSpecGenerator_EmptyOptionalOmitted(t *testing.T) {
 		// No cap_add, no limits, no health, no networks, no ports.
 	})
 }
+
+// The nested profile and shm_size map onto libpod's specgen fields.
+func TestBuildSpecGenerator_NestedProfile(t *testing.T) {
+	goldenSpec(t, "specgen_nested", podman.ContainerSpec{
+		Name:         "ws",
+		Image:        "alpine:3.20",
+		ShmSizeBytes: 1 << 30,
+		CapDrop:      []string{"ALL"},
+		CapAdd:       []string{"CHOWN", "SETGID", "SETUID", "SYS_ADMIN"},
+		Devices:      []string{"/dev/fuse", "/dev/net/tun"},
+		Security: &podman.SecurityOpts{
+			LabelDisable: true, SeccompProfilePath: "/etc/scagent/seccomp-nested.json",
+			AppArmorProfile: "unconfined", Unmask: []string{"/proc/*"},
+		},
+		IDMap: podman.IDMap{HostBase: 1131072, Size: 327680},
+	})
+}

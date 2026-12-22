@@ -282,6 +282,25 @@ func (r *DeploymentRequest) Validate() error {
 				ve.add(base+".layer_quota_bytes", "must be > 0")
 			}
 		}
+		switch svc.Profile {
+		case ProfileDefault, ProfileNested:
+		default:
+			ve.add("services."+name+".profile", `must be "" or "nested"`)
+		}
+		if h := svc.BackupHooks; h != nil {
+			base := "services." + name + ".backup_hooks"
+			if len(h.Pre) == 0 && len(h.Post) == 0 {
+				ve.add(base, "needs pre or post")
+			}
+			for _, argv := range [][]string{h.Pre, h.Post} {
+				if len(argv) > 0 && argv[0] == "" {
+					ve.add(base, "argv[0] must not be empty")
+				}
+			}
+			if h.TimeoutS != nil && (*h.TimeoutS < 1 || *h.TimeoutS > MaxBackupHookTimeoutS) {
+				ve.add(base+".timeout_s", fmt.Sprintf("must be within 1..%d", MaxBackupHookTimeoutS))
+			}
+		}
 		seen := map[[2]any]bool{}
 		for i, p := range svc.Ports {
 			base := fmt.Sprintf("services.%s.ports[%d]", name, i)

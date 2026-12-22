@@ -23,11 +23,13 @@
     "ip": "10.77.0.7"
   },
   "capabilities": {
+    "allow_setuid": false,
     "backup": true,
     "cgroup_v2": true,
     "compose": true,
     "disk_quota": true,
     "exec": false,
+    "nested_containers": false,
     "wireguard": true
   },
   "features": [

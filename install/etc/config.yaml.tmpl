@@ -22,3 +22,15 @@ firewall:
   # closed entirely once the firewall is applied. Set this to your
   # operator network before registering, or you will be locked out.
   admin_ssh_cidrs: []
+features:
+  # Gated features the control plane may enable through fleet config
+  # feature_flags and request per service; these local settings are the
+  # ceiling (guide §12.5). All off by default.
+  exec: false
+  # allow_setuid: let the CP turn off no-new-privileges for a service
+  # (sudo inside the container).
+  allow_setuid: false
+  # nested_containers: let the CP give a service the "nested" profile
+  # (Podman inside the container: SYS_ADMIN inside its user namespace,
+  # /dev/fuse, /dev/net/tun). Leave off for untrusted tenants.
+  nested_containers: false

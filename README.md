@@ -26,6 +26,7 @@ Supporting material, all in this repository:
 | [`docs/guides/`](docs/guides/) | Operator guide, CP integration notes, migration, security model, troubleshooting, development. |
 | [`docs/releasing.md`](docs/releasing.md) | How releases are built and signed (you need a release before you can install agents). |
 | [`pkg/client`](pkg/client), [`pkg/client/helpers`](pkg/client/helpers), [`pkg/cpkit`](pkg/cpkit), [`pkg/apitypes`](pkg/apitypes) | Go SDK (every endpoint, signing, pinning), sealing/fleet-signing helpers, CP-side helpers (setup codes, WireGuard peer files, overlay allocation), and the shared wire types. |
+| [`pkg/compose`](pkg/compose) | The agent's compose parser and policy as a public package: lint compose files exactly as an agent would, without one ([§12](#12-compose-support-and-policy)). |
 | [`cmd/scactl`](cmd/scactl) | A CLI over the SDK (`scactl info`, `deploy`, `backup …`, …) — handy for debugging your integration. |
 | [`fakecp`](fakecp) | A minimal fake control plane used by the test harness; a working reference for the agent → CP endpoints. |
 
@@ -129,7 +130,7 @@ Everything in the API guide below is implemented, with these exceptions. Do not 
 | Area | Status in v0.1 |
 |---|---|
 | Disk quotas | Volume quotas are XFS project quotas on each volume's directory: `volumes.<name>.quota_bytes` gives a volume its own limit (resizable with `PATCH`), `resources.disk_quota_bytes` is one limit shared by the stack's other named volumes, and `quota.exceeded` fires when a limit is reached. Per-service writable-layer quotas (`layer_quota_bytes`) are accepted but **not enforced**. The live-VM quota scenario (e2e scenario 5) must be re-run after the storage fix. |
-| Backups `consistency: hooks` | Accepted, but per-service `pre_backup`/`post_backup` commands are **not implemented** (the API guide does not define them yet); it behaves like `live`. |
+| Nested-containers profile, `allow_setuid`, `shm_size`, backup hooks (v0.2) | Implemented and unit-tested; the VM scenarios (`test/e2e/nested_test.go`: nested `podman run`/`build` as a non-root user, escape checks) have **not been run yet** on Ubuntu 24.04 / Debian 12. On Ubuntu 24.04, `kernel.apparmor_restrict_unprivileged_userns=1` may require `nested.apparmor_profile`; `scagent doctor` warns about it. |
 | Backup `retain` | A **count** only (no age-based retention); applied after scheduled backups. |
 | Incremental backups | Not available (planned). |
 | Verification | The full VM test matrix (Ubuntu 24.04 + Debian 12, data disk + loopback) and an install from a tagged GitHub release on a real cloud VM are still to be run for the `v0.1.0` tag. |
@@ -1088,7 +1089,8 @@ All paths are relative to `/v1`. **Role** shows the minimum role: `read` (either
   },
   "tunnel": { "mode": "wireguard", "ip": "10.77.0.7" },
   "capabilities": {
-    "compose": true, "wireguard": true, "disk_quota": true, "backup": true, "cgroup_v2": true, "exec": false
+    "compose": true, "wireguard": true, "disk_quota": true, "backup": true, "cgroup_v2": true, "exec": false,
+    "allow_setuid": false, "nested_containers": false
   },
   "features": ["compose", "wireguard", "quota", "backup", "proxy-groups"],
   "host": {
@@ -1100,7 +1102,7 @@ All paths are relative to `/v1`. **Role** shows the minimum role: `read` (either
 }
 ```
 
-Use it to verify the pin and keys after registration, to discover capabilities (for instance, do not offer disk limits to tenants when `disk_quota` is false), and to learn the `enc` key for sealing.
+Use it to verify the pin and keys after registration, to discover capabilities (for instance, do not offer disk limits to tenants when `disk_quota` is false), and to learn the `enc` key for sealing. `disk_quota` is true only when the quota filesystem has project quotas; `allow_setuid` and `nested_containers` say whether the operator allowed those features locally (`nested_containers` also needs the host preflight to pass: `/dev/fuse`, `/dev/net/tun`, user namespaces). They are the ceiling: the request is admitted only if your fleet config's `feature_flags` enable the feature too ([§12.5](#125-confinement-profiles-nested-containers-and-setuid)).
 
 ### 10.2 `GET /agent/health`
 
@@ -1251,6 +1253,9 @@ Logs, metrics, events and backups are documented in [§15](#15-logs-metrics-and-
 | `registry_auth[]` | array | `{server, sealed}`: sealed `{"username","password"}` for a registry. Used only when pulling from that registry host (`docker.io` and `index.docker.io` are treated as the same). |
 | `resources` | object | **Stack budget**: `memory_bytes`, `cpu_millicores`, `disk_quota_bytes`. Enforced through a parent cgroup and quotas: `disk_quota_bytes` is one XFS project quota shared by the stack's named volumes that have no `quota_bytes` of their own. |
 | `services.<name>.resources` | object | Per-service `memory_bytes`, `cpu_millicores`, `cpu_shares`, `pids_limit`, `layer_quota_bytes` (writable-layer disk quota). |
+| `services.<name>.profile` | string | `""` (default hardening) or `"nested"`: run containers inside this service ([§12.5](#125-confinement-profiles-nested-containers-and-setuid)). |
+| `services.<name>.allow_setuid` | boolean | Turn off `no-new-privileges` for this service so setuid programs such as `sudo` work ([§12.5](#125-confinement-profiles-nested-containers-and-setuid)). |
+| `services.<name>.backup_hooks` | object | `{pre: [argv], post: [argv], timeout_s}`: commands run in this service around a `consistency: "hooks"` backup ([§16.3](#163-taking-a-backup)). |
 | `services.<name>.ports[]` | array | Per published port: `container_port`, `protocol` (`tcp`/`udp`), `kind` (`http`/`tcp`/`udp`), `hostnames[]` (informational), `groups[]` (proxy groups allowed to reach it, default `["default"]`). |
 | `volumes.<name>.quota_bytes` | integer | Disk quota for a named volume (its own XFS project quota, outside the stack's `disk_quota_bytes`). |
 | `hostnames[]` | strings | Deployment-level hostnames: default for `http` ports without their own. RFC 1123, lower-cased; a leading `*.` wildcard is allowed. Metadata only ([§13.2](#132-hostnames)). |
@@ -1450,13 +1455,14 @@ The agent implements a **subset** of the Compose Specification. Anything outside
 | `restart` | Yes | `no`, `always`, `on-failure[:n]`, `unless-stopped`. |
 | `networks` | Within the stack | Stack-scoped names, `aliases`, `internal`. `external`, `host`, `none` rejected. Services reach each other by service name. |
 | `deploy.resources.limits`, `mem_limit`, `cpus`, `pids_limit` | As requests | Clamped by the overlay and agent policy. |
+| `shm_size` | Yes | Size of `/dev/shm` (`1g`, `512m`, bytes); default 64 MiB. Capped by the agent's `limits.max_shm_bytes` (default 2 GiB, `shm_too_large`) and by the service's memory limit, since shared memory counts against it (`shm_exceeds_memory`). Browser desktops typically need `1g`. |
 | `deploy.replicas` | Must be 1 | Replicas are not supported. |
 | `profiles` | Ignored | All listed services start. |
 | `extends`/`include` (local files), `env_file`, `build`, `devices`, `privileged`, `cap_add` (outside allowlist), `security_opt`, `pid`, `ipc`, `uts`, `network_mode`, `sysctls` (outside allowlist), `cgroup_parent`, `runtime`, `userns_mode`, anything `external` | **Rejected** | `422 policy_violation`. |
 
 ### 12.2 Container hardening the tenant cannot weaken
 
-Applied to every service regardless of compose content: separate user namespace per deployment (root in the container maps to an unprivileged host range), `cap_drop: ALL` plus a small default add-back set, `no-new-privileges`, default seccomp profile and LSM confinement, PID limit (default 512), mandatory memory limit, container `init`, capped log rotation, and per-stack isolated networks.
+Applied to every service regardless of compose content: separate user namespace per deployment (root in the container maps to an unprivileged host range), `cap_drop: ALL` plus a small default add-back set, `no-new-privileges`, default seccomp profile and LSM confinement, PID limit (default 512), mandatory memory limit, container `init`, capped log rotation, and per-stack isolated networks. Only your CP can relax some of this, per service in the overlay and only where the operator allows it ([§12.5](#125-confinement-profiles-nested-containers-and-setuid)); compose text never can.
 
 ### 12.3 Input limits
 
@@ -1475,7 +1481,33 @@ Compose document ≤ **256 KiB**; ≤ **32 services**; ≤ **128 published ports
   ] } } }
 ```
 
-`rule` values are stable identifiers you can map to your own user-facing messages: `privileged`, `host_network`, `host_pid_ipc`, `bind_mount`, `docker_socket`, `devices`, `cap_add`, `security_opt`, `sysctls`, `build`, `extends_include_env_file`, `image_required`, `image_ref_invalid`, `registry_not_allowed`, `port_reserved`, `port_privileged`, `ports_limit`, `services_limit`, `network_external`, `volume_driver`, `name_invalid`, `env_too_large`, `unsupported_key`, `restart_invalid`.
+`rule` values are stable identifiers you can map to your own user-facing messages: `privileged`, `host_network`, `host_pid_ipc`, `bind_mount`, `docker_socket`, `devices`, `cap_add`, `security_opt`, `sysctls`, `build`, `extends_include_env_file`, `image_required`, `image_ref_invalid`, `registry_not_allowed`, `port_reserved`, `port_privileged`, `ports_limit`, `services_limit`, `network_external`, `volume_driver`, `name_invalid`, `env_too_large`, `unsupported_key`, `restart_invalid`, `shm_too_large`, `shm_exceeds_memory`, `nested_not_allowed`, `setuid_not_allowed`. The last two concern the overlay, not the compose text; their `message` names the gate that failed (`disabled in local config`, `not enabled in fleet config`, `host preflight failed: …`), and a dry run reports them too.
+
+The parser and policy are published as the Go package `pkg/compose` (`compose.Parse`, `compose.Check`, `compose.Policy`), so a linter or another runtime can accept and reject exactly the same files with the same rule ids, without an agent.
+
+### 12.5 Confinement profiles: nested containers and setuid
+
+Two per-service overlay settings relax the hardening of [§12.2](#122-container-hardening-the-tenant-cannot-weaken). Each needs **three gates**: the operator allows it in the agent's local config (`features.nested_containers` / `features.allow_setuid`, default off), your fleet config enables it (`feature_flags.nested_containers` / `feature_flags.allow_setuid`, [§17.1](#171-the-fleet-config-bundle)), and the deployment requests it for a service. Otherwise the request fails with `422 policy_violation` (`nested_not_allowed` / `setuid_not_allowed`). Check `capabilities` in `GET /agent/info` before placing such a stack.
+
+| Setting | `services.<name>.allow_setuid: true` | `services.<name>.profile: "nested"` |
+|---|---|---|
+| Use | `sudo` inside a workspace | Podman (rootless) inside the container: build images, run a compose stack |
+| `no-new-privileges` | off | off (nested Podman uses the setuid `newuidmap`/`newgidmap`) |
+| Capabilities | default set | default set **+ `SYS_ADMIN`** (inside the deployment's user namespace only) |
+| Devices | none | `/dev/fuse`, `/dev/net/tun` |
+| SELinux / AppArmor | default | `label=disable`; AppArmor default unless the operator sets `nested.apparmor_profile` |
+| seccomp | default | Podman's default profile (it allows `mount`, `unshare`, `setns`, `pivot_root` to a holder of `SYS_ADMIN`), or the operator's `nested.seccomp_profile` |
+| `/proc` masking | default | `/proc/*` unmasked (`/proc/sys` stays read-only) |
+| PID limit | default (512) | `limits.nested_pids_limit` (default 4096) unless compose sets `pids_limit` |
+| User namespace | 65,536 ids | **5 blocks (327,680 ids)** for the whole deployment |
+
+**Subordinate ids.** In a deployment with a nested service, container ids 0–65,535 are the container's own users and the rest are free for the containers it starts. The nested service gets `SCA_NESTED_SUBID_START` (65536) and `SCA_NESTED_SUBID_COUNT` (262144) in its environment: write them to `/etc/subuid` and `/etc/subgid` for the user that runs Podman (for example `coder:65536:262144`) at container start, rather than hard-coding the numbers.
+
+**Adding the profile later.** A `PUT` that adds `profile: "nested"` to an existing deployment widens its id range in place when the ids after it are free (files keep their owners). When they are taken it fails with `409 conflict`, `details.reason: "idmap_range"`: back the deployment up and restore it as a new one with the profile set. No free range at all is `409 insufficient_capacity` with `details.resource: "idmap"`.
+
+**What stays in place.** The user namespace is the boundary: container root and its `SYS_ADMIN` are root only over the deployment's own ids. Nested containers share the outer container's cgroup (memory, CPU, PIDs) and network namespace, so they cannot exceed its budget or reach anything it cannot (the agent API, the overlay and the metadata address stay closed). What widens is the kernel surface reachable from that service (more syscalls, FUSE, mounts inside the namespace), which is why operators who run untrusted tenants should leave `features.nested_containers` off.
+
+**Turning a gate off later** blocks new requests (create, update, patch, restore). Existing deployments keep the profile they were admitted with until you update them without it.
 
 ---
 
@@ -1570,7 +1602,7 @@ Defaults: memory overcommit 1.0 (none), CPU 4.0x, disk 1.0x, configurable locall
                "running_deployments": ["app-a1", "app-b2", "app-c3"] } } }
 ```
 
-`details.resource` is `memory`, `cpu`, `disk`, `ports` or `deployments`. **Nothing is partially created or started.** Your options, in order of preference: place the deployment on another agent; tell the user "stop something to start this" (the response lists running deployments); or archive an idle stack (back up, delete, restore later, which is also how migration works).
+`details.resource` is `memory`, `cpu`, `disk`, `ports`, `deployments` or `idmap` (no free user-namespace id range, [§12.5](#125-confinement-profiles-nested-containers-and-setuid)). **Nothing is partially created or started.** Your options, in order of preference: place the deployment on another agent; tell the user "stop something to start this" (the response lists running deployments); or archive an idle stack (back up, delete, restore later, which is also how migration works).
 
 ### 14.3 Placement guidance
 
@@ -1816,15 +1848,27 @@ Returns `202` + operation; on success `result` is:
 { "backup_id": "2026-09-20T03-00-00Z", "target": "b2-main", "bytes": 734003200, "volumes": ["pgdata"], "duration_s": 42, "restarted": true }
 ```
 
+With `consistency: "hooks"`, `result.hook_warnings` (and the `backup.completed` event's `data.hook_warnings`) lists post hooks that failed; the backup itself completed.
+
 `consistency`:
 
 | Mode | Behavior |
 |---|---|
 | `stop` **(default)** | Stop the stack (in order), take a local snapshot, **restart the stack**, then upload. Correct for databases; downtime is the snapshot duration (a local copy), not the upload duration. A stack that was already stopped stays stopped. |
-| `hooks` | Run per-service `pre_backup`/`post_backup` **in-container** commands (`pg_dump`, `redis-cli save`, a flush/lock) while the stack runs, then archive. |
+| `hooks` | Run each service's `backup_hooks.pre` **in its container** (`pg_dump` into a volume, `redis-cli save`, a flush/lock) while the stack runs, archive, then run every `backup_hooks.post`. Services in name order; a service that is not running is skipped. A failing or timed-out `pre` aborts the backup (the `post` hooks still run); a failing `post` is a warning. Without any `backup_hooks` it behaves like `live`. |
 | `live` | Archive running volumes directly. Crash-consistent at best. |
 
-Practicalities: one backup at a time per agent (a second returns `409 backup_in_progress`); `stop` mode stages the encrypted parts on local disk (`backup.staging_dir`, default the system temp directory) and, when a staging dir is configured, refuses with `insufficient_capacity` (`disk`) if it lacks room; uploads honour `backup.bandwidth_limit`; the stack is **always restarted**, even if the backup fails. In v0.1 `hooks` behaves like `live` (per-service `pre_backup`/`post_backup` commands are not implemented yet).
+Practicalities: one backup at a time per agent (a second returns `409 backup_in_progress`); `stop` mode stages the encrypted parts on local disk (`backup.staging_dir`, default the system temp directory) and, when a staging dir is configured, refuses with `insufficient_capacity` (`disk`) if it lacks room; uploads honour `backup.bandwidth_limit`; the stack is **always restarted**, even if the backup fails.
+
+`backup_hooks` live in the deployment overlay (`services.<name>.backup_hooks`, [§11.1](#111-creating-a-deployment)), so tenants cannot change them from compose. Each hook is an argv run with exec, not a shell, unless the argv names one; `timeout_s` (default 300, max 3600) applies to each hook. Example:
+
+<!-- fixture-skip: overlay fragment -->
+```json
+"services": { "db": { "backup_hooks": {
+  "pre":  ["sh", "-c", "pg_dump -U postgres -Fc app > /var/lib/postgresql/data/backup.dump"],
+  "post": ["rm", "-f", "/var/lib/postgresql/data/backup.dump"],
+  "timeout_s": 600 } } }
+```
 
 ### 16.4 Scheduling and retention
 
@@ -1971,7 +2015,7 @@ A JSON document **signed by a CP key**:
 | `overlay`, `core_endpoint` | Overlay CIDR and the `host:port` agents dial (DNS names re-resolved every 60 s). |
 | `proxy_groups` | Named groups of proxy identities ([§17.2](#172-proxy-groups)). |
 | `api_sources` | **Direct mode only:** who may reach the API port. In WireGuard mode the API is reachable only from peers marked `"api": true` (normally the core) and only on the tunnel interface. |
-| `feature_flags` | Toggles (for example `exec`); an operator's local settings can forbid what the CP enables, never the reverse. |
+| `feature_flags` | Toggles: `exec`, `allow_setuid`, `nested_containers`. An operator's local settings can forbid what the CP enables, never the reverse: `allow_setuid` and `nested_containers` need `true` here **and** locally; `exec` is on when allowed locally unless you set it to `false`. |
 | `backup_targets` | Same shape as `PUT /agent/backup-targets`; stored on apply. |
 | `heartbeat_interval_s`, `webhook_url`, `metrics_url` | Applied on the next interval / delivery. |
 | `min_agent_version` | An agent older than this reports `status: degraded` in `GET /agent/health` and heartbeats (reason `agent version … is below the fleet minimum …`); it keeps serving. Upgrade it with `POST /agent/upgrade`. |
@@ -2017,7 +2061,7 @@ Rollout pattern: upgrade a canary, wait for `GET /agent/health` = `ok` and the n
 
 ### 18.2 Local configuration vs remote configuration
 
-`/etc/scagent/config.yaml` on the VM holds **local, non-overridable** settings (safety rails, listen ports, limits, overcommit, allowlists, whether persisted secrets or `exec` are permitted). Your CP-pushed configuration is stored separately and can only operate inside those bounds.
+`/etc/scagent/config.yaml` on the VM holds **local, non-overridable** settings (safety rails, listen ports, limits, overcommit, allowlists, whether persisted secrets, `exec`, `allow_setuid` or `nested_containers` are permitted, `limits.max_shm_bytes`, the `nested.*` profile settings). Your CP-pushed configuration is stored separately and can only operate inside those bounds.
 
 ### 18.3 Key rotation
 

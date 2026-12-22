@@ -501,3 +501,71 @@ func containsStr(list []string, s string) bool {
 	}
 	return false
 }
+
+func profileProject(t *testing.T) Input {
+	t.Helper()
+	p, err := compose.Parse(t.Context(), []byte(`
+services:
+  ws:
+    image: nginx
+    shm_size: 1g
+  app:
+    image: nginx
+  plain:
+    image: nginx
+`), nil, "dep1")
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	in := testInput(p)
+	in.IDMap = podman.IDMap{HostBase: 1_000_000, Size: 5 * UserNSBlock}
+	in.Profiles = map[string]ServiceProfile{"ws": {Nested: true}, "app": {AllowSetuid: true}}
+	in.Nested = NestedSettings{PidsLimit: 4096}
+	return in
+}
+
+func TestTranslate_Profiles(t *testing.T) {
+	plan, err := Translate(profileProject(t))
+	if err != nil {
+		t.Fatalf("Translate: %v", err)
+	}
+	specs := map[string]podman.ContainerSpec{}
+	for _, c := range plan.Containers {
+		specs[c.Service] = c.Spec
+	}
+	ws, app, plain := specs["ws"], specs["app"], specs["plain"]
+	if ws.NoNewPrivileges || app.NoNewPrivileges || !plain.NoNewPrivileges {
+		t.Fatalf("no_new_privileges ws=%v app=%v plain=%v, want false,false,true", ws.NoNewPrivileges, app.NoNewPrivileges, plain.NoNewPrivileges)
+	}
+	if !contains(ws.CapAdd, "SYS_ADMIN") || contains(app.CapAdd, "SYS_ADMIN") || contains(plain.CapAdd, "SYS_ADMIN") {
+		t.Fatalf("SYS_ADMIN only for the nested service: ws=%v app=%v", ws.CapAdd, app.CapAdd)
+	}
+	if len(ws.Devices) != 2 || ws.Security == nil || !ws.Security.LabelDisable || len(ws.Security.Unmask) != 1 || ws.Limits.PidsLimit != 4096 {
+		t.Fatalf("nested spec = devices %v security %+v pids %d", ws.Devices, ws.Security, ws.Limits.PidsLimit)
+	}
+	if len(app.Devices) != 0 || app.Security != nil {
+		t.Fatalf("setuid service must keep default confinement: %v %+v", app.Devices, app.Security)
+	}
+	if ws.Env[EnvNestedSubIDStart] != "65536" || ws.Env[EnvNestedSubIDCount] != "262144" {
+		t.Fatalf("subid env = %v", ws.Env)
+	}
+	if _, ok := plain.Env[EnvNestedSubIDStart]; ok {
+		t.Fatal("subid env only for nested services")
+	}
+	if ws.ShmSizeBytes != 1<<30 || plain.ShmSizeBytes != 0 {
+		t.Fatalf("shm = %d/%d", ws.ShmSizeBytes, plain.ShmSizeBytes)
+	}
+	// Every service shares the deployment's (extended) map.
+	if plain.IDMap.Size != 5*UserNSBlock {
+		t.Fatalf("idmap = %+v", plain.IDMap)
+	}
+}
+
+func contains(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
+}

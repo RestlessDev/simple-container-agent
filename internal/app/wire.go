@@ -98,6 +98,7 @@ func NewProduction(cfg config.Config, log *slog.Logger) (*App, error) {
 
 	// Quota.
 	quotaMgr := quota.NewXFS(&sys.ExecRunner{}, st, cfg.Quota.MountPoint, cfg.Quota.ProjectIDBase)
+	hi.quotaOK = func() bool { ok, _ := quotaMgr.Supported(context.Background()); return ok }
 
 	// Events bus.
 	bus := events.NewBus(st, clk)
@@ -131,7 +132,7 @@ func NewProduction(cfg config.Config, log *slog.Logger) (*App, error) {
 		Local: fleet.LocalConfig{
 			AllowBroadCIDRs: cfg.Firewall.AllowBroadCIDRs,
 			AllowDirect:     cfg.Wireguard.AllowDirect,
-			FeatureFlags:    map[string]bool{"exec": cfg.Features.Exec},
+			FeatureFlags:    localFeatures(cfg),
 			WGInterface:     cfg.Wireguard.Interface,
 			WGListenPort:    cfg.Wireguard.ListenPort,
 		},
@@ -161,14 +162,20 @@ func NewProduction(cfg config.Config, log *slog.Logger) (*App, error) {
 	})
 	fw.Groups = fleetMgr
 
+	// Gated features (exec, allow_setuid, nested_containers): local
+	// setting AND fleet flag (AND host preflight for nested).
+	preflight := func() (bool, string) { return nestedPreflight(cfg, "") }
+	features := featureSource{cfg: cfg, fleet: fleetMgr, quotaOK: hi.quotaOK, nested: preflight}
+
 	// Engine.
 	eng := engine.New(engine.Deps{
 		Store: st, Podman: pod, Ops: opsSvc, Ports: alloc, Cap: ledger,
 		Sealer: identitySealer{encPriv: ident.EncPriv}, AtRest: box,
 		Clock: clk, Rand: rnd, Cfg: cfg, Quota: quotaMgr, Firewall: fw,
 		// The restore pipeline reseals backed-up secrets to this agent.
-		EncPub: ident.EncPub,
-		Log:    log,
+		EncPub:   ident.EncPub,
+		Features: featureGate{cfg: cfg, fleet: fleetMgr, preflight: preflight},
+		Log:      log,
 	})
 
 	// Reconciler.
@@ -291,7 +298,7 @@ func NewProduction(cfg config.Config, log *slog.Logger) (*App, error) {
 		st: st, ident: ident, reg: reg, pod: pod, eng: eng, rec: rec,
 		ledger: ledger, wg: wgMgr, bus: bus, sender: sender, fleet: fleetMgr,
 		hostStore: hostStore, contStore: contStore, contHub: contHub,
-		hostCol: hostCol, contCol: contCol, pusher: pusher, hi: hi, health: health,
+		hostCol: hostCol, contCol: contCol, pusher: pusher, hi: hi, health: health, features: features,
 		cfg: cfg, clk: clk, log: log, ops: opsSvc, keys: keys, fw: fw,
 		upgrader: upgrader,
 	})
@@ -379,6 +386,7 @@ type registerDeps struct {
 	pusher    *push.Pusher
 	hi        *hostInfo
 	health    healthSource
+	features  featureSource
 	cfg       config.Config
 	clk       sys.Clock
 	log       *slog.Logger
@@ -404,7 +412,7 @@ func registerRoutes(s *apiserver.Server, d registerDeps) *backup.Schedule {
 		Rotator:      keyRotator{ident: d.ident, clk: d.clk},
 		Decommission: &Decommissioner{Store: d.st, Engine: d.eng, Podman: d.pod, Firewall: d.fw, WG: d.wg, Identity: d.ident, Reg: d.reg, Ops: d.ops, DataDir: d.cfg.Agent.DataDir, RuntimeDir: d.cfg.Agent.RuntimeDir, Log: d.log},
 		Upgrader:     d.upgrader,
-		Features:     featureSource{cfg: d.cfg},
+		Features:     d.features,
 		Clock:        d.clk,
 		Version:      version.Short(),
 		Log:          d.log,
@@ -417,7 +425,7 @@ func registerRoutes(s *apiserver.Server, d registerDeps) *backup.Schedule {
 		// handlers drive the full restore pipeline on the engine.
 		Restore:   bw.restore,
 		Hostnames: hostnameIndex{st: d.st},
-		Features:  featureSource{cfg: d.cfg},
+		Features:  d.features,
 		Clock:     d.clk,
 		Log:       d.log,
 	})
@@ -708,22 +716,43 @@ func (k keyRotator) Rotate(ctx context.Context) (apitypes.RotateKeyResponse, fun
 }
 
 // featureSource implements agentapi.FeatureSource.
-type featureSource struct{ cfg config.Config }
+type featureSource struct {
+	cfg     config.Config
+	fleet   fleetFlags            // nil: no fleet config consulted
+	quotaOK func() bool           // nil: quotas supported
+	nested  func() (bool, string) // nested preflight; nil: passes
+}
 
-func (f featureSource) Exec() bool { return f.cfg.Features.Exec }
+// Exec is the local features.exec, unless the fleet config turns it
+// off explicitly (feature_flags.exec: false).
+func (f featureSource) Exec() bool {
+	if !f.cfg.Features.Exec {
+		return false
+	}
+	if f.fleet != nil {
+		if v, ok := f.fleet.FeatureFlags(context.Background())["exec"]; ok && !v {
+			return false
+		}
+	}
+	return true
+}
 
 func (f featureSource) Features() []string {
-	if f.cfg.Features.Exec {
+	if f.Exec() {
 		return []string{"exec"}
 	}
 	return nil
 }
 
 func (f featureSource) Capabilities() map[string]bool {
-	return map[string]bool{
-		"compose": true, "wireguard": !f.cfg.Wireguard.AllowDirect,
-		"disk_quota": true, "backup": true, "cgroup_v2": true, "exec": f.cfg.Features.Exec,
+	q, n := true, true
+	if f.quotaOK != nil {
+		q = f.quotaOK()
 	}
+	if f.nested != nil {
+		n, _ = f.nested()
+	}
+	return capabilities(f.cfg, q, n)
 }
 
 // deploymentSource lists deployment ids for the container metrics
@@ -851,8 +880,15 @@ func versionString() string {
 // statfs. It implements register.FactsSource, the capacity Host and
 // DiskProbe sources, and the agentapi IdentityInfo.Host.
 type hostInfo struct {
-	cfg config.Config
-	fs  realFS
+	cfg     config.Config
+	fs      realFS
+	quotaOK func() bool // nil: supported
+}
+
+// nestedOK runs the nested-containers preflight.
+func (h *hostInfo) nestedOK() bool {
+	ok, _ := nestedPreflight(h.cfg, "")
+	return ok
 }
 
 func newHostInfo(cfg config.Config) *hostInfo {
@@ -872,7 +908,7 @@ func (h *hostInfo) Facts(ctx context.Context) (apitypes.HostFacts, error) {
 		OS:           runtime.GOOS,
 		Kernel:       kernelVersion(),
 		Arch:         runtime.GOARCH,
-		Capabilities: map[string]bool{"compose": true, "wireguard": !h.cfg.Wireguard.AllowDirect, "disk_quota": true, "backup": true, "cgroup_v2": true, "exec": h.cfg.Features.Exec},
+		Capabilities: capabilities(h.cfg, h.quotaOK == nil || h.quotaOK(), h.nestedOK()),
 	}, nil
 }
 

@@ -184,8 +184,10 @@ func buildContainer(in Input, svc compose.Service) (*ContainerPlan, error) {
 			MaxSizeBytes: int64(in.Log.MaxSize),
 			MaxFiles:     in.Log.MaxFiles,
 		},
-		Health: convertHealth(svc.Healthcheck),
+		Health:       convertHealth(svc.Healthcheck),
+		ShmSizeBytes: svc.ShmSize,
 	}
+	applyProfile(&spec, svc, in)
 	// Networks: explicit, or the implicit default.
 	if len(svc.Networks) == 0 {
 		spec.Networks = []podman.NetAttach{{Name: networkName(dep, "default"), Aliases: []string{svc.Name}}}
@@ -239,6 +241,39 @@ func buildContainer(in Input, svc compose.Service) (*ContainerPlan, error) {
 	// added so the reconciler can detect drift.
 	spec.Labels[LabelSpecHash] = SpecHash(spec)
 	return &ContainerPlan{Spec: spec, Service: svc.Name, WaitFor: waitFor}, nil
+}
+
+// applyProfile applies the CP-requested confinement profile of the
+// service (guide §12.5). Everything else keeps the default hardening;
+// the user namespace stays the main boundary in every profile.
+func applyProfile(spec *podman.ContainerSpec, svc compose.Service, in Input) {
+	prof := in.Profiles[svc.Name]
+	if prof.AllowSetuid || prof.Nested {
+		spec.NoNewPrivileges = false
+	}
+	if !prof.Nested {
+		return
+	}
+	spec.CapAdd = unionCaps(append(append([]string{}, svc.CapAdd...), "SYS_ADMIN"))
+	spec.Devices = append([]string{}, NestedDevices...)
+	spec.Security = &podman.SecurityOpts{
+		LabelDisable:       true,
+		SeccompProfilePath: in.Nested.SeccompProfile,
+		AppArmorProfile:    in.Nested.AppArmorProfile,
+		Unmask:             []string{"/proc/*"},
+	}
+	if svc.PidsLimit <= 0 && in.Nested.PidsLimit > 0 {
+		spec.Limits.PidsLimit = in.Nested.PidsLimit
+	}
+	if in.IDMap.Size > UserNSBlock {
+		env := make(map[string]string, len(spec.Env)+2)
+		for k, v := range spec.Env {
+			env[k] = v
+		}
+		env[EnvNestedSubIDStart] = strconv.Itoa(UserNSBlock)
+		env[EnvNestedSubIDCount] = strconv.Itoa(in.IDMap.Size - UserNSBlock)
+		spec.Env = env
+	}
 }
 
 // effectiveLimits applies defaults -> compose -> CP overrides.

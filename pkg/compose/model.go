@@ -44,6 +44,7 @@ type Service struct {
 	CPUs            float64               `json:"cpus,omitempty"`
 	CPUShares       int64                 `json:"cpu_shares,omitempty"`
 	PidsLimit       int64                 `json:"pids_limit,omitempty"`
+	ShmSize         int64                 `json:"shm_size,omitempty"` // bytes; 0 = runtime default (64 MiB)
 	Labels          map[string]string     `json:"labels,omitempty"`
 	Secrets         []ServiceSecret       `json:"secrets,omitempty"`
 	StopGracePeriod time.Duration         `json:"stop_grace_period,omitempty"`

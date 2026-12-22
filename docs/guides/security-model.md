@@ -52,6 +52,23 @@ vulnerability, see `SECURITY.md`.
   and are reachable only from proxy-group peers; tenants cannot reach the
   host, the metadata service, private ranges or the overlay (README
   §13.5).
+- Relaxations are opt-in three times over (README §12.5): the operator's
+  local `features.allow_setuid` / `features.nested_containers` (default
+  off, and the ceiling), the CP's fleet `feature_flags`, and a per-service
+  overlay request signed by a pinned CP key. Compose text can never ask
+  for them.
+- `allow_setuid` only turns off `no-new-privileges`: a process can become
+  root inside the container, which in the deployment's user namespace is
+  an unprivileged host user with the default capabilities, seccomp and
+  LSM confinement.
+- The `nested` profile adds `SYS_ADMIN` inside the user namespace,
+  `/dev/fuse`, `/dev/net/tun`, `label=disable` and unmasked `/proc/*`, and
+  widens the deployment's id range to five blocks. The user namespace,
+  cgroup limits, firewall and network isolation are unchanged; nested
+  containers share the outer container's cgroup and network namespace.
+  What grows is the kernel attack surface reachable from that service
+  (user-namespace, mount and FUSE code): leave it off on hosts that run
+  untrusted tenants.
 
 ### Host firewall
 

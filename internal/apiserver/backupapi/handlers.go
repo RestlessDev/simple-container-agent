@@ -162,14 +162,18 @@ func (h *handlers) runBackupOp(bctx context.Context, op apitypes.Operation, id s
 		return
 	}
 	_ = h.d.Ops.Step(bctx, op.ID, "manifest", apitypes.OpSucceeded, "")
-	_ = h.d.Ops.Succeed(bctx, op.ID, map[string]any{
+	result := map[string]any{
 		"backup_id":  res.BackupID,
 		"target":     res.Target,
 		"bytes":      res.Bytes,
 		"volumes":    res.Volumes,
 		"duration_s": res.DurationS,
 		"restarted":  res.Restarted,
-	})
+	}
+	if len(res.HookWarnings) > 0 {
+		result["hook_warnings"] = res.HookWarnings
+	}
+	_ = h.d.Ops.Succeed(bctx, op.ID, result)
 	if h.d.State != nil {
 		_ = h.d.State.SetLastBackupAt(context.Background(), id, time.Now().UTC())
 	}

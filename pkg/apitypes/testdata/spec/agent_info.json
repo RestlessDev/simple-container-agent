@@ -13,7 +13,7 @@
   },
   "tunnel": { "mode": "wireguard", "ip": "10.77.0.7" },
   "capabilities": {
-    "compose": true, "wireguard": true, "disk_quota": true, "backup": true, "cgroup_v2": true, "exec": false
+    "compose": true, "wireguard": true, "disk_quota": true, "backup": true, "cgroup_v2": true, "exec": false, "allow_setuid": false, "nested_containers": false
   },
   "features": ["compose", "wireguard", "quota", "backup", "proxy-groups"],
   "host": {

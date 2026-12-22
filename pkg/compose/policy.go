@@ -4,12 +4,11 @@ package compose
 
 import (
 	"fmt"
+	"path"
 	"regexp"
 	"sort"
 	"strings"
 
-	"github.com/RestlessDev/simple-container-agent/internal/apierr"
-	"github.com/RestlessDev/simple-container-agent/internal/config"
 	"github.com/RestlessDev/simple-container-agent/pkg/apitypes"
 )
 
@@ -48,7 +47,7 @@ var safeSecurityOpts = map[string]bool{
 // Check applies the compose policy to a parsed project. It is a pure
 // function: the same project and policy always produce the same
 // violations, sorted by (Service, Rule, Path). nil when OK.
-func Check(p *Project, pol config.Policy) []Violation {
+func Check(p *Project, pol Policy) []Violation {
 	var vs []Violation
 	if len(p.Services) > pol.MaxServices {
 		vs = append(vs, Violation{
@@ -135,12 +134,12 @@ func Check(p *Project, pol config.Policy) []Violation {
 	return vs
 }
 
-func checkService(s Service, pol config.Policy) []Violation {
+func checkService(s Service, pol Policy) []Violation {
 	var vs []Violation
 	svc := s.Name
 	path := func(k string) string { return "services." + svc + "." + k }
 
-	if s.Privileged {
+	if s.Privileged && !pol.AllowPrivileged {
 		vs = append(vs, Violation{
 			Rule: apitypes.RulePrivileged, Service: svc, Path: path("privileged"),
 			Message: "privileged containers are not allowed",
@@ -266,7 +265,7 @@ func checkService(s Service, pol config.Policy) []Violation {
 		})
 	}
 	for i, v := range s.Volumes {
-		if v.Type == "bind" || isPathSource(v.Source) {
+		if (v.Type == "bind" || isPathSource(v.Source)) && !bindAllowed(v.Source, pol) {
 			vs = append(vs, Violation{
 				Rule: apitypes.RuleBindMount, Service: svc,
 				Path:    fmt.Sprintf("services.%s.volumes[%d]", svc, i),
@@ -292,6 +291,24 @@ func checkService(s Service, pol config.Policy) []Violation {
 			Message: fmt.Sprintf("environment too large: %d bytes (max %d)", total, pol.MaxEnvBytes),
 		})
 	}
+	if s.ShmSize > 0 {
+		mem := s.MemLimit
+		if mem <= 0 {
+			mem = pol.DefaultMemoryBytes
+		}
+		switch {
+		case s.ShmSize > pol.MaxShmBytes:
+			vs = append(vs, Violation{
+				Rule: apitypes.RuleShmTooLarge, Service: svc, Path: path("shm_size"),
+				Message: fmt.Sprintf("shm_size %d exceeds the limit %d", s.ShmSize, pol.MaxShmBytes),
+			})
+		case mem > 0 && s.ShmSize > mem:
+			vs = append(vs, Violation{
+				Rule: apitypes.RuleShmExceedsMemory, Service: svc, Path: path("shm_size"),
+				Message: fmt.Sprintf("shm_size %d exceeds the service memory limit %d (shared memory counts against it)", s.ShmSize, mem),
+			})
+		}
+	}
 	if s.Restart != "" && !restartRe.MatchString(s.Restart) {
 		vs = append(vs, Violation{
 			Rule: apitypes.RuleRestartInvalid, Service: svc, Path: path("restart"),
@@ -305,6 +322,34 @@ func checkService(s Service, pol config.Policy) []Violation {
 		})
 	}
 	return vs
+}
+
+// bindAllowed reports whether a bind-mount source passes the policy's
+// allowlist. Absolute sources must lie under an absolute entry of
+// BindMountPaths; relative sources ("./data") are allowed only when
+// BindMountPaths contains "." and the path stays inside the project
+// directory. "~" sources and the container sockets are never allowed.
+func bindAllowed(src string, pol Policy) bool {
+	if pol.BindMounts != BindMountsAllowList || src == "" || strings.HasPrefix(src, "~") {
+		return false
+	}
+	clean := path.Clean(strings.ReplaceAll(src, `\`, "/"))
+	if !strings.HasPrefix(clean, "/") {
+		if clean == ".." || strings.HasPrefix(clean, "../") {
+			return false
+		}
+		return contains(pol.BindMountPaths, ".")
+	}
+	for _, p := range pol.BindMountPaths {
+		if !strings.HasPrefix(p, "/") {
+			continue
+		}
+		p = path.Clean(p)
+		if clean == p || p == "/" || strings.HasPrefix(clean, p+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 // isPathSource reports whether a volume source is a path (bind mount)
@@ -334,18 +379,6 @@ func containsInt(list []int, n int) bool {
 		}
 	}
 	return false
-}
-
-// ToAPIError converts violations into the API error shape: code
-// policy_violation with details.violations (spec §12.4).
-func ToAPIError(vs []Violation) error {
-	api := make([]apitypes.Violation, len(vs))
-	for i, v := range vs {
-		api[i] = apitypes.Violation{Rule: v.Rule, Service: v.Service, Path: v.Path, Message: v.Message}
-	}
-	return apierr.NewCode(apierr.PolicyViolation,
-		fmt.Sprintf("The compose file violates %d policy rules", len(vs))).
-		WithDetails("violations", api)
 }
 
 // imageRefRe matches the name part of an image reference: lowercase

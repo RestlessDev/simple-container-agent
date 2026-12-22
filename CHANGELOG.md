@@ -4,7 +4,39 @@ All notable changes to the simple-container-agent are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## Unreleased (v0.2)
+
+### Added
+- `pkg/compose`: the compose parser and policy as a public package
+  (`Parse`, `Check`, `Policy`, `ParseError`) importing nothing internal;
+  `Policy` gains `BindMounts`/`BindMountPaths`, `AllowPrivileged` (for
+  runtimes outside the agent; the agent keeps them at deny),
+  `MaxShmBytes` and `DefaultMemoryBytes`.
+- Compose `shm_size`, capped by `limits.max_shm_bytes` (default 2 GiB,
+  `shm_too_large`) and the service memory limit (`shm_exceeds_memory`).
+- `services.<name>.allow_setuid` (no-new-privileges off) behind local
+  `features.allow_setuid` + fleet `feature_flags.allow_setuid`
+  (`setuid_not_allowed`).
+- `services.<name>.profile: "nested"` (Podman inside the container)
+  behind local `features.nested_containers` + fleet flag + host
+  preflight (`nested_not_allowed`): `SYS_ADMIN` inside the userns,
+  `/dev/fuse`, `/dev/net/tun`, `label=disable`, unmasked `/proc/*`,
+  `limits.nested_pids_limit`, and a multi-block userns range
+  (`nested.idmap_blocks`, default 5) with `SCA_NESTED_SUBID_START/COUNT`.
+  Capabilities `nested_containers` and `allow_setuid`; `scagent doctor`
+  check; installer loads `fuse` and `tun`.
+- Backup `consistency: hooks`: `services.<name>.backup_hooks`
+  (`pre`/`post` argv, `timeout_s`); `hook_warnings` in the result and the
+  `backup.completed` event.
+- `409 insufficient_capacity` with `resource: "idmap"`; `409 conflict`
+  `reason: "idmap_range"` when a nested profile cannot widen in place.
+
+### Fixed
+- `capabilities.disk_quota` reported `true` without project quotas.
+- `feature_flags.exec: false` in fleet config did not turn exec off.
+- Backup manifests carried the long version string as `agent_version`.
+
+## v0.1 (unreleased candidate)
 
 ### Added
 - Sprint 00001: the full agent — secure API server, compose engine, Podman

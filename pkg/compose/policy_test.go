@@ -3,22 +3,26 @@
 package compose
 
 import (
-	"encoding/json"
-	"errors"
 	"math/rand"
 	"reflect"
 	"strings"
 	"testing"
 
-	"github.com/RestlessDev/simple-container-agent/internal/apierr"
-	"github.com/RestlessDev/simple-container-agent/internal/config"
-	"github.com/RestlessDev/simple-container-agent/internal/testutil"
 	"github.com/RestlessDev/simple-container-agent/pkg/apitypes"
 )
 
 // testPolicy is the default policy used by the rule tests.
-func testPolicy() config.Policy {
-	return config.Default().Policy()
+// It mirrors the agent's default local config (internal/config).
+func testPolicy() Policy {
+	return Policy{
+		MaxServices:        32,
+		MaxPortsPerService: 128,
+		AllowedCaps: []string{"CHOWN", "DAC_OVERRIDE", "FOWNER", "FSETID", "KILL", "SETGID", "SETUID",
+			"SETPCAP", "NET_BIND_SERVICE", "SYS_CHROOT", "MKNOD", "AUDIT_WRITE", "SETFCAP"},
+		MaxEnvBytes:   64 * 1024,
+		ReservedPorts: []int{8443, 22, 51820},
+		MaxShmBytes:   2 << 30,
+	}
 }
 
 func rulesOf(vs []Violation) []string {
@@ -35,7 +39,7 @@ func TestPolicy_RulesReject(t *testing.T) {
 		yamlFile string
 		project  func() *Project // overrides yamlFile when set
 		want     []string
-		pol      config.Policy
+		pol      Policy
 	}{
 		{"privileged", "privileged.yaml", nil, []string{apitypes.RulePrivileged}, testPolicy()},
 		{"host_network", "host_network.yaml", nil, []string{apitypes.RuleHostNetwork}, testPolicy()},
@@ -54,19 +58,19 @@ func TestPolicy_RulesReject(t *testing.T) {
 			return &Project{Name: "pol", Services: []Service{{Name: "web", Command: []string{"serve"}}}}
 		}, []string{apitypes.RuleImageRequired}, testPolicy()},
 		{"image_ref_invalid", "image_ref_invalid.yaml", nil, []string{apitypes.RuleImageRefInvalid}, testPolicy()},
-		{"registry_not_allowed", "registry_not_allowed.yaml", nil, []string{apitypes.RuleRegistryNotAllowed}, func() config.Policy {
+		{"registry_not_allowed", "registry_not_allowed.yaml", nil, []string{apitypes.RuleRegistryNotAllowed}, func() Policy {
 			p := testPolicy()
 			p.AllowedRegistries = []string{"docker.io"}
 			return p
 		}()},
 		{"port_reserved", "port_reserved.yaml", nil, []string{apitypes.RulePortReserved}, testPolicy()},
 		{"port_privileged", "port_privileged.yaml", nil, []string{apitypes.RulePortPrivileged}, testPolicy()},
-		{"ports_limit", "ports_limit.yaml", nil, []string{apitypes.RulePortsLimit}, func() config.Policy {
+		{"ports_limit", "ports_limit.yaml", nil, []string{apitypes.RulePortsLimit}, func() Policy {
 			p := testPolicy()
 			p.MaxPortsPerService = 2
 			return p
 		}()},
-		{"services_limit", "services_limit.yaml", nil, []string{apitypes.RuleServicesLimit}, func() config.Policy {
+		{"services_limit", "services_limit.yaml", nil, []string{apitypes.RuleServicesLimit}, func() Policy {
 			p := testPolicy()
 			p.MaxServices = 2
 			return p
@@ -74,7 +78,7 @@ func TestPolicy_RulesReject(t *testing.T) {
 		{"network_external", "network_external.yaml", nil, []string{apitypes.RuleNetworkExternal}, testPolicy()},
 		{"volume_driver", "volume_driver.yaml", nil, []string{apitypes.RuleVolumeDriver}, testPolicy()},
 		{"name_invalid", "name_invalid.yaml", nil, []string{apitypes.RuleNameInvalid}, testPolicy()},
-		{"env_too_large", "env_too_large.yaml", nil, []string{apitypes.RuleEnvTooLarge}, func() config.Policy {
+		{"env_too_large", "env_too_large.yaml", nil, []string{apitypes.RuleEnvTooLarge}, func() Policy {
 			p := testPolicy()
 			p.MaxEnvBytes = 64
 			return p
@@ -102,7 +106,7 @@ func TestPolicy_AcceptsSafeVariants(t *testing.T) {
 	tests := []struct {
 		name string
 		yaml string
-		pol  config.Policy
+		pol  Policy
 	}{
 		{"privileged", "services:\n  web:\n    image: nginx\n    privileged: false\n", testPolicy()},
 		{"host_network", "services:\n  web:\n    image: nginx\n    network_mode: bridge\n", testPolicy()},
@@ -117,19 +121,19 @@ func TestPolicy_AcceptsSafeVariants(t *testing.T) {
 		{"extends_include_env_file", "services:\n  web:\n    image: nginx\n", testPolicy()},
 		{"image_required", "services:\n  web:\n    image: nginx\n", testPolicy()},
 		{"image_ref_invalid", "services:\n  web:\n    image: docker.io/library/nginx:1.27\n", testPolicy()},
-		{"registry_not_allowed", "services:\n  web:\n    image: docker.io/library/nginx\n", func() config.Policy {
+		{"registry_not_allowed", "services:\n  web:\n    image: docker.io/library/nginx\n", func() Policy {
 			p := testPolicy()
 			p.AllowedRegistries = []string{"docker.io"}
 			return p
 		}()},
 		{"port_reserved", "services:\n  web:\n    image: nginx\n    ports:\n      - \"8080:80\"\n", testPolicy()},
 		{"port_privileged", "services:\n  web:\n    image: nginx\n    ports:\n      - \"8080:80\"\n", testPolicy()},
-		{"ports_limit", "services:\n  web:\n    image: nginx\n    ports:\n      - \"8080:80\"\n", func() config.Policy {
+		{"ports_limit", "services:\n  web:\n    image: nginx\n    ports:\n      - \"8080:80\"\n", func() Policy {
 			p := testPolicy()
 			p.MaxPortsPerService = 2
 			return p
 		}()},
-		{"services_limit", "services:\n  web:\n    image: nginx\n", func() config.Policy {
+		{"services_limit", "services:\n  web:\n    image: nginx\n", func() Policy {
 			p := testPolicy()
 			p.MaxServices = 2
 			return p
@@ -137,7 +141,7 @@ func TestPolicy_AcceptsSafeVariants(t *testing.T) {
 		{"network_external", "networks:\n  int:\n    internal: true\nservices:\n  web:\n    image: nginx\n    networks: [int]\n", testPolicy()},
 		{"volume_driver", "volumes:\n  data:\n    driver: local\nservices:\n  web:\n    image: nginx\n    volumes:\n      - data:/x\n", testPolicy()},
 		{"name_invalid", "services:\n  web:\n    image: nginx\n", testPolicy()},
-		{"env_too_large", "services:\n  web:\n    image: nginx\n    environment:\n      A: small\n", func() config.Policy {
+		{"env_too_large", "services:\n  web:\n    image: nginx\n    environment:\n      A: small\n", func() Policy {
 			p := testPolicy()
 			p.MaxEnvBytes = 64
 			return p
@@ -227,27 +231,6 @@ func TestPolicy_MinimalComposePasses(t *testing.T) {
 	if vs := Check(p, testPolicy()); len(vs) != 0 {
 		t.Fatalf("Check: got %d violations %+v, want none", len(vs), vs)
 	}
-}
-
-func TestPolicy_ToAPIErrorShape(t *testing.T) {
-	p := mustParse(t, fixture(t, "policy/privileged.yaml"), nil, "pol")
-	vs := Check(p, testPolicy())
-	err := ToAPIError(vs)
-	var ae *apierr.Error
-	if !errors.As(err, &ae) {
-		t.Fatalf("ToAPIError: got %v, want *apierr.Error", err)
-	}
-	if ae.Code != apierr.PolicyViolation {
-		t.Fatalf("code: got %q, want %q", ae.Code, apierr.PolicyViolation)
-	}
-	if status, ok := apierr.StatusOf(ae.Code); !ok || status != 422 {
-		t.Fatalf("status: got %d, want 422", status)
-	}
-	got, err := json.MarshalIndent(ae, "", "  ")
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
-	testutil.Golden(t, "policy_violation", got)
 }
 
 // TestPolicy_PropertyNoPanic feeds random projects to Check; it must

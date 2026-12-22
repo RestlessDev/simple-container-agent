@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/RestlessDev/simple-container-agent/pkg/compose"
 )
 
 // ByteSize is a size in bytes. YAML accepts binary units ("512MiB",
@@ -159,7 +161,25 @@ type Config struct {
 	Reconcile ReconcileConfig `yaml:"reconcile"`
 	Metrics   MetricsConfig   `yaml:"metrics"`
 	Backup    BackupConfig    `yaml:"backup"`
+	Nested    NestedConfig    `yaml:"nested"`
 	LogLevel  string          `yaml:"-"` // SCA_LOG_LEVEL env only
+}
+
+// NestedConfig tunes the nested-containers profile (features.
+// nested_containers enables it).
+type NestedConfig struct {
+	// IDMapBlocks is how many 65,536-id userns blocks a deployment with a
+	// nested service gets: block 0 holds the container's own users, the
+	// rest are subordinate ids for the containers it starts.
+	IDMapBlocks int `yaml:"idmap_blocks"`
+	// SeccompProfile is a seccomp JSON file for nested services; empty
+	// uses Podman's default profile (which allows mount, unshare, setns
+	// and pivot_root to a process holding CAP_SYS_ADMIN).
+	SeccompProfile string `yaml:"seccomp_profile"`
+	// AppArmorProfile overrides Podman's default AppArmor profile for
+	// nested services (e.g. "unconfined" where the default blocks nested
+	// mounts); empty keeps the default.
+	AppArmorProfile string `yaml:"apparmor_profile"`
 }
 
 // CPConfig is the control-plane (registration/fleet) section. Insecure
@@ -200,6 +220,11 @@ type LimitsConfig struct {
 	MaxPortsPerDeployment    int              `yaml:"max_ports_per_deployment"`
 	MaxServicesPerDeployment int              `yaml:"max_services_per_deployment"`
 	MaxComposeBytes          ByteSize         `yaml:"max_compose_bytes"`
+	// MaxShmBytes caps a service's compose shm_size (0 rejects any).
+	MaxShmBytes ByteSize `yaml:"max_shm_bytes"`
+	// NestedPidsLimit is the pids limit of a service with the nested
+	// profile (nested workloads start many processes).
+	NestedPidsLimit int64 `yaml:"nested_pids_limit"`
 }
 
 // OvercommitConfig is the overcommit multipliers section.
@@ -225,9 +250,18 @@ type LogsConfig struct {
 
 // FeaturesConfig is the features section.
 type FeaturesConfig struct {
-	Exec              bool     `yaml:"exec"`
-	IPv6              bool     `yaml:"ipv6"`
-	PersistSecrets    bool     `yaml:"persist_secrets"`
+	Exec           bool `yaml:"exec"`
+	IPv6           bool `yaml:"ipv6"`
+	PersistSecrets bool `yaml:"persist_secrets"`
+	// AllowSetuid lets the CP turn off no-new-privileges for a service
+	// (services.<name>.allow_setuid) when the fleet config also enables
+	// it: setuid binaries such as sudo then work inside the container.
+	AllowSetuid bool `yaml:"allow_setuid"`
+	// NestedContainers lets the CP give a service the "nested" profile
+	// (Podman inside the container) when the fleet config also enables
+	// it. Off by default: it widens the kernel surface reachable from
+	// opted-in deployments (see docs/guides/security-model.md).
+	NestedContainers  bool     `yaml:"nested_containers"`
 	RegistryAllowlist []string `yaml:"registry_allowlist"`
 	CapAddAllowlist   []string `yaml:"cap_add_allowlist"`
 }
@@ -239,17 +273,9 @@ var defaultCapAddAllowlist = []string{
 	"SETPCAP", "NET_BIND_SERVICE", "SYS_CHROOT", "MKNOD", "AUDIT_WRITE", "SETFCAP",
 }
 
-// Policy is the compose policy configuration (task 17): the limits the
-// policy engine enforces. Derived from Config by Config.Policy.
-type Policy struct {
-	MaxServices          int
-	MaxPortsPerService   int
-	AllowedCaps          []string
-	AllowPrivilegedPorts bool
-	AllowedRegistries    []string
-	MaxEnvBytes          int
-	ReservedPorts        []int
-}
+// Policy is the compose policy (pkg/compose): the limits the policy
+// engine enforces. Derived from Config by Config.Policy.
+type Policy = compose.Policy
 
 // Policy derives the compose policy from the configuration. AllowedCaps
 // falls back to the default hardening list when the allowlist is empty;
@@ -269,6 +295,8 @@ func (c Config) Policy() Policy {
 		AllowedRegistries:    c.Features.RegistryAllowlist,
 		MaxEnvBytes:          int(64 * KiB),
 		ReservedPorts:        []int{c.Agent.APIPort, 22, 51820},
+		MaxShmBytes:          int64(c.Limits.MaxShmBytes),
+		DefaultMemoryBytes:   int64(c.Defaults.ServiceMemory),
 	}
 }
 

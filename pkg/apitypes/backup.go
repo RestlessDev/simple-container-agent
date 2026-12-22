@@ -50,6 +50,9 @@ type BackupResult struct {
 	Volumes   []string `json:"volumes"`
 	DurationS int      `json:"duration_s"`
 	Restarted bool     `json:"restarted"`
+	// HookWarnings lists post backup hooks that failed (consistency
+	// hooks); the backup itself completed (guide §16.3).
+	HookWarnings []string `json:"hook_warnings,omitempty"`
 }
 
 // BackupInfo is one discovery item of the backup list endpoints (guide

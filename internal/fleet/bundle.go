@@ -127,6 +127,23 @@ func (m *Manager) MinAgentVersion(ctx context.Context) string {
 	return b.MinAgentVersion
 }
 
+// FeatureFlags returns the applied bundle's feature_flags (nil when no
+// bundle is applied). Callers combine them with the local settings: a
+// flag counts only where the operator allowed it locally.
+func (m *Manager) FeatureFlags(ctx context.Context) map[string]bool {
+	raw, ok, err := m.Store.Bundle(ctx)
+	if err != nil || !ok {
+		return nil
+	}
+	var b struct {
+		FeatureFlags map[string]bool `json:"feature_flags"`
+	}
+	if json.Unmarshal(raw, &b) != nil {
+		return nil
+	}
+	return b.FeatureFlags
+}
+
 // assignedOverlay returns the overlay CIDR the agent was assigned at
 // registration (guide §17.4 rail 2).
 func (m *Manager) assignedOverlay(ctx context.Context) (netip.Prefix, error) {

@@ -33,6 +33,8 @@ func Default() Config {
 			MaxPortsPerDeployment:    128,
 			MaxServicesPerDeployment: 32,
 			MaxComposeBytes:          256 * KiB,
+			MaxShmBytes:              2 * GiB,
+			NestedPidsLimit:          4096,
 		},
 		Defaults: DefaultsConfig{
 			ServiceMemory:    512 * MiB,
@@ -49,6 +51,7 @@ func Default() Config {
 			IPv6:           false,
 			PersistSecrets: true,
 		},
+		Nested: NestedConfig{IDMapBlocks: 5},
 		Disk: DiskConfig{
 			LowFreePercent:      10,
 			CriticalFreePercent: 3,

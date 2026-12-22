@@ -348,8 +348,9 @@ func registerBackup(s *apiserver.Server, d registerDeps, b backupConfig) backupW
 		DataKeyRand:        cryptoRand(),
 		Spec:               d.eng.BackupSpec,
 		Secret:             d.eng.BackupSecrets,
+		Hooks:              d.eng,
 		AgentID:            agentIDOf(d),
-		AgentVersion:       version.String(),
+		AgentVersion:       version.Short(),
 		Logger:             d.log,
 		ResolveCredentials: targets.Credentials,
 		// The backup upload path refuses plain-HTTP S3 endpoints unless
@@ -402,6 +403,9 @@ func backupEventPublisher(d registerDeps) func(ctx context.Context, depID string
 			data["volumes"] = res.Volumes
 			data["duration_s"] = res.DurationS
 			data["restarted"] = res.Restarted
+			if len(res.HookWarnings) > 0 {
+				data["hook_warnings"] = res.HookWarnings
+			}
 		}
 		raw, err := json.Marshal(data)
 		if err != nil {

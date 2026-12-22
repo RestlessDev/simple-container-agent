@@ -61,7 +61,7 @@ func (e *Engine) stepValidate(ctx context.Context, r *run) error {
 	if err != nil {
 		return e.interpolationError(err, r.req.Compose)
 	}
-	if vs := compose.Check(project, e.deps.Cfg.Policy()); len(vs) > 0 {
+	if vs := e.policyViolations(ctx, r.req, project); len(vs) > 0 {
 		return compose.ToAPIError(vs)
 	}
 	for i, h := range r.req.PostDeploy {
@@ -164,15 +164,15 @@ func (e *Engine) stepPersist(ctx context.Context, r *run) error {
 	}
 	if err := e.deps.Store.CreateDeployment(ctx, state.Deployment{
 		ID: r.depID, State: apitypes.StateCreating, Desired: desired,
-		SpecJSON: specJSON, SpecHash: r.specHash, IDMapIndex: -1,
+		SpecJSON: specJSON, SpecHash: r.specHash, IDMapIndex: -1, IDMapBlocks: e.idmapBlocksFor(r.req),
 		HostnamesJSON: mustJSON(spec.Hostnames),
 	}); err != nil {
-		return err
+		return errIDMap(err)
 	}
 	// The store allocates the idmap index; the plan steps translate the
 	// deployment's userns map into every container spec (A1).
 	if dep, err := e.deps.Store.GetDeployment(ctx, r.depID); err == nil {
-		r.idMap = IDMapForIndex(dep.IDMapIndex)
+		r.idMap = IDMapFor(dep)
 	}
 	allocs, err := e.deps.Ports.Allocate(ctx, r.depID, portRequests(r.project))
 	if err != nil {
@@ -432,29 +432,35 @@ func (e *Engine) persistServices(ctx context.Context, r *run) error {
 // memory limit; services without either keep their compose value
 // (translate applies the agent default).
 func (e *Engine) normalizeProject(r *run) error {
+	applyOverlayLimits(r.req, r.project)
+	return nil
+}
+
+// applyOverlayLimits applies the overlay's memory/cpu limits and the
+// stack memory budget to the project's services (see normalizeProject).
+func applyOverlayLimits(req apitypes.DeploymentRequest, p *compose.Project) {
 	n := 0
-	for _, svc := range r.project.Services {
-		if !overlayMemSet(r.req, svc.Name) {
+	for _, svc := range p.Services {
+		if !overlayMemSet(req, svc.Name) {
 			n++
 		}
 	}
-	budgetSet := r.req.Resources != nil && r.req.Resources.MemoryBytes != nil
+	budgetSet := req.Resources != nil && req.Resources.MemoryBytes != nil
 	var budget int64
 	if budgetSet {
-		budget = *r.req.Resources.MemoryBytes
+		budget = *req.Resources.MemoryBytes
 	}
-	for i := range r.project.Services {
-		svc := &r.project.Services[i]
-		if mem, ok := overlayMem(r.req, svc.Name); ok {
+	for i := range p.Services {
+		svc := &p.Services[i]
+		if mem, ok := overlayMem(req, svc.Name); ok {
 			svc.MemLimit = mem
 		} else if budgetSet && budget > 0 {
 			svc.MemLimit = budget / int64(n)
 		}
-		if cpu, ok := overlayCPU(r.req, svc.Name); ok {
+		if cpu, ok := overlayCPU(req, svc.Name); ok {
 			svc.CPUs = float64(cpu) / 1000
 		}
 	}
-	return nil
 }
 
 // demandPlan builds the plan used for the admission arithmetic: the
@@ -480,6 +486,8 @@ func (e *Engine) demandPlan(r *run) (*translate.Plan, error) {
 		ResolvedImages: images,
 		Defaults:       e.deps.Cfg.Defaults,
 		Log:            e.deps.Cfg.Logs,
+		Profiles:       profilesFor(r.req),
+		Nested:         e.nestedSettings(),
 	})
 }
 
@@ -500,6 +508,8 @@ func (e *Engine) realPlan(r *run) (*translate.Plan, error) {
 		Defaults:       e.deps.Cfg.Defaults,
 		Log:            e.deps.Cfg.Logs,
 		IDMap:          idMap,
+		Profiles:       profilesFor(r.req),
+		Nested:         e.nestedSettings(),
 	})
 }
 

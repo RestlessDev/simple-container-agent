@@ -962,7 +962,8 @@ components:
                     $ref: "#/components/schemas/Resources"
                 services:
                     type: object
-                    additionalProperties: {type: object}
+                    additionalProperties:
+                        $ref: "#/components/schemas/ServiceOverlay"
                 volumes:
                     type: object
                     additionalProperties: {type: object}
@@ -984,6 +985,22 @@ components:
                 overrides:
                     $ref: "#/components/schemas/RestoreOverrides"
             required: [deployment_id]
+        ServiceOverlay:
+            type: object
+            description: Per-service overlay (guide §11.1, §12.5, §16.3).
+            properties:
+                resources: {type: object}
+                ports: {type: array, items: {type: object}}
+                profile: {type: string, enum: ["", nested]}
+                allow_setuid: {type: boolean}
+                backup_hooks:
+                    $ref: "#/components/schemas/BackupHooks"
+        BackupHooks:
+            type: object
+            properties:
+                pre: {type: array, items: {type: string}}
+                post: {type: array, items: {type: string}}
+                timeout_s: {type: integer, minimum: 1, maximum: 3600}
         DeploymentRequestResult:
             oneOf:
                 - $ref: "#/components/schemas/DryRunResult"

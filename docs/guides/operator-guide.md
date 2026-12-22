@@ -31,6 +31,13 @@ Running containers belong to Podman: restarting or upgrading the agent never res
 |---|---|---|
 | `firewall.admin_ssh_cidrs` | `[]` | CIDRs allowed to SSH once the firewall is applied. Empty closes SSH. The installer sets it from `SCA_ADMIN_SSH_CIDRS`. |
 | `features.exec` | `false` | Whether `POST /deployments/{id}/exec` may be enabled at all (the CP must also set the `exec` fleet flag). |
+| `features.allow_setuid` | `false` | Whether the CP may turn off `no-new-privileges` for a service (`sudo` in workspaces); the CP must also set the `allow_setuid` fleet flag. |
+| `features.nested_containers` | `false` | Whether the CP may give a service the `nested` profile (Podman inside the container); the CP must also set the `nested_containers` fleet flag. Check `scagent doctor`. Leave off for untrusted tenants. |
+| `nested.idmap_blocks` | `5` | User-namespace blocks (65,536 ids each) for a deployment with a nested service. |
+| `nested.seccomp_profile` | `""` | Seccomp JSON for nested services; empty uses Podman's default. |
+| `nested.apparmor_profile` | `""` | AppArmor profile for nested services (for example `unconfined` where `kernel.apparmor_restrict_unprivileged_userns=1` blocks nested user namespaces); empty keeps Podman's default. |
+| `limits.max_shm_bytes` | `2GiB` | Largest compose `shm_size` accepted. |
+| `limits.nested_pids_limit` | `4096` | PID limit of nested services without their own `pids_limit`. |
 | `features.registry_allowlist` | `[]` | Registry hosts tenants may pull from (empty = any). |
 | `limits.max_deployments` | `50` | Deployment count limit. |
 | `limits.overcommit.{cpu,memory,disk}` | `4.0 / 1.0 / 1.0` | Overcommit factors. |

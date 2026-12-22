@@ -24,7 +24,40 @@ type Input struct {
 	CgroupParent   string // e.g. "scagent.slice"
 	Defaults       config.DefaultsConfig
 	Log            config.LogsConfig
+	// Profiles are the CP-requested per-service confinement changes,
+	// already checked against the local and fleet gates by the engine.
+	Profiles map[string]ServiceProfile
+	// Nested configures the nested profile (used when a service has it).
+	Nested NestedSettings
 }
+
+// ServiceProfile is one service's confinement relaxations (guide §12.5).
+type ServiceProfile struct {
+	Nested      bool // profile "nested": run containers inside
+	AllowSetuid bool // no-new-privileges off (implied by Nested)
+}
+
+// NestedSettings are the host-side settings of the nested profile.
+type NestedSettings struct {
+	SeccompProfile  string // "" = Podman default
+	AppArmorProfile string // "" = Podman default
+	PidsLimit       int64  // used when compose sets no pids_limit
+}
+
+// NestedDevices are the host devices a nested service gets: FUSE for
+// fuse-overlayfs and TUN for rootless networking (pasta/slirp4netns).
+var NestedDevices = []string{"/dev/fuse", "/dev/net/tun"}
+
+// NestedSubIDEnv are the variables telling a nested service which
+// container ids it may use as subordinate ids (for /etc/subuid).
+const (
+	EnvNestedSubIDStart = "SCA_NESTED_SUBID_START"
+	EnvNestedSubIDCount = "SCA_NESTED_SUBID_COUNT"
+)
+
+// UserNSBlock is the size of one userns block; a nested deployment's
+// first block holds the container's own users.
+const UserNSBlock = 65536
 
 // PortKey identifies one published container port of one service.
 type PortKey struct {

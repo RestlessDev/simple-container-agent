@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/RestlessDev/simple-container-agent/internal/config"
 	"github.com/RestlessDev/simple-container-agent/internal/state"
 	"github.com/RestlessDev/simple-container-agent/internal/sys"
 )
@@ -32,6 +33,7 @@ func (a *App) Doctor(ctx context.Context) []Check {
 	out = append(out, a.checkWireGuard(ctx))
 	out = append(out, a.checkQuota(ctx))
 	out = append(out, a.checkDisk(ctx))
+	out = append(out, checkNested(a.deps.Cfg, ""))
 	return out
 }
 
@@ -119,4 +121,21 @@ func (a *App) checkDisk(ctx context.Context) Check {
 		return Check{Name: "disk", OK: false, Detail: err.Error()}
 	}
 	return Check{Name: "disk", OK: true, Detail: fmt.Sprintf("%.1f%% free", pct)}
+}
+
+// checkNested reports whether the host can run nested-profile services
+// (features.nested_containers). It checks devices, user namespaces and
+// the seccomp profile; the e2e suite runs a real nested podman.
+func checkNested(cfg config.Config, root string) Check {
+	if !cfg.Features.NestedContainers {
+		return Check{Name: "nested_containers", OK: true, Detail: "disabled (features.nested_containers)"}
+	}
+	if ok, why := nestedPreflight(cfg, root); !ok {
+		return Check{Name: "nested_containers", OK: false, Detail: why}
+	}
+	detail := "preflight passed"
+	if note := nestedAppArmorNote(cfg, root); note != "" {
+		detail += "; " + note
+	}
+	return Check{Name: "nested_containers", OK: true, Detail: detail}
 }

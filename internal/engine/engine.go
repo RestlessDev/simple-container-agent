@@ -51,6 +51,9 @@ type Deps struct {
 	Cfg      config.Config
 	Quota    quota.Manager
 	Firewall FirewallSync
+	// Features gates the overlay requests that relax confinement
+	// (nested profile, allow_setuid); nil = all off.
+	Features FeatureGate
 	Log      *slog.Logger
 }
 

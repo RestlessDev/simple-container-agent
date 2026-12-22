@@ -196,5 +196,29 @@ func buildSpecGenerator(s podman.ContainerSpec) map[string]any {
 	if len(s.Sysctls) > 0 {
 		g["sysctl"] = s.Sysctls
 	}
+	if s.ShmSizeBytes > 0 {
+		g["shm_size"] = s.ShmSizeBytes
+	}
+	if len(s.Devices) > 0 {
+		devs := make([]any, 0, len(s.Devices))
+		for _, d := range s.Devices {
+			devs = append(devs, map[string]any{"path": d})
+		}
+		g["devices"] = devs
+	}
+	if sec := s.Security; sec != nil {
+		if sec.LabelDisable {
+			g["selinux_opts"] = []string{"disable"}
+		}
+		if sec.SeccompProfilePath != "" {
+			g["seccomp_profile_path"] = sec.SeccompProfilePath
+		}
+		if sec.AppArmorProfile != "" {
+			g["apparmor_profile"] = sec.AppArmorProfile
+		}
+		if len(sec.Unmask) > 0 {
+			g["unmask"] = sec.Unmask
+		}
+	}
 	return g
 }

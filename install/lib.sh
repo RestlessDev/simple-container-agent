@@ -483,7 +483,7 @@ sca_provision_subid() {
 # --- kernel/sysctl -----------------------------------------------------
 
 # sca_configure_kernel writes the sysctl and modules-load fragments and
-# loads the wireguard module.
+# loads the wireguard, fuse and tun modules.
 sca_configure_kernel() {
 	mkdir -p "${sca_root:-}/etc/sysctl.d" "${sca_root:-}/etc/modules-load.d"
 	sca_render "${sca_root:-}/etc/sysctl.d/99-scagent.conf" "$sca_etc_dir/sysctl-scagent.conf"
@@ -491,6 +491,9 @@ sca_configure_kernel() {
 	if ! grep -q '^wireguard' /proc/modules 2>/dev/null; then
 		modprobe wireguard 2>/dev/null || sca_warn "could not load wireguard module (kernel may have it built in)"
 	fi
+	for m in fuse tun; do
+		modprobe "$m" 2>/dev/null || true
+	done
 	sysctl -p /etc/sysctl.d/99-scagent.conf >/dev/null 2>&1 || true
 }
 
