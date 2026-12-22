@@ -57,7 +57,9 @@ In order, each step is a function in `install/lib.sh`:
    the `containers` subordinate UID/GID range for user namespaces; enables
    `podman.socket`.
 5. **Kernel/sysctl** — `net.ipv4.ip_forward=1`, loads and persists the
-   `wireguard` module, writes `/etc/sysctl.d/99-scagent.conf`.
+   `wireguard`, `fuse` and `tun` modules (the last two back the nested
+   profile, guide §12.5; harmless when it is off), writes
+   `/etc/sysctl.d/99-scagent.conf`.
 6. **Binary** — downloads `scagent_linux_<arch>.tar.gz` and `SHA256SUMS`
    from the release location (`--release-base`, else the GitHub release for
    `--version` or the latest), verifies the sha256, installs to
@@ -66,7 +68,10 @@ In order, each step is a function in `install/lib.sh`:
 7. **Users/dirs** — `/etc/scagent` (0750), `/var/lib/scagent` (0700),
    `/var/log/scagent`. The agent runs as root by design (rootful Podman).
 8. **Config** — renders `/etc/scagent/config.yaml` from a template, only if
-   absent (never overwrites operator edits).
+   absent (never overwrites operator edits). The template lists the gated
+   features (`exec`, `allow_setuid`, `nested_containers`), all `false`;
+   agents installed before v0.2 lack those lines, so add a `features:`
+   block by hand to allow them.
 9. **Units** — installs `scagent.service`, `scagent-firewall.service`
    (re-applies the agent's nftables table at boot before containers start)
    and `scagent-update.service` (upgrade rollback watchdog); with

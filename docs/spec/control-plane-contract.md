@@ -23,6 +23,7 @@ What a control plane (CP) must implement so agents can register, stay in sync an
 - **The core:** WireGuard hub on a stable endpoint, one peer file per agent (§4.3); remove it on decommission.
 - **Setup codes and provisioning:** issue codes, render cloud-init, bind tokens to VM records (README *Deploying agents to new VMs*).
 - **Fleet config:** increasing generations, signed over the canonical JSON you send (§17.1); push with `PUT /v1/agent/config`, serve for pull, watch `applied_generation`.
+- **Feature gates:** enable `feature_flags` (`exec`, `allow_setuid`, `nested_containers`) only on agents whose `capabilities` show the operator allowed them; request `allow_setuid` / `profile: "nested"` per service in the overlay, never in compose (§12.5).
 - **Desired state:** deployment specs, tenant secrets (sealed per agent, §8), routing table `hostname → (tunnel_ip, host_port)` (§13), custom-domain ownership checks, public L4 port allocations.
 - **Reconciliation:** idempotency keys, operation tracking, event cursors, periodic re-listing (§19).
 - **Backups:** targets and recipients, unwrapping data keys and re-sealing them for restores (§16).

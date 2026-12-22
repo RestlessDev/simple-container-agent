@@ -25,9 +25,15 @@ The complete reference is the repository [README](../../README.md): *Deploying a
 
 `POST /v1/deployments` with `deployment_id`, `compose` (YAML as a string) and the overlay fields (`resources`, `services`, `volumes`, `hostnames`, `network`, `post_deploy`, `backup`, `labels`, `env`, `env_secret`, `registry_auth`) — §11.1. Validate first with `POST /v1/compose/validate` or `?dry_run=true`. Store the returned `ports` (`host_ip:host_port` per `(service, container_port, protocol)`) in your routing table (§13). Lifecycle: `start`, `stop`, `restart`, `redeploy`, `PUT`, `PATCH`, `PUT …/hostnames`, `DELETE` (§11.4–§11.5).
 
+To lint compose files without an agent (CI, a package linter, a runtime that has no agent), import the Go package `pkg/compose` (`compose.Parse`, `compose.Check`): it is the agent's own parser and policy, with the same rule ids (§12).
+
+### Relaxed confinement (sudo, Podman inside a container)
+
+`services.<name>.allow_setuid: true` (sudo works) and `services.<name>.profile: "nested"` (rootless Podman inside the container) are overlay-only and need three gates: the operator's local `features.allow_setuid` / `features.nested_containers`, your fleet config's `feature_flags` of the same names, and the request (§12.5). Before placing such a stack, check `capabilities.allow_setuid` / `capabilities.nested_containers` in `GET /v1/agent/info` and that the agent is v0.2 or later; push the flag in fleet config. A closed gate is `422 policy_violation` (`setuid_not_allowed` / `nested_not_allowed`) whose message names the gate; a dry run shows it too. Images that run Podman inside should write `SCA_NESTED_SUBID_START:SCA_NESTED_SUBID_COUNT` into `/etc/subuid` and `/etc/subgid` for their user at start. Set the profile at create time where you can: adding it later can fail with `409 conflict` (`reason: "idmap_range"`), fixed by backup and restore.
+
 ## Backups and migration
 
-Targets (`PUT /v1/agent/backup-targets` or fleet config), backups (`POST /v1/deployments/{id}/backups`), discovery (`GET /v1/backups?target=&prefix=`), restore as a create with `restore_from` and a re-sealed data key, verify, delete — §16, including the migration recipe in §16.7.
+Targets (`PUT /v1/agent/backup-targets` or fleet config), backups (`POST /v1/deployments/{id}/backups`), discovery (`GET /v1/backups?target=&prefix=`), restore as a create with `restore_from` and a re-sealed data key, verify, delete — §16, including the migration recipe in §16.7. For databases that must stay up, use `consistency: "hooks"` with `services.<name>.backup_hooks` (`pre`: dump into a volume, `post`: clean up) instead of `stop`; failed `post` hooks appear as `hook_warnings` (§16.3).
 
 ## Monitoring
 
