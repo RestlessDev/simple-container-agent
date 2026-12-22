@@ -49,6 +49,11 @@ const (
 	EventBackupFailed           = "backup.failed"
 	EventConfigApplied          = "config.applied"
 	EventAgentUpgraded          = "agent.upgraded"
+	// The host's planned restart (guide §18.6).
+	EventHostRestartNeeded    = "host.restart_needed"
+	EventHostRestartScheduled = "host.restart_scheduled"
+	EventHostRestarting       = "host.restarting"
+	EventHostRestarted        = "host.restarted"
 	// EventOverflow is emitted when a follow stream was dropped for being
 	// too slow; EventEventsDropped when the ring replaced old events.
 	EventOverflow      = "overflow"

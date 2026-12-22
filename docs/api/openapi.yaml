@@ -149,6 +149,37 @@ paths:
                                 $ref: "#/components/schemas/RotateKeyResponse"
                 default:
                     $ref: "#/components/responses/Error"
+    /v1/agent/host-restart:
+        get:
+            operationId: get/v1/agent/host-restart
+            summary: Report the host's pending restart
+            responses:
+                "200":
+                    description: Host restart state
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/HostRestart"
+                default:
+                    $ref: "#/components/responses/Error"
+        put:
+            operationId: put/v1/agent/host-restart
+            summary: Move the planned host restart
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: "#/components/schemas/HostRestartRequest"
+            responses:
+                "200":
+                    description: The restart as now planned
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/HostRestart"
+                default:
+                    $ref: "#/components/responses/Error"
     /v1/agent/upgrade:
         post:
             operationId: post/v1/agent/upgrade
@@ -863,6 +894,7 @@ components:
                     type: object
                     additionalProperties:
                         $ref: "#/components/schemas/ServiceStatus"
+                services_down: {type: array, items: {type: string}}
                 ports:
                     type: array
                     items:
@@ -911,6 +943,7 @@ components:
                 services:
                     type: object
                     additionalProperties: {type: string}
+                services_down: {type: array, items: {type: string}}
                 ports:
                     type: array
                     items:
@@ -1320,6 +1353,33 @@ components:
                     $ref: "#/components/schemas/PublicKeys"
                 effective_at: {type: string, format: date-time}
             required: [tls_spki, public_keys, effective_at]
+        HostRestart:
+            type: object
+            description: The host's pending restart (guide §18.6)
+            properties:
+                state: {type: string, enum: [not_needed, needed, scheduled, restarting]}
+                reasons: {type: array, items: {type: string}}
+                needed_since: {type: [string, "null"], format: date-time}
+                scheduled_at: {type: [string, "null"], format: date-time}
+                latest_at: {type: [string, "null"], format: date-time}
+                scheduled_by: {type: string, enum: [agent, control_plane]}
+            required: [state, reasons, needed_since, scheduled_at, latest_at]
+        HostRestartRequest:
+            type: object
+            properties:
+                scheduled_at: {type: string, format: date-time}
+            required: [scheduled_at]
+        HostRestartPolicy:
+            type: object
+            description: When agents restart their host for updates (guide §18.6)
+            properties:
+                enabled: {type: boolean}
+                window_start: {type: string, default: "03:00"}
+                window_minutes: {type: integer, minimum: 1, maximum: 1440, default: 60}
+                timezone: {type: string, default: UTC}
+                notice_hours: {type: integer, minimum: 0, maximum: 720, default: 24}
+                max_delay_hours: {type: integer, minimum: 0, maximum: 720, default: 168}
+            required: [enabled]
         UpgradeRequest:
             type: object
             properties:
@@ -1385,6 +1445,8 @@ components:
                 feature_flags:
                     type: object
                     additionalProperties: {type: boolean}
+                host_restarts:
+                    $ref: "#/components/schemas/HostRestartPolicy"
                 signed_by: {type: string}
                 signature: {type: string}
         CPKey:

@@ -14,6 +14,7 @@ func TestE2E_RotateKey(t *testing.T) {
 	requireVM(t)
 	registerAgent(t)
 	c := newClient(t, env.AgentURL())
+	waitAgentUp(t, c)
 
 	resp, err := c.RotateKey(context.Background())
 	if err != nil {

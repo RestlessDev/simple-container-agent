@@ -21,6 +21,7 @@ func toDeployment(d state.Deployment, services []state.Service, ports []state.Po
 		State:        d.State,
 		Revision:     d.Revision,
 		Services:     serviceStatuses(services),
+		ServicesDown: servicesDown(services),
 		Ports:        portMappings(ports, hostIP),
 		Hostnames:    hostnamesOf(d.HostnamesJSON),
 		Resources:    spec.Resources,
@@ -57,6 +58,7 @@ func toSummary(d state.Deployment, services []state.Service, ports []state.PortR
 		State:        d.State,
 		Revision:     d.Revision,
 		Services:     map[string]string{},
+		ServicesDown: servicesDown(services),
 		Ports:        portMappings(ports, hostIP),
 		Hostnames:    hostnamesOf(d.HostnamesJSON),
 		Labels:       labelsOf(d.LabelsJSON),
@@ -67,6 +69,17 @@ func toSummary(d state.Deployment, services []state.Service, ports []state.PortR
 	}
 	if len(out.Labels) == 0 {
 		out.Labels = nil
+	}
+	return out
+}
+
+// servicesDown names the services that should be running and are not.
+func servicesDown(services []state.Service) []string {
+	var out []string
+	for _, svc := range services {
+		if svc.Down {
+			out = append(out, svc.Name)
+		}
 	}
 	return out
 }

@@ -77,6 +77,25 @@ func TestExec_UnknownServiceIs404(t *testing.T) {
 	}
 }
 
+// A shutdown ends the exec early; that must not be reported as success.
+func TestExec_CutOffByShutdownFails(t *testing.T) {
+	env := newTestEngine(t)
+	createAndWait(t, env, depReq("app-1", true))
+	cid := containerIDFor(t, env, "app-1", "web")
+	env.fake.BlockExec(cid)
+	op, err := env.e.Exec(context.Background(), "app-1", apitypes.ExecRequest{Service: "web", Cmd: []string{"sleep", "60"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.e.cancel()
+	env.fake.ReleaseExec(cid)
+	env.e.wg.Wait()
+	got, err := env.e.deps.Ops.Get(context.Background(), op.ID)
+	if err != nil || got.State != apitypes.OpFailed || got.Error == nil || got.Error.Details["interrupted"] != true {
+		t.Fatalf("op = %+v (%v), want failed with details.interrupted", got, err)
+	}
+}
+
 func TestExec_OutputNeverLogged(t *testing.T) {
 	clk := sys.NewFakeClock(time.Date(2026, 9, 21, 0, 0, 0, 0, time.UTC))
 	st := testutil.TempStoreClock(t, clk)

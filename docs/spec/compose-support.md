@@ -30,7 +30,7 @@ including unsupported keys, without side effects.
 | `networks` | ✅ within stack | stack-scoped names, `aliases`, `internal`; `external`, `host`, `none` rejected | policy: `network_mode` check |
 | `depends_on` | ✅ | list and map (`condition:`) forms | `TestParse_DependsOnListAndMapForms` |
 | `healthcheck` | ✅ | | `TestParse_Full` |
-| `restart` | ✅ | `no`, `always`, `on-failure[:n]`, `unless-stopped` | `restartRe` in policy.go |
+| `restart` | ✅ | `no`, `always`, `on-failure[:n]`, `unless-stopped`. Governs exits only: after a host restart, whatever was running is started again | `restartRe` in policy.go |
 | `user`, `working_dir`, `hostname` | ✅ | `user` still runs inside the user namespace | `TestParse_Full` |
 | `init`, `read_only`, `tty`, `stdin_open`, `labels` | ✅ | | `TestParse_Full` |
 | `stop_grace_period`, `stop_signal` | ✅ | | `TestParse_DurationsAndByteSizes` |
@@ -62,8 +62,8 @@ including unsupported keys, without side effects.
 | sysctls/security_opts outside the safe sets | RuleSysctls / RuleSecurityOpt | |
 | `deploy.resources.reservations` and any other deploy subkey | invalid_compose | recorded per key by `unsupportedDeploy` |
 
-Overlay-only rules (the CP's request, not compose): `nested_not_allowed`
-and `setuid_not_allowed` when `services.<name>.profile: nested` or
+Overlay-only rules (the CP's request, not compose): `nested_not_allowed`,
+`builder_not_allowed` and `setuid_not_allowed` when `services.<name>.profile: nested` or
 `allow_setuid: true` is requested but a gate (local config, fleet
 config, host preflight) is closed (`internal/engine/profiles.go`).
 

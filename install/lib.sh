@@ -25,6 +25,7 @@ sca_parse_flags() {
 	sca_release_url=
 	sca_yes=0
 	sca_allow_old_podman=0
+	sca_auto_updates=1
 	sca_no_register=0
 	sca_dry_run=0
 	sca_allow_insecure_cp=0
@@ -56,6 +57,8 @@ sca_parse_flags() {
 			sca_release_url=$2; shift 2 ;;
 		--yes)
 			sca_yes=1; shift ;;
+		--no-auto-updates)
+			sca_auto_updates=0; shift ;;
 		--allow-old-podman)
 			sca_allow_old_podman=1; shift ;;
 		--no-register)
@@ -91,6 +94,7 @@ usage: install.sh [flags]
                             Releases (self-hosted mirror: URL must serve
                             scagent_linux_<arch>.tar.gz and SHA256SUMS)
   --yes                     accept destructive actions without prompting
+  --no-auto-updates         do not turn on automatic security updates
   --allow-old-podman        allow Podman < 4.9 (not recommended)
   --no-register             install but do not register
   --dry-run                 print actions and change nothing
@@ -117,6 +121,9 @@ sca_apply_env() {
 	[ -z "$sca_release_url" ] && sca_release_url=${SCA_RELEASE_BASE:-}
 	if [ "$sca_yes" -eq 0 ] && [ "${SCA_YES:-0}" = "1" ]; then
 		sca_yes=1
+	fi
+	if [ "${SCA_NO_AUTO_UPDATES:-0}" = "1" ]; then
+		sca_auto_updates=0
 	fi
 	# Never end on a failed test: under `set -e` a non-zero return from
 	# this function aborted the whole installer silently whenever
@@ -214,6 +221,19 @@ sca_install_packages() {
 	export DEBIAN_FRONTEND=noninteractive
 	sca_run apt-get update -q
 	sca_apt_install podman nftables wireguard-tools xfsprogs iproute2 curl ca-certificates uidmap
+}
+
+# sca_configure_updates turns on automatic security updates. The host is
+# never restarted by apt: the agent plans that with the control plane.
+sca_configure_updates() {
+	if [ "$sca_auto_updates" -eq 0 ]; then
+		sca_log "leaving automatic updates as they are (--no-auto-updates)"
+		return 0
+	fi
+	sca_apt_install unattended-upgrades
+	sca_run install -m 0644 "$sca_etc_dir/apt-scagent.conf" "${sca_root:-}/etc/apt/apt.conf.d/60scagent"
+	sca_run systemctl enable --now apt-daily.timer apt-daily-upgrade.timer unattended-upgrades.service ||
+		sca_warn "could not enable the automatic update timers; check them with: systemctl list-timers 'apt-daily*'"
 }
 
 # sca_apt_install runs apt-get non-interactively.
@@ -497,6 +517,15 @@ sca_configure_kernel() {
 	sysctl -p /etc/sysctl.d/99-scagent.conf >/dev/null 2>&1 || true
 }
 
+# sca_install_apparmor installs and loads the AppArmor profile of builder
+# services (features.image_builds). Hosts without AppArmor need none.
+sca_install_apparmor() {
+	[ -d "${sca_root:-}/etc/apparmor.d" ] && command -v apparmor_parser >/dev/null 2>&1 || return 0
+	sca_run install -m 0644 "$sca_etc_dir/apparmor-builder" "${sca_root:-}/etc/apparmor.d/scagent-builder"
+	sca_run apparmor_parser -r "${sca_root:-}/etc/apparmor.d/scagent-builder" ||
+		sca_warn "could not load the scagent-builder AppArmor profile; image builds will be refused"
+}
+
 # --- binary ------------------------------------------------------------
 
 # sca_install_binary installs the agent binary, downloading and verifying
@@ -691,6 +720,7 @@ sca_run_doctor() {
 sca_dry_run() {
 	sca_log "DRY RUN: no changes will be made"
 	sca_log "  packages: podman nftables wireguard-tools xfsprogs iproute2 curl ca-certificates uidmap"
+	[ "$sca_auto_updates" -eq 0 ] || sca_log "  automatic security updates: unattended-upgrades"
 	sca_log "  data device: ${sca_data_device:-auto}"
 	sca_log "  version: ${sca_version:-latest}"
 	sca_log "  download from: $(sca_asset_base)"

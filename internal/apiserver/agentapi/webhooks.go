@@ -61,7 +61,9 @@ func knownEventType(typ string) bool {
 		apitypes.EventServiceUnhealthy, apitypes.EventServiceCrashloop,
 		apitypes.EventQuotaExceeded, apitypes.EventHostDiskLow,
 		apitypes.EventBackupCompleted, apitypes.EventBackupFailed,
-		apitypes.EventConfigApplied, apitypes.EventAgentUpgraded:
+		apitypes.EventConfigApplied, apitypes.EventAgentUpgraded,
+		apitypes.EventHostRestartNeeded, apitypes.EventHostRestartScheduled,
+		apitypes.EventHostRestarting, apitypes.EventHostRestarted:
 		return true
 	}
 	return false

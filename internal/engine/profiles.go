@@ -21,6 +21,7 @@ import (
 const (
 	FeatureNestedContainers = "nested_containers"
 	FeatureAllowSetuid      = "allow_setuid"
+	FeatureImageBuilds      = "image_builds"
 )
 
 // FeatureGate reports whether a gated feature is usable now, with the
@@ -57,9 +58,10 @@ func profilesFor(req apitypes.DeploymentRequest) map[string]translate.ServicePro
 	for name, s := range req.Services {
 		p := translate.ServiceProfile{
 			Nested:      s.Profile == apitypes.ProfileNested,
+			Builder:     s.Profile == apitypes.ProfileBuilder,
 			AllowSetuid: s.AllowSetuid != nil && *s.AllowSetuid,
 		}
-		if p.Nested || p.AllowSetuid {
+		if p.Nested || p.Builder || p.AllowSetuid {
 			if out == nil {
 				out = map[string]translate.ServiceProfile{}
 			}
@@ -88,7 +90,7 @@ func (e *Engine) idmapBlocksFor(req apitypes.DeploymentRequest) int {
 }
 
 // overlayViolations checks the CP overlay's gated requests: the nested
-// profile and allow_setuid, and overlays naming services the compose
+// and builder profiles and allow_setuid, and overlays naming services the compose
 // file lacks.
 func (e *Engine) overlayViolations(ctx context.Context, req apitypes.DeploymentRequest, p *compose.Project) []compose.Violation {
 	var vs []compose.Violation
@@ -111,6 +113,14 @@ func (e *Engine) overlayViolations(ctx context.Context, req apitypes.DeploymentR
 				vs = append(vs, compose.Violation{
 					Rule: apitypes.RuleNestedNotAllowed, Service: name, Path: "services." + name + ".profile",
 					Message: "the nested profile is not allowed: " + why,
+				})
+			}
+		}
+		if s.Profile == apitypes.ProfileBuilder {
+			if ok, why := e.feature(ctx, FeatureImageBuilds); !ok {
+				vs = append(vs, compose.Violation{
+					Rule: apitypes.RuleBuilderNotAllowed, Service: name, Path: "services." + name + ".profile",
+					Message: "the builder profile is not allowed: " + why,
 				})
 			}
 		}

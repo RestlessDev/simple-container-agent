@@ -35,6 +35,7 @@ func newApp() *cli.App {
 			{Name: "wireguard", Usage: "GET /v1/agent/wireguard", Run: agentCmd("wireguard")},
 			{Name: "rotate-key", Usage: "POST /v1/agent/rotate-key", Run: rotateKeyCmd},
 			{Name: "upgrade", Usage: "POST /v1/agent/upgrade", Run: upgradeCmd},
+			{Name: "host-restart", Usage: "GET /v1/agent/host-restart; --at TIME moves it (PUT)", Run: hostRestartCmd},
 			{Name: "decommission", Usage: "POST /v1/agent/decommission", Run: decommissionCmd},
 			{Name: "deploy", Usage: "POST /v1/deployments", Run: deployCmd},
 			{Name: "validate", Usage: "POST /v1/compose/validate", Run: validateCmd},

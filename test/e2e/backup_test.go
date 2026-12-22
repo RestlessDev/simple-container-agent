@@ -236,6 +236,11 @@ func TestE2E_BackupRestoreMigration(t *testing.T) {
 	if got := volumeMarker(t, srcID); got != srcMarker {
 		t.Fatalf("source volume marker = %q, want %q", got, srcMarker)
 	}
+	// Links that only resolve inside the container are normal content.
+	const links = "/bin/busybox ../../etc/hostname"
+	if out, rc := gapExec(t, srcID, "web", "0", "ln -s /bin/busybox /mnt/data/abs && ln -s ../../etc/hostname /mnt/data/rel"); rc != 0 {
+		t.Fatalf("create symlinks: exit %d: %s", rc, out)
+	}
 
 	// 2. The agent's encryption public key seals the target credentials
 	// and the restore key (task 44/45).
@@ -367,6 +372,10 @@ func TestE2E_BackupRestoreMigration(t *testing.T) {
 	// different published port than the source.
 	if got := volumeMarker(t, newID); got != srcMarker {
 		t.Fatalf("restored marker = %q, want %q", got, srcMarker)
+	}
+	out, rc := gapExec(t, newID, "web", "0", `echo $(readlink /mnt/data/abs) $(readlink /mnt/data/rel); stat -c %u /mnt/data/abs /mnt/data/rel; cat /mnt/data/rel >/dev/null`)
+	if want := links + "\n0\n0"; rc != 0 || strings.ReplaceAll(out, "\r", "") != want {
+		t.Fatalf("restored symlinks (targets, then owner uids) = %q (exit %d), want %q", out, rc, want)
 	}
 	// Ownership: the restored files are shifted into the new
 	// deployment's id-map slot, and the volume root keeps the skeleton's

@@ -29,12 +29,26 @@ To lint compose files without an agent (CI, a package linter, a runtime that has
 
 ### Relaxed confinement (sudo, Podman inside a container)
 
-`services.<name>.allow_setuid: true` (sudo works) and `services.<name>.profile: "nested"` (rootless Podman inside the container) are overlay-only and need three gates: the operator's local `features.allow_setuid` / `features.nested_containers`, your fleet config's `feature_flags` of the same names, and the request (§12.5). Before placing such a stack, check `capabilities.allow_setuid` / `capabilities.nested_containers` in `GET /v1/agent/info` and that the agent is v0.2 or later; push the flag in fleet config. A closed gate is `422 policy_violation` (`setuid_not_allowed` / `nested_not_allowed`) whose message names the gate; a dry run shows it too. Images that run Podman inside should write `SCA_NESTED_SUBID_START:SCA_NESTED_SUBID_COUNT` into `/etc/subuid` and `/etc/subgid` for their user at start. Set the profile at create time where you can: adding it later can fail with `409 conflict` (`reason: "idmap_range"`), fixed by backup and restore.
+`services.<name>.allow_setuid: true` (sudo works) and `services.<name>.profile: "nested"` (rootless Podman inside the container) are overlay-only and need three gates (`profile: "builder"`, for Buildah image builds, works the same way with `image_builds` and `builder_not_allowed`): the operator's local `features.allow_setuid` / `features.nested_containers`, your fleet config's `feature_flags` of the same names, and the request (§12.5). Before placing such a stack, check `capabilities.allow_setuid` / `capabilities.nested_containers` in `GET /v1/agent/info` and that the agent is v0.2 or later; push the flag in fleet config. A closed gate is `422 policy_violation` (`setuid_not_allowed` / `nested_not_allowed`) whose message names the gate; a dry run shows it too. Images that run Podman inside should write `SCA_NESTED_SUBID_START:SCA_NESTED_SUBID_COUNT` into `/etc/subuid` and `/etc/subgid` for their user at start. Set the profile at create time where you can: adding it later can fail with `409 conflict` (`reason: "idmap_range"`), fixed by backup and restore.
 
 ## Backups and migration
 
 Targets (`PUT /v1/agent/backup-targets` or fleet config), backups (`POST /v1/deployments/{id}/backups`), discovery (`GET /v1/backups?target=&prefix=`), restore as a create with `restore_from` and a re-sealed data key, verify, delete — §16, including the migration recipe in §16.7. For databases that must stay up, use `consistency: "hooks"` with `services.<name>.backup_hooks` (`pre`: dump into a volume, `post`: clean up) instead of `stop`; failed `post` hooks appear as `hook_warnings` (§16.3).
 
+## Host restarts
+
+Security updates sometimes need a host restart. Add `"host_restarts": {"enabled": true}` to the fleet config to let agents plan them at night with 24 hours' notice. The heartbeat then carries `host_restart` with `state`, `reasons`, `scheduled_at` and `latest_at`, and a `host.restart_scheduled` event is sent (§18.6).
+
+To build "a restart is planned, delay it?" into your product:
+
+1. On `state: "scheduled"`, notify the organizations with deployments on that agent.
+2. When someone delays, call `PUT /v1/agent/host-restart` with the new `scheduled_at`, no later than `latest_at` (Go: `client.ScheduleHostRestart`). Several organizations can share a host: decide whose delay wins, the agent takes the last time you send.
+3. Treat the next heartbeat as the confirmation. On `host.restarted`, tell them it is done, and look at `not_running`.
+
+Doing nothing lets the restart happen at the planned time.
+
 ## Monitoring
+
+A deployment can be `running` while one of its services is not: check `services_down` on the deployment, and `deployments.degraded` in the heartbeat (§2).
 
 `GET /v1/agent/health`, `GET /v1/agent/capacity`, heartbeats, events (`GET /v1/events?since=<seq>`, webhooks via `PUT /v1/agent/webhooks`), metrics (`/v1/metrics/*`, Prometheus text at `/v1/metrics/prometheus`) — §10, §14, §15.

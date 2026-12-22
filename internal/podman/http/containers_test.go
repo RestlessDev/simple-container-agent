@@ -244,3 +244,22 @@ func TestListContainers_NoFilterParam(t *testing.T) {
 		t.Fatalf("got %d containers, want 0", len(got))
 	}
 }
+
+// The reconciler decides restarts from the list alone, so the list must
+// carry the exit code and the times.
+func TestListContainers_ExitCodeAndTimes(t *testing.T) {
+	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`[{"Id":"a","State":"exited","ExitCode":3,"StartedAt":1700000000,"ExitedAt":1700000060},
+			{"Id":"b","State":"created","StartedAt":-62135596800,"ExitedAt":-62135596800}]`))
+	}))
+	got, err := c.ListContainers(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got[0].ExitCode != 3 || got[0].StartedAt.Unix() != 1700000000 || got[0].FinishedAt.Unix() != 1700000060 {
+		t.Fatalf("exited: %+v", got[0])
+	}
+	if !got[1].StartedAt.IsZero() || !got[1].FinishedAt.IsZero() {
+		t.Fatalf("never started: %+v", got[1])
+	}
+}

@@ -217,6 +217,8 @@ var RouteTable = map[string]string{
 	"PUT /v1/agent/webhooks":                          "PutWebhooks",
 	"POST /v1/agent/rotate-key":                       "RotateKey",
 	"POST /v1/agent/upgrade":                          "Upgrade",
+	"GET /v1/agent/host-restart":                      "HostRestart",
+	"PUT /v1/agent/host-restart":                      "ScheduleHostRestart",
 	"POST /v1/agent/decommission":                     "Decommission",
 	"GET /v1/agent/logs":                              "AgentLogs",
 	"GET /v1/operations/{id}":                         "GetOperation",

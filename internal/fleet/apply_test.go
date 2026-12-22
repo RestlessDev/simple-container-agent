@@ -296,3 +296,25 @@ func TestMinAgentVersion_FromAppliedBundle(t *testing.T) {
 		t.Fatalf("min_agent_version = %q, want 0.2.0", v)
 	}
 }
+
+// host_restarts reaches the restart planner, and a malformed one is
+// refused with the bundle.
+func TestHostRestarts_AppliedAndValidated(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+	if p := env.m.HostRestarts(ctx); p != nil {
+		t.Fatalf("before apply = %+v", p)
+	}
+	if _, _, err := env.m.Apply(ctx, env.bundle(map[string]any{
+		"host_restarts": map[string]any{"enabled": true, "window_start": "02:30"}}), "push"); err != nil {
+		t.Fatal(err)
+	}
+	if p := env.m.HostRestarts(ctx); p == nil || !p.Enabled || p.WindowStart != "02:30" {
+		t.Fatalf("policy = %+v", p)
+	}
+	var bad *InvalidConfigError
+	if _, _, err := env.m.Apply(ctx, env.bundle(map[string]any{
+		"generation": 44, "host_restarts": map[string]any{"enabled": true, "window_start": "2am"}}), "push"); !errors.As(err, &bad) {
+		t.Fatalf("a malformed policy was applied: %v", err)
+	}
+}

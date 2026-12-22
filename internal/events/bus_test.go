@@ -221,7 +221,9 @@ func TestEvents_TypeConstantsMatchGuide153(t *testing.T) {
 		"deployment.ports_changed", "operation.finished", "service.started",
 		"service.died", "service.oom", "service.unhealthy", "service.crashloop",
 		"quota.exceeded", "host.disk_low", "backup.completed", "backup.failed",
-		"config.applied", "agent.upgraded", "overflow", "events_dropped",
+		"config.applied", "agent.upgraded",
+		"host.restart_needed", "host.restart_scheduled", "host.restarting", "host.restarted",
+		"overflow", "events_dropped",
 	}
 	got := []string{
 		apitypes.EventDeploymentCreated, apitypes.EventDeploymentStateChanged,
@@ -232,6 +234,8 @@ func TestEvents_TypeConstantsMatchGuide153(t *testing.T) {
 		apitypes.EventQuotaExceeded, apitypes.EventHostDiskLow,
 		apitypes.EventBackupCompleted, apitypes.EventBackupFailed,
 		apitypes.EventConfigApplied, apitypes.EventAgentUpgraded,
+		apitypes.EventHostRestartNeeded, apitypes.EventHostRestartScheduled,
+		apitypes.EventHostRestarting, apitypes.EventHostRestarted,
 		apitypes.EventOverflow, apitypes.EventEventsDropped,
 	}
 	if len(got) != len(want) {

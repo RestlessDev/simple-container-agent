@@ -567,6 +567,11 @@ test_upgrade_watchdog_units_installed() {
 	sca_assert_contains \
 		"$(cat "$sca_sandbox/etc/systemd/system/scagent.service")" \
 		"OnFailure=scagent-update.service"
+	# A self-update replaces the binary there; ProtectSystem=strict would
+	# otherwise make it read-only for the agent.
+	sca_assert_contains \
+		"$(grep '^ReadWritePaths=' "$sca_sandbox/etc/systemd/system/scagent.service")" \
+		"/usr/local/bin"
 	sca_assert_contains \
 		"$(cat "$sca_sandbox/etc/systemd/system/scagent-update.service")" \
 		"scagent update --rollback"
@@ -684,6 +689,45 @@ test_configure_podman_writes_full_storage_conf() {
 	sca_teardown
 }
 
+test_builder_apparmor_profile_installed_where_apparmor_exists() {
+	sca_begin "builder AppArmor profile installed only on AppArmor hosts"
+	sca_sandbox
+	sca_stub apparmor_parser
+	sca_source_lib
+	sca_dry_run=0
+	sca_install_apparmor
+	sca_assert_no_file "$sca_sandbox/etc/apparmor.d/scagent-builder"
+	mkdir -p "$sca_sandbox/etc/apparmor.d"
+	sca_install_apparmor
+	sca_assert_file "$sca_sandbox/etc/apparmor.d/scagent-builder"
+	sca_ok
+	sca_teardown
+}
+
+test_auto_updates_on_unless_declined() {
+	sca_begin "automatic security updates are on unless declined, and never reboot"
+	sca_sandbox
+	sca_stub apt-get
+	sca_stub systemctl
+	sca_source_lib
+	sca_dry_run=0
+	mkdir -p "$sca_sandbox/etc/apt/apt.conf.d"
+	sca_auto_updates=0
+	sca_configure_updates
+	sca_assert_no_file "$sca_sandbox/etc/apt/apt.conf.d/60scagent"
+	sca_auto_updates=1
+	sca_configure_updates
+	conf=$(cat "$sca_sandbox/etc/apt/apt.conf.d/60scagent")
+	sca_assert_contains "$conf" 'APT::Periodic::Unattended-Upgrade "1";'
+	sca_assert_contains "$conf" 'Unattended-Upgrade::Automatic-Reboot "false";'
+	sca_assert_contains "$(cat "$sca_sandbox/stub.log")" "<unattended-upgrades>"
+	sca_assert_contains "$(cat "$sca_sandbox/stub.log")" "<apt-daily-upgrade.timer>"
+	sca_ok
+	sca_teardown
+}
+
+test_auto_updates_on_unless_declined
+test_builder_apparmor_profile_installed_where_apparmor_exists
 test_preflight_rejects_non_root
 test_preflight_rejects_cgroup_v1
 test_preflight_rejects_old_kernel

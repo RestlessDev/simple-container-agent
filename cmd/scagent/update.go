@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 
+	"github.com/RestlessDev/simple-container-agent/internal/app"
 	"github.com/RestlessDev/simple-container-agent/internal/config"
 	"github.com/RestlessDev/simple-container-agent/internal/ops"
 	"github.com/RestlessDev/simple-container-agent/internal/selfupdate"
@@ -66,9 +67,9 @@ func updateCheck(configPath string) int {
 // agent so the restored binary takes over (task 46 watchdog). It
 // tolerates a missing scagent.prev (the rollback already happened).
 //
-// The restart is conditional: only when an interrupted upgrade actually
-// existed (or a previous binary was actually restored) does the watchdog
-// bounce the service. That keeps OnFailure=scagent-update.service silent
+// It acts only on an upgrade whose new binary is installed but not yet
+// confirmed by a healthy start; otherwise it leaves the binary and the
+// service alone. That keeps OnFailure=scagent-update.service silent
 // for non-upgrade failures (e.g. "not registered" or a first-boot DB
 // race), so systemd does not enter a restart storm rate-limited to the
 // point where a later legitimate `systemctl restart` is refused.
@@ -77,6 +78,13 @@ func updateRollback(configPath string) int {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "update rollback: config:", err)
 		return 1
+	}
+	// OnFailure= fires for every failure of the agent, and scagent.prev
+	// outlives a good upgrade: without this check, any later crash would
+	// silently downgrade the agent.
+	if !app.UpgradeAwaitingVerdict(cfg.Agent.DataDir) {
+		fmt.Println("update rollback: no unconfirmed upgrade; nothing to do")
+		return 0
 	}
 	ctx := context.Background()
 	st, err := state.Open(ctx, filepath.Join(cfg.Agent.DataDir, "state.db"), sys.RealClock{})

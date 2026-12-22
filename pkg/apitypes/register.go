@@ -59,12 +59,16 @@ type Heartbeat struct {
 	Tunnel            HeartbeatTunnel      `json:"tunnel"`
 	Health            string               `json:"health"`
 	DegradedReasons   []string             `json:"degraded_reasons"`
+	// HostRestart is set while the host needs a restart (guide §18.6).
+	HostRestart *HostRestart `json:"host_restart,omitempty"`
 }
 
 // HeartbeatDeployments is the deployments part of Heartbeat.
 type HeartbeatDeployments struct {
 	Total   int `json:"total"`
 	Running int `json:"running"`
+	// Degraded counts running deployments with a service down.
+	Degraded int `json:"degraded,omitempty"`
 }
 
 // HeartbeatCapacity is the capacity part of Heartbeat.

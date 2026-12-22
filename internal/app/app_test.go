@@ -524,6 +524,24 @@ func TestApp_StartOrder(t *testing.T) {
 	}
 }
 
+// Interrupted operations are closed after the upgrade recovery had its
+// chance and before the API can start new ones.
+func TestApp_ClosesInterruptedOpsBetweenRecoveryAndListener(t *testing.T) {
+	e := newTestEnv(t)
+	e.register()
+	e.app.deps.RecoverUpgrade = func(context.Context) error { e.order.add("recover"); return nil }
+	e.app.deps.FailInterruptedOps = func(context.Context) error { e.order.add("close-ops"); return nil }
+	e.start()
+	defer e.stop()
+	if !e.order.waitFor("server.serve", 2*time.Second) {
+		t.Fatalf("listener never opened: %v", e.order.order())
+	}
+	r, c, s := e.order.index("recover"), e.order.index("close-ops"), e.order.index("server.serve")
+	if r < 0 || c < r || s < c {
+		t.Fatalf("want recover < close-ops < server.serve, got %v", e.order.order())
+	}
+}
+
 func TestApp_FleetConfigAppliedBeforeAPIListenerOpens(t *testing.T) {
 	e := newTestEnv(t)
 	e.register()

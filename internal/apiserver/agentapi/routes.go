@@ -30,6 +30,7 @@ type Deps struct {
 	Rotator      KeyRotator
 	Decommission Decommissioner
 	Upgrader     Upgrader
+	HostRestart  HostRestarter
 	Features     FeatureSource
 	Clock        sys.Clock
 	Version      string
@@ -97,6 +98,13 @@ type Upgrader interface {
 	Upgrade(ctx context.Context, req apitypes.UpgradeRequest) (apitypes.Operation, error)
 }
 
+// HostRestarter plans restarts of the host (guide §18.6). Schedule returns
+// a coded error when no restart is planned or the time is not allowed.
+type HostRestarter interface {
+	Status(ctx context.Context) (apitypes.HostRestart, error)
+	Schedule(ctx context.Context, at time.Time) (apitypes.HostRestart, error)
+}
+
 // FeatureSource reports the feature flags and capabilities of
 // GET /agent/info (guide §10.1) and the exec gate (guide §11.6).
 type FeatureSource interface {
@@ -119,5 +127,7 @@ func Register(s *apiserver.Server, d Deps) {
 	s.HandleFunc("POST /v1/agent/rotate-key", h.rotateKey)
 	s.HandleFunc("POST /v1/agent/decommission", h.decommission)
 	s.HandleFunc("POST /v1/agent/upgrade", h.upgrade, apiserver.RequireRole(sign.RoleAdmin))
+	s.HandleFunc("GET /v1/agent/host-restart", h.getHostRestart)
+	s.HandleFunc("PUT /v1/agent/host-restart", h.putHostRestart, apiserver.RequireRole(sign.RoleAdmin))
 	s.HandleFunc("PUT /v1/agent/webhooks", h.putWebhooks, apiserver.RequireRole(sign.RoleAdmin))
 }

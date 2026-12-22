@@ -33,6 +33,9 @@ Running containers belong to Podman: restarting or upgrading the agent never res
 | `features.exec` | `false` | Whether `POST /deployments/{id}/exec` may be enabled at all (the CP must also set the `exec` fleet flag). |
 | `features.allow_setuid` | `false` | Whether the CP may turn off `no-new-privileges` for a service (`sudo` in workspaces); the CP must also set the `allow_setuid` fleet flag. |
 | `features.nested_containers` | `false` | Whether the CP may give a service the `nested` profile (Podman inside the container); the CP must also set the `nested_containers` fleet flag. Check `scagent doctor`. Leave off for untrusted tenants. |
+| `features.image_builds` | `false` | Whether the CP may give a service the `builder` profile (Buildah inside the container); the CP must also set the `image_builds` fleet flag. On AppArmor hosts it needs the `scagent-builder` profile, which the installer loads. Check `scagent doctor`. |
+| `features.host_restarts` | `true` | Whether the CP may plan restarts of this host for updates that need one. Nothing restarts until its fleet config turns them on. |
+| `logs.max_size` | `50MiB` | Largest log of one container; when it is reached the log starts over. Applies to containers created afterwards. |
 | `nested.idmap_blocks` | `5` | User-namespace blocks (65,536 ids each) for a deployment with a nested service. |
 | `nested.seccomp_profile` | `""` | Seccomp JSON for nested services; empty uses Podman's default. |
 | `nested.apparmor_profile` | `""` | AppArmor profile for nested services (for example `unconfined` where `kernel.apparmor_restrict_unprivileged_userns=1` blocks nested user namespaces); empty keeps Podman's default. |
@@ -48,6 +51,18 @@ Running containers belong to Podman: restarting or upgrading the agent never res
 | `backup.staging_dir`, `backup.bandwidth_limit`, `backup.allow_insecure_endpoint` | — | Backup staging location, upload cap, plain-HTTP S3 for MinIO in development. |
 | `wireguard.allow_direct` | `false` | Permit direct mode (no tunnel); development and trusted private networks only. |
 | `firewall.allow_broad_cidrs` | `false` | Permit proxy-group prefixes broader than `/16` (`/48`) in direct mode. |
+
+## Operating system updates and restarts
+
+The installer turns on `unattended-upgrades` (`/etc/apt/apt.conf.d/60scagent`), so security updates install themselves daily. Install with `--no-auto-updates` to manage updates yourself. A host installed before v0.2 gets this when you run the installer again.
+
+apt never restarts the host. When an update needs a restart, the agent reports it to the CP and, if the fleet config has a `host_restarts` policy, restarts in the nightly window with at least 24 hours' notice; the CP can move the time (README §18.6).
+
+- `scactl host-restart` shows whether a restart is needed and when it is planned; `--at TIME` moves it.
+- You can restart the host yourself at any time with `sudo reboot`. The agent reports that restart too.
+- After any restart, the firewall, the tunnel and then every container that was running come back, on the same ports. A container that had already finished stays finished.
+- To keep the CP from restarting a host, set `features.host_restarts: false` and `systemctl restart scagent`. Then restart it yourself when `/run/reboot-required` exists.
+- Check the updates with `systemctl list-timers 'apt-daily*'` and `/var/log/unattended-upgrades/`.
 
 ## Upgrades
 

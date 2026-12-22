@@ -34,6 +34,7 @@ func (a *App) Doctor(ctx context.Context) []Check {
 	out = append(out, a.checkQuota(ctx))
 	out = append(out, a.checkDisk(ctx))
 	out = append(out, checkNested(a.deps.Cfg, ""))
+	out = append(out, checkBuilder(a.deps.Cfg, ""))
 	return out
 }
 
@@ -121,6 +122,18 @@ func (a *App) checkDisk(ctx context.Context) Check {
 		return Check{Name: "disk", OK: false, Detail: err.Error()}
 	}
 	return Check{Name: "disk", OK: true, Detail: fmt.Sprintf("%.1f%% free", pct)}
+}
+
+// checkBuilder reports whether the host can run builder-profile services
+// (features.image_builds).
+func checkBuilder(cfg config.Config, root string) Check {
+	if !cfg.Features.ImageBuilds {
+		return Check{Name: "image_builds", OK: true, Detail: "disabled (features.image_builds)"}
+	}
+	if ok, why := builderPreflight(root); !ok {
+		return Check{Name: "image_builds", OK: false, Detail: why}
+	}
+	return Check{Name: "image_builds", OK: true, Detail: "preflight passed"}
 }
 
 // checkNested reports whether the host can run nested-profile services

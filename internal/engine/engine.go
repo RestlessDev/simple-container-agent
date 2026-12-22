@@ -54,7 +54,10 @@ type Deps struct {
 	// Features gates the overlay requests that relax confinement
 	// (nested profile, allow_setuid); nil = all off.
 	Features FeatureGate
-	Log      *slog.Logger
+	// BuilderAppArmorProfile is the AppArmor profile of builder services
+	// ("" on hosts without AppArmor).
+	BuilderAppArmorProfile string
+	Log                    *slog.Logger
 }
 
 // Opener opens a sealed value with the agent's encryption key.

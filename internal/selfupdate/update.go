@@ -91,6 +91,10 @@ type Updater struct {
 	RestartAfterSwap bool
 	// RestartFn overrides the restart call (tests).
 	RestartFn func(ctx context.Context) error
+	// OnSwapped is called once the new binary is in place, before the
+	// drain and the restart. The restart kills this process, so anything
+	// its successor must know has to be recorded here.
+	OnSwapped func() error
 	// OnRollback is called after a rollback restores the previous binary.
 	OnRollback func()
 }
@@ -319,18 +323,31 @@ func (u *Updater) Update(ctx context.Context, req Request) (*Result, error) {
 		return nil, fmt.Errorf("selfupdate: swap: %w", err)
 	}
 
-	if err := u.drainAndWait(ctx); err != nil {
-		_ = u.restorePrev(binPath)
-		return nil, fmt.Errorf("selfupdate: drain: %w", err)
-	}
+	// Nothing in the staging dir is needed any more, and the restart below
+	// may end this process.
+	cleanup()
 
-	if u.RestartAfterSwap || u.RestartFn != nil {
-		if err := u.restart(ctx); err != nil {
-			_ = u.restorePrev(binPath)
-			return nil, fmt.Errorf("selfupdate: restart: %w", err)
+	// undo puts the old binary back and lets this process carry on.
+	undo := func(stage string, err error) error {
+		_ = u.Runner.SetDraining(ctx, false)
+		if rerr := u.restorePrev(binPath); rerr != nil {
+			return fmt.Errorf("selfupdate: %s: %w (restoring the previous binary: %v)", stage, err, rerr)
+		}
+		return fmt.Errorf("selfupdate: %s: %w", stage, err)
+	}
+	if u.OnSwapped != nil {
+		if err := u.OnSwapped(); err != nil {
+			return nil, undo("record swap", err)
 		}
 	}
-	cleanup()
+	if err := u.drainAndWait(ctx); err != nil {
+		return nil, undo("drain", err)
+	}
+	if u.RestartAfterSwap || u.RestartFn != nil {
+		if err := u.restart(ctx); err != nil {
+			return nil, undo("restart", err)
+		}
+	}
 	return &Result{From: from, To: req.Version}, nil
 }
 
@@ -450,19 +467,63 @@ func (u *Updater) downloadFile(ctx context.Context, url, dst string) error {
 	return err
 }
 
-// atomicSwap moves new into place, keeping the old as bin+".prev".
+// atomicSwap installs newPath as binPath, keeping the old binary as
+// binPath+".prev". newPath may be on another filesystem or mount (the
+// staging dir is the unit's private /var/tmp), where a rename would fail
+// with EXDEV, so it is first copied next to binPath.
 func atomicSwap(newPath, binPath string) error {
-	old := binPath + ".prev"
-	if _, err := os.Stat(binPath); err == nil {
-		_ = os.Rename(binPath, old)
+	next := binPath + ".new"
+	if err := copyBinary(newPath, next); err != nil {
+		_ = os.Remove(next)
+		return err
 	}
-	if err := os.Rename(newPath, binPath); err != nil {
-		if _, se := os.Stat(old); se == nil {
-			_ = os.Rename(old, binPath)
+	prev := binPath + ".prev"
+	hadOld := true
+	if err := os.Rename(binPath, prev); errors.Is(err, os.ErrNotExist) {
+		hadOld = false
+	} else if err != nil {
+		_ = os.Remove(next)
+		return err
+	}
+	if err := os.Rename(next, binPath); err != nil {
+		if hadOld {
+			_ = os.Rename(prev, binPath)
 		}
+		_ = os.Remove(next)
 		return err
 	}
 	return nil
+}
+
+// copyBinary copies src to dst (0755) and syncs it to disk.
+func copyBinary(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	// A leftover from an interrupted swap must not lend its mode or inode.
+	if err := os.Remove(dst); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	// #nosec G302 -- the agent binary must be executable.
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o755)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		return err
+	}
+	if err := out.Chmod(0o755); err != nil {
+		out.Close()
+		return err
+	}
+	if err := out.Sync(); err != nil {
+		out.Close()
+		return err
+	}
+	return out.Close()
 }
 
 // extractBin finds and writes the scagent binary inside the tar.gz to dst.

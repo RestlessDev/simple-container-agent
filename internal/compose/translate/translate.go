@@ -243,6 +243,11 @@ func buildContainer(in Input, svc compose.Service) (*ContainerPlan, error) {
 	return &ContainerPlan{Spec: spec, Service: svc.Name, WaitFor: waitFor}, nil
 }
 
+// BuilderCaps are the capabilities the builder profile adds: Buildah maps
+// container root into its own user namespace (SETFCAP) and enters the image
+// under construction (SYS_CHROOT, which also makes seccomp allow chroot).
+var BuilderCaps = []string{"SETFCAP", "SYS_CHROOT"}
+
 // applyProfile applies the CP-requested confinement profile of the
 // service (guide §12.5). Everything else keeps the default hardening;
 // the user namespace stays the main boundary in every profile.
@@ -250,6 +255,14 @@ func applyProfile(spec *podman.ContainerSpec, svc compose.Service, in Input) {
 	prof := in.Profiles[svc.Name]
 	if prof.AllowSetuid || prof.Nested {
 		spec.NoNewPrivileges = false
+	}
+	if prof.Builder {
+		// What Buildah needs with chroot isolation and the vfs driver, and
+		// nothing else: no devices, no SYS_ADMIN, no-new-privileges stays.
+		spec.CapAdd = unionCaps(append(append([]string{}, svc.CapAdd...), BuilderCaps...))
+		if in.BuilderAppArmorProfile != "" {
+			spec.Security = &podman.SecurityOpts{AppArmorProfile: in.BuilderAppArmorProfile}
+		}
 	}
 	if !prof.Nested {
 		return

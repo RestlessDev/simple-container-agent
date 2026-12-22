@@ -23,8 +23,9 @@ type ServiceOverlay struct {
 	Resources *ServiceResources `json:"resources,omitempty"`
 	Ports     []PortSpec        `json:"ports,omitempty"`
 	// Profile selects a confinement profile: "" (default hardening) or
-	// "nested" (run containers inside this one; guide §12.5). Needs the
-	// local and fleet nested_containers features.
+	// "nested" (run containers inside this one) or "builder" (build
+	// images inside this one with Buildah); guide §12.5. They need the
+	// local and fleet nested_containers / image_builds features.
 	Profile string `json:"profile,omitempty"`
 	// AllowSetuid turns off no-new-privileges for this service so setuid
 	// binaries (sudo) work; needs the local and fleet allow_setuid
@@ -38,6 +39,7 @@ type ServiceOverlay struct {
 const (
 	ProfileDefault = ""
 	ProfileNested  = "nested"
+	ProfileBuilder = "builder"
 )
 
 // BackupHooks are commands run in a service around a consistency: hooks

@@ -10,6 +10,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -373,3 +374,72 @@ func TestSemverDowngradeOrdering(t *testing.T) {
 
 var _ = hex.EncodeToString
 var _ = fmt.Sprintf
+
+// The staging dir is on another filesystem in production (private /var/tmp).
+func TestAtomicSwap_AcrossFilesystems(t *testing.T) {
+	other, err := os.MkdirTemp("/dev/shm", "scagent-swap")
+	if err != nil {
+		t.Skip("no /dev/shm:", err)
+	}
+	defer os.RemoveAll(other)
+	dir := t.TempDir()
+	newPath, binPath := filepath.Join(other, "scagent.new"), filepath.Join(dir, "scagent")
+	if err := os.WriteFile(newPath, []byte("new"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(binPath, []byte("old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(newPath, filepath.Join(dir, "probe")); err == nil {
+		t.Skip("/dev/shm and the temp dir share a filesystem")
+	}
+	if err := atomicSwap(newPath, binPath); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(binPath); string(b) != "new" {
+		t.Fatalf("bin = %q, want new", b)
+	}
+	if fi, err := os.Stat(binPath); err != nil || fi.Mode().Perm() != 0o755 {
+		t.Fatalf("bin mode = %v (%v), want 0755", fi, err)
+	}
+	if b, _ := os.ReadFile(binPath + ".prev"); string(b) != "old" {
+		t.Fatalf("prev = %q, want old", b)
+	}
+	if _, err := os.Stat(binPath + ".new"); err == nil {
+		t.Fatal("temporary copy left behind")
+	}
+}
+
+// A failure after the swap restores the old binary and lets the running
+// agent carry on (not draining).
+func TestUpdate_FailureAfterSwapRestoresOldBinaryAndResumes(t *testing.T) {
+	pub, priv := testKeys(t)
+	u, rr, _, tarball, sha := newTestUpdater(t, "0.1.0")
+	u.ExtraKeys = [][]byte{pub}
+	u.AllowedHosts = []string{"127.0.0.1"}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFile(w, r, tarball)
+	}))
+	defer srv.Close()
+	swapped := false
+	u.OnSwapped = func() error {
+		b, _ := os.ReadFile(u.binPath())
+		swapped = string(b) == "new binary v2" && rr.restartCalls == 0
+		return nil
+	}
+	u.RestartFn = func(context.Context) error { return errors.New("no systemd") }
+	_, err := u.Update(context.Background(), Request{Version: "0.2.0", URL: srv.URL, SHA256: sha,
+		Signature: signRelease(t, priv, "0.2.0", sha)})
+	if err == nil || !strings.Contains(err.Error(), "no systemd") {
+		t.Fatalf("err = %v, want the restart failure", err)
+	}
+	if !swapped {
+		t.Fatal("OnSwapped did not run between the swap and the restart")
+	}
+	if b, _ := os.ReadFile(u.binPath()); string(b) != "old binary" {
+		t.Fatalf("bin = %q, want the old binary back", b)
+	}
+	if rr.draining {
+		t.Fatal("agent left draining after a failed upgrade")
+	}
+}

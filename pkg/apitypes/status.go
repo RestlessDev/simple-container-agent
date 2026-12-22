@@ -13,17 +13,19 @@ type Deployment struct {
 	State        string                   `json:"state"`
 	Revision     int                      `json:"revision"`
 	Services     map[string]ServiceStatus `json:"services"`
-	Ports        []PortMapping            `json:"ports"`
-	Hostnames    []string                 `json:"hostnames"`
-	Resources    *Resources               `json:"resources,omitempty"`
-	Disk         *DiskUsage               `json:"disk,omitempty"`
-	PostDeploy   []PostDeployResult       `json:"post_deploy,omitempty"`
-	Env          map[string]string        `json:"env,omitempty"`
-	Labels       map[string]string        `json:"labels,omitempty"`
-	Backup       *BackupStatus            `json:"backup,omitempty"`
-	LastError    *ErrorDetail             `json:"last_error"` // explicit null when none
-	CreatedAt    time.Time                `json:"created_at"`
-	UpdatedAt    time.Time                `json:"updated_at"`
+	// ServicesDown names the services that should be running and are not.
+	ServicesDown []string           `json:"services_down,omitempty"`
+	Ports        []PortMapping      `json:"ports"`
+	Hostnames    []string           `json:"hostnames"`
+	Resources    *Resources         `json:"resources,omitempty"`
+	Disk         *DiskUsage         `json:"disk,omitempty"`
+	PostDeploy   []PostDeployResult `json:"post_deploy,omitempty"`
+	Env          map[string]string  `json:"env,omitempty"`
+	Labels       map[string]string  `json:"labels,omitempty"`
+	Backup       *BackupStatus      `json:"backup,omitempty"`
+	LastError    *ErrorDetail       `json:"last_error"` // explicit null when none
+	CreatedAt    time.Time          `json:"created_at"`
+	UpdatedAt    time.Time          `json:"updated_at"`
 }
 
 // ServiceStatus is one service in a Deployment (guide §11.1 response).
@@ -77,6 +79,8 @@ type DeploymentSummary struct {
 	State        string            `json:"state"`
 	Revision     int               `json:"revision"`
 	Services     map[string]string `json:"services"` // service -> state
+	// ServicesDown names the services that should be running and are not.
+	ServicesDown []string          `json:"services_down,omitempty"`
 	Ports        []PortMapping     `json:"ports"`
 	Hostnames    []string          `json:"hostnames"`
 	Labels       map[string]string `json:"labels,omitempty"`
@@ -174,4 +178,5 @@ const (
 	RuleShmExceedsMemory      = "shm_exceeds_memory"
 	RuleNestedNotAllowed      = "nested_not_allowed"
 	RuleSetuidNotAllowed      = "setuid_not_allowed"
+	RuleBuilderNotAllowed     = "builder_not_allowed"
 )

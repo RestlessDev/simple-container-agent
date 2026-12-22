@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -39,6 +40,7 @@ import (
 	"github.com/RestlessDev/simple-container-agent/internal/events"
 	"github.com/RestlessDev/simple-container-agent/internal/firewall"
 	"github.com/RestlessDev/simple-container-agent/internal/fleet"
+	"github.com/RestlessDev/simple-container-agent/internal/hostrestart"
 	"github.com/RestlessDev/simple-container-agent/internal/identity"
 	"github.com/RestlessDev/simple-container-agent/internal/metrics/container"
 	"github.com/RestlessDev/simple-container-agent/internal/metrics/host"
@@ -162,10 +164,12 @@ func NewProduction(cfg config.Config, log *slog.Logger) (*App, error) {
 	})
 	fw.Groups = fleetMgr
 
-	// Gated features (exec, allow_setuid, nested_containers): local
-	// setting AND fleet flag (AND host preflight for nested).
+	// Gated features (exec, allow_setuid, nested_containers,
+	// image_builds): local setting AND fleet flag (AND host preflight for
+	// the last two).
 	preflight := func() (bool, string) { return nestedPreflight(cfg, "") }
-	features := featureSource{cfg: cfg, fleet: fleetMgr, quotaOK: hi.quotaOK, nested: preflight}
+	builder := func() (bool, string) { return builderPreflight("") }
+	features := featureSource{builder: builder, cfg: cfg, fleet: fleetMgr, quotaOK: hi.quotaOK, nested: preflight}
 
 	// Engine.
 	eng := engine.New(engine.Deps{
@@ -173,15 +177,18 @@ func NewProduction(cfg config.Config, log *slog.Logger) (*App, error) {
 		Sealer: identitySealer{encPriv: ident.EncPriv}, AtRest: box,
 		Clock: clk, Rand: rnd, Cfg: cfg, Quota: quotaMgr, Firewall: fw,
 		// The restore pipeline reseals backed-up secrets to this agent.
-		EncPub:   ident.EncPub,
-		Features: featureGate{cfg: cfg, fleet: fleetMgr, preflight: preflight},
-		Log:      log,
+		EncPub:                 ident.EncPub,
+		Features:               featureGate{cfg: cfg, fleet: fleetMgr, preflight: preflight, builder: builder},
+		BuilderAppArmorProfile: builderAppArmorProfile(""),
+		Log:                    log,
 	})
 
 	// Reconciler.
+	machine := hostrestart.Linux{Run: &sys.ExecRunner{}}
 	rec := reconcile.New(reconcile.Deps{
 		Store: st, Podman: pod, Engine: eng, Quota: quotaMgr,
 		Firewall: fw, Clock: clk, Cfg: cfg, Log: log,
+		BootTime: machine.BootTime(), HostStopping: machine.Stopping,
 	})
 
 	// Upgrader (task 46). Test/mirror affordances come from the
@@ -194,7 +201,8 @@ func NewProduction(cfg config.Config, log *slog.Logger) (*App, error) {
 	upgrader := &Upgrader{
 		Ops: opsSvc, Reconciler: rec, Run: &sys.ExecRunner{},
 		BinDir: "/usr/local/bin", StagingDir: "/var/tmp/scagent",
-		Log: log, Clk: clk,
+		JournalPath: UpgradeJournalPath(cfg.Agent.DataDir),
+		Log:         log, Clk: clk,
 		// The spec flow ends with systemctl restart scagent; the new
 		// process completes the journaled operation (task 46).
 		RestartAfterSwap:      true,
@@ -234,6 +242,15 @@ func NewProduction(cfg config.Config, log *slog.Logger) (*App, error) {
 	if rec, ok, err := reg.Get(ctx); err == nil && ok {
 		agentID = rec.AgentID
 	}
+	restarts := &hostrestart.Manager{
+		Host: machine, Store: st, Events: bus, Clock: clk, Log: log,
+		AgentID: agentID, Allowed: cfg.Features.HostRestarts, Policy: fleetMgr.HostRestarts,
+		Unfinished: func(ctx context.Context) (int, error) {
+			l, err := opsSvc.ListUnfinished(ctx)
+			return len(l), err
+		},
+		Pause: rec.SetPaused,
+	}
 	sender := webhooks.NewSender(st, bus, clk, rnd, log, agentID,
 		ident.SignPriv, client)
 
@@ -258,7 +275,7 @@ func NewProduction(cfg config.Config, log *slog.Logger) (*App, error) {
 		Store:    reg,
 		Clock:    clk,
 		Log:      log,
-		State:    heartbeatState(st, ledger, wgMgr, fleetMgr, health, clk),
+		State:    heartbeatState(st, ledger, wgMgr, fleetMgr, health, restarts, clk),
 		Interval: func() time.Duration { return hbInterval },
 		OnNewGen: func(ctx context.Context) { _ = puller.PullNow(ctx) },
 	}
@@ -300,7 +317,7 @@ func NewProduction(cfg config.Config, log *slog.Logger) (*App, error) {
 		hostStore: hostStore, contStore: contStore, contHub: contHub,
 		hostCol: hostCol, contCol: contCol, pusher: pusher, hi: hi, health: health, features: features,
 		cfg: cfg, clk: clk, log: log, ops: opsSvc, keys: keys, fw: fw,
-		upgrader: upgrader,
+		upgrader: upgrader, restarts: restarts,
 	})
 
 	// The app's fleet adapter applies the persisted last-good bundle.
@@ -333,16 +350,26 @@ func NewProduction(cfg config.Config, log *slog.Logger) (*App, error) {
 		DiskWatch: &diskWatcher{ledger: ledger, probe: hi, pruner: pod, st: st, clk: clk, log: log,
 			stopLargest: cfg.Disk.PressurePolicy == "stop_largest", stopper: eng,
 			sizer: deploymentSizer(quotaMgr, eng), quotas: quotaReporter(quotaMgr)},
-		Server:     srv,
-		Level:      level,
-		DirectMode: cfg.Wireguard.AllowDirect,
-		Runner:     &sys.ExecRunner{},
-		Disk:       hi,
+		HostRestart:  restarts,
+		Housekeeping: &housekeeper{events: events.NewStore(st, clk), ops: opsSvc, idempotency: st, clk: clk, log: log},
+		Server:       srv,
+		Level:        level,
+		DirectMode:   cfg.Wireguard.AllowDirect,
+		Runner:       &sys.ExecRunner{},
+		Disk:         hi,
 		// The restarted process completes a journaled agent.upgrade
 		// operation once its healthy-start steps have run (task 46).
 		RecoverUpgrade: func(ctx context.Context) error {
 			return recoverUpgrade(ctx, opsSvc, bus, upgrader.journalPath(),
 				version.Version, log)
+		},
+		FailInterruptedOps: func(ctx context.Context) error {
+			closed, err := opsSvc.FailInterrupted(ctx)
+			for _, op := range closed {
+				log.Warn("operation interrupted by an agent restart; marked failed",
+					"op", op.ID, "kind", op.Kind, "deployment", op.DeploymentID)
+			}
+			return err
 		},
 	}), nil
 }
@@ -394,6 +421,7 @@ type registerDeps struct {
 	keys      *sign.KeySet
 	fw        *firewall.Applier
 	upgrader  *Upgrader
+	restarts  *hostrestart.Manager
 }
 
 // registerRoutes wires every API package onto the server.
@@ -412,6 +440,7 @@ func registerRoutes(s *apiserver.Server, d registerDeps) *backup.Schedule {
 		Rotator:      keyRotator{ident: d.ident, clk: d.clk},
 		Decommission: &Decommissioner{Store: d.st, Engine: d.eng, Podman: d.pod, Firewall: d.fw, WG: d.wg, Identity: d.ident, Reg: d.reg, Ops: d.ops, DataDir: d.cfg.Agent.DataDir, RuntimeDir: d.cfg.Agent.RuntimeDir, Log: d.log},
 		Upgrader:     d.upgrader,
+		HostRestart:  d.restarts,
 		Features:     d.features,
 		Clock:        d.clk,
 		Version:      version.Short(),
@@ -721,6 +750,7 @@ type featureSource struct {
 	fleet   fleetFlags            // nil: no fleet config consulted
 	quotaOK func() bool           // nil: quotas supported
 	nested  func() (bool, string) // nested preflight; nil: passes
+	builder func() (bool, string) // image-builds host checks
 }
 
 // Exec is the local features.exec, unless the fleet config turns it
@@ -752,7 +782,11 @@ func (f featureSource) Capabilities() map[string]bool {
 	if f.nested != nil {
 		n, _ = f.nested()
 	}
-	return capabilities(f.cfg, q, n)
+	b := true
+	if f.builder != nil {
+		b, _ = f.builder()
+	}
+	return capabilities(f.cfg, q, n, b)
 }
 
 // deploymentSource lists deployment ids for the container metrics
@@ -791,15 +825,20 @@ func (s diskLimitSource) DiskLimit(ctx context.Context, depID string) (int64, er
 
 // heartbeatState builds the Heartbeater.State function (task 36).
 func heartbeatState(st *state.Store, ledger *capacity.Ledger, wg *wireguard.Manager, fleet *fleet.Manager,
-	health healthSource, clk sys.Clock) func() register.HeartbeatState {
+	health healthSource, restarts *hostrestart.Manager, clk sys.Clock) func() register.HeartbeatState {
 	return func() register.HeartbeatState {
 		ctx := context.Background()
 		gen, _ := fleet.Store.Generation(ctx)
 		deps, _ := st.ListDeployments(ctx, state.DeploymentFilter{})
-		running := 0
+		running, degraded := 0, 0
 		for _, d := range deps {
-			if d.State == apitypes.StateRunning {
-				running++
+			if d.State != apitypes.StateRunning {
+				continue
+			}
+			running++
+			svcs, _ := st.ListServices(ctx, d.ID)
+			if slices.ContainsFunc(svcs, func(s state.Service) bool { return s.Down }) {
+				degraded++
 			}
 		}
 		h := health.Health(ctx)
@@ -807,7 +846,7 @@ func heartbeatState(st *state.Store, ledger *capacity.Ledger, wg *wireguard.Mana
 			Version:           version.Short(),
 			UptimeS:           int64(clk.Now().Sub(processStart).Seconds()),
 			AppliedGeneration: gen,
-			Deployments:       apitypes.HeartbeatDeployments{Total: len(deps), Running: running},
+			Deployments:       apitypes.HeartbeatDeployments{Total: len(deps), Running: running, Degraded: degraded},
 			Health:            h.Status,
 			DegradedReasons:   h.DegradedReasons,
 		}
@@ -827,6 +866,9 @@ func heartbeatState(st *state.Store, ledger *capacity.Ledger, wg *wireguard.Mana
 				hsCopy := hsTime
 				hs.LastHandshake = &hsCopy
 			}
+		}
+		if r, err := restarts.Status(ctx); err == nil && r.State != apitypes.HostRestartNotNeeded {
+			hs.HostRestart = &r
 		}
 		return hs
 	}
@@ -891,6 +933,12 @@ func (h *hostInfo) nestedOK() bool {
 	return ok
 }
 
+// builderOK runs the image-builds preflight.
+func (h *hostInfo) builderOK() bool {
+	ok, _ := builderPreflight("")
+	return ok
+}
+
 func newHostInfo(cfg config.Config) *hostInfo {
 	return &hostInfo{cfg: cfg, fs: realFS{}}
 }
@@ -908,7 +956,7 @@ func (h *hostInfo) Facts(ctx context.Context) (apitypes.HostFacts, error) {
 		OS:           runtime.GOOS,
 		Kernel:       kernelVersion(),
 		Arch:         runtime.GOARCH,
-		Capabilities: capabilities(h.cfg, h.quotaOK == nil || h.quotaOK(), h.nestedOK()),
+		Capabilities: capabilities(h.cfg, h.quotaOK == nil || h.quotaOK(), h.nestedOK(), h.builderOK()),
 	}, nil
 }
 

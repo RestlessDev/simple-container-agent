@@ -14,6 +14,7 @@ func TestEventTypes_MatchGuide(t *testing.T) {
 		"service.started", "service.died", "service.oom", "service.unhealthy", "service.crashloop",
 		"quota.exceeded", "host.disk_low", "backup.completed", "backup.failed",
 		"config.applied", "agent.upgraded",
+		"host.restart_needed", "host.restart_scheduled", "host.restarting", "host.restarted",
 	}
 	have := map[string]bool{
 		EventDeploymentCreated: true, EventDeploymentStateChanged: true, EventDeploymentDeleted: true,
@@ -23,6 +24,8 @@ func TestEventTypes_MatchGuide(t *testing.T) {
 		EventQuotaExceeded: true, EventHostDiskLow: true,
 		EventBackupCompleted: true, EventBackupFailed: true,
 		EventConfigApplied: true, EventAgentUpgraded: true,
+		EventHostRestartNeeded: true, EventHostRestartScheduled: true,
+		EventHostRestarting: true, EventHostRestarted: true,
 	}
 	for _, g := range guide {
 		if !have[g] {

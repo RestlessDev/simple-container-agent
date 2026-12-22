@@ -32,6 +32,7 @@ type DesiredService struct {
 	Name        string
 	ContainerID string
 	Restart     string // no|always|unless-stopped|on-failure
+	LastState   string // container state the previous pass (or the engine) stored
 	SpecHash    string
 }
 
@@ -68,6 +69,7 @@ type History struct {
 	Crashlooping map[string]bool        // deployment id -> marked
 	Orphans      map[string]time.Time   // resource name -> first seen
 	OOMEmitted   map[string]bool        // container id -> event emitted
+	Resume       map[string]bool        // service key -> was running when the host went down
 }
 
 // Action is one repair to apply.
@@ -167,7 +169,7 @@ func decide(desired DesiredState, observed Observed, now time.Time, hist *Histor
 		case "running":
 			// healthy: nothing to do
 		case "exited", "stopped", "dead":
-			if svc == nil || !restartAllowed(svc.Restart, c.ExitCode) {
+			if svc == nil || (!hist.Resume[key] && !restartAllowed(svc.Restart, c.ExitCode)) {
 				continue
 			}
 			restarts := recentRestarts(hist.Restarts[key], now)
@@ -260,6 +262,32 @@ func restartAllowed(policy string, exitCode int) bool {
 		return true
 	case strings.HasPrefix(policy, "on-failure"):
 		return exitCode != 0
+	}
+	return false
+}
+
+// interrupted reports whether a host restart stopped the container: it was
+// running when last seen, has not started since the boot, and is not
+// running now. It must come back whatever its restart policy, which is
+// about the service's own exits. A job that had finished before the
+// restart was last seen exited, so it stays finished.
+func interrupted(c ObservedContainer, svc *DesiredService, boot time.Time) bool {
+	return !boot.IsZero() && svc != nil && svc.LastState == "running" &&
+		c.State != "running" && c.StartedAt.Before(boot)
+}
+
+// down reports whether a service that should be running is not. A
+// service whose policy lets it end is done, not down, once it exits 0.
+func down(d DesiredDeployment, svc DesiredService, c *ObservedContainer, resume bool) bool {
+	if d.Desired != apitypes.StateRunning || d.State != apitypes.StateRunning || d.InFlight {
+		return false
+	}
+	if c == nil {
+		return true
+	}
+	switch c.State {
+	case "exited", "stopped", "dead":
+		return resume || c.ExitCode != 0 || restartAllowed(svc.Restart, 0)
 	}
 	return false
 }

@@ -261,7 +261,15 @@ type FeaturesConfig struct {
 	// (Podman inside the container) when the fleet config also enables
 	// it. Off by default: it widens the kernel surface reachable from
 	// opted-in deployments (see docs/guides/security-model.md).
-	NestedContainers  bool     `yaml:"nested_containers"`
+	NestedContainers bool `yaml:"nested_containers"`
+	// ImageBuilds lets the CP give a service the "builder" profile
+	// (Buildah inside the container) when the fleet config also enables
+	// it. Off by default: it loosens AppArmor for opted-in services.
+	ImageBuilds bool `yaml:"image_builds"`
+	// HostRestarts lets the fleet config plan restarts of this host for
+	// updates that need one (host_restarts, guide §18.6). On by default;
+	// nothing restarts until the control plane sends a policy.
+	HostRestarts      bool     `yaml:"host_restarts"`
 	RegistryAllowlist []string `yaml:"registry_allowlist"`
 	CapAddAllowlist   []string `yaml:"cap_add_allowlist"`
 }

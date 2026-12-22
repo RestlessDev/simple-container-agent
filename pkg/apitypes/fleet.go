@@ -26,6 +26,9 @@ type FleetConfig struct {
 	MetricsURL         *string                 `json:"metrics_url"` // explicit null
 	BackupTargets      map[string]BackupTarget `json:"backup_targets"`
 	FeatureFlags       map[string]bool         `json:"feature_flags"`
+	// HostRestarts turns on planned host restarts; nil leaves them off
+	// (guide §18.6).
+	HostRestarts *HostRestartPolicy `json:"host_restarts,omitempty"`
 }
 
 // CPKey is one control-plane signing key (guide §5.3, §17.1).

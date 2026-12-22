@@ -95,8 +95,45 @@ func (s *Service) InFlight(ctx context.Context, depID string) (opID string, ok b
 	return "", false, nil
 }
 
-// ListUnfinished returns every pending or running operation, for the
-// reconciler (task 31).
+// InFlightKind returns the id of a pending or running operation of the
+// given kind on any deployment, if any.
+func (s *Service) InFlightKind(ctx context.Context, kind string) (opID string, ok bool, err error) {
+	unfinished, err := s.ListUnfinished(ctx)
+	if err != nil {
+		return "", false, err
+	}
+	for _, op := range unfinished {
+		if op.Kind == kind {
+			return op.ID, true, nil
+		}
+	}
+	return "", false, nil
+}
+
+// ErrInterrupted is the error of an operation cut off by an agent stop.
+func ErrInterrupted() error {
+	return apierr.NewCode(apierr.Internal, "the agent stopped before the operation finished").
+		WithDetails("interrupted", true)
+}
+
+// FailInterrupted fails every pending or running operation and returns
+// them. Operations run inside the agent process, so at startup, before
+// anything new can start, an unfinished one belongs to a process that is
+// gone and will never finish (killed, crashed, or power lost).
+func (s *Service) FailInterrupted(ctx context.Context) ([]apitypes.Operation, error) {
+	unfinished, err := s.ListUnfinished(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for i, op := range unfinished {
+		if err := s.Fail(ctx, op.ID, ErrInterrupted()); err != nil {
+			return unfinished[:i], err
+		}
+	}
+	return unfinished, nil
+}
+
+// ListUnfinished returns every pending or running operation.
 func (s *Service) ListUnfinished(ctx context.Context) ([]apitypes.Operation, error) {
 	ops, err := s.Store.ListOperations(ctx, "")
 	if err != nil {
@@ -161,8 +198,11 @@ func (s *Service) Step(ctx context.Context, id, name, st, detail string) error {
 }
 
 // Succeed marks the operation succeeded and stores the kind-specific
-// result, capped at 64 KiB.
+// result, capped at 64 KiB. Like Fail and FailWithResult it is recorded
+// even when ctx is already cancelled: the work is over either way, and an
+// operation left "running" by a shutdown would block later ones.
 func (s *Service) Succeed(ctx context.Context, id string, result any) error {
+	ctx = context.WithoutCancel(ctx)
 	b, err := json.Marshal(result)
 	if err != nil {
 		return err
@@ -188,6 +228,7 @@ func (s *Service) Succeed(ctx context.Context, id string, result any) error {
 // Fail marks the operation failed and stores the canonical apierr
 // code/message/details — never the raw cause text of an unknown error.
 func (s *Service) Fail(ctx context.Context, id string, err error) error {
+	ctx = context.WithoutCancel(ctx)
 	ae := apierr.From(err)
 	detail := apitypes.ErrorDetail{Code: ae.Code, Message: ae.Message, Details: ae.Details}
 	b, err := json.Marshal(detail)
@@ -213,6 +254,7 @@ func (s *Service) Fail(ctx context.Context, id string, err error) error {
 // result (guide §11.5: a rolled-back update carries
 // {"rolled_back":true}).
 func (s *Service) FailWithResult(ctx context.Context, id string, err error, result any) error {
+	ctx = context.WithoutCancel(ctx)
 	ae := apierr.From(err)
 	detail := apitypes.ErrorDetail{Code: ae.Code, Message: ae.Message, Details: ae.Details}
 	b, err := json.Marshal(detail)

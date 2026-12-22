@@ -5,6 +5,7 @@ package client
 import (
 	"context"
 	"net/url"
+	"time"
 
 	"github.com/RestlessDev/simple-container-agent/pkg/apitypes"
 )
@@ -100,6 +101,26 @@ func (c *Client) RotateKey(ctx context.Context) (*apitypes.RotateKeyResponse, er
 func (c *Client) Upgrade(ctx context.Context, req apitypes.UpgradeRequest) (*apitypes.Operation, error) {
 	var out apitypes.Operation
 	if err := c.do(ctx, "POST", "/v1/agent/upgrade", nil, req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// HostRestart reports the host's pending restart (guide §18.6).
+func (c *Client) HostRestart(ctx context.Context) (*apitypes.HostRestart, error) {
+	var out apitypes.HostRestart
+	if err := c.do(ctx, "GET", "/v1/agent/host-restart", nil, nil, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// ScheduleHostRestart moves the host's planned restart to at, normally to
+// delay it; at must not be later than latest_at (guide §18.6).
+func (c *Client) ScheduleHostRestart(ctx context.Context, at time.Time) (*apitypes.HostRestart, error) {
+	var out apitypes.HostRestart
+	req := apitypes.HostRestartRequest{ScheduledAt: at}
+	if err := c.do(ctx, "PUT", "/v1/agent/host-restart", nil, req, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil

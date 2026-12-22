@@ -180,3 +180,43 @@ func TestUpdate_AddingNestedRefusedWhenRangeTaken(t *testing.T) {
 		t.Fatalf("error = %+v, want conflict idmap_range", ed)
 	}
 }
+
+func builderReq() apitypes.DeploymentRequest {
+	return withProfile(happyReq(), "web", func(o *apitypes.ServiceOverlay) { o.Profile = apitypes.ProfileBuilder })
+}
+
+func TestBuilderProfile_RefusedWhenGateClosed(t *testing.T) {
+	env := newTestEngine(t)
+	// The nested gate does not open the builder profile.
+	env.e.deps.Features = fakeGate{open: map[string]bool{FeatureNestedContainers: true}, reason: "disabled in local config"}
+	ed := opError(t, createAndWait(t, env, builderReq()))
+	if ed.Code != apierr.PolicyViolation || !slices.Contains(violationRules(t, ed), apitypes.RuleBuilderNotAllowed) {
+		t.Fatalf("error = %+v, want policy_violation builder_not_allowed", ed)
+	}
+}
+
+// The builder profile adds two capabilities and its AppArmor profile to
+// the one service that asked, and changes nothing else.
+func TestBuilderProfile_LoosensOnlyWhatBuildahNeeds(t *testing.T) {
+	env := newTestEngine(t)
+	env.e.deps.Features = fakeGate{open: map[string]bool{FeatureImageBuilds: true}}
+	env.e.deps.BuilderAppArmorProfile = "scagent-builder"
+	if op := createAndWait(t, env, builderReq()); op.State != apitypes.OpSucceeded {
+		t.Fatalf("create = %s %s", op.State, op.ErrorJSON)
+	}
+	web, _ := env.fake.SpecFor("scagent-app-1-web-1")
+	db, _ := env.fake.SpecFor("scagent-app-1-db-1")
+	if !slices.Contains(web.CapAdd, "SYS_CHROOT") || !slices.Contains(web.CapAdd, "SETFCAP") || slices.Contains(web.CapAdd, "SYS_ADMIN") {
+		t.Fatalf("web caps = %v", web.CapAdd)
+	}
+	sec := web.Security
+	if sec == nil || sec.AppArmorProfile != "scagent-builder" || sec.LabelDisable || sec.SeccompProfilePath != "" || len(sec.Unmask) != 0 {
+		t.Fatalf("web security = %+v", sec)
+	}
+	if !web.NoNewPrivileges || len(web.Devices) != 0 || web.IDMap.Size != translate.UserNSBlock {
+		t.Fatalf("web nnp %v devices %v idmap %+v", web.NoNewPrivileges, web.Devices, web.IDMap)
+	}
+	if db.Security != nil || slices.Contains(db.CapAdd, "SETFCAP") {
+		t.Fatalf("db must keep the default hardening: %+v", db)
+	}
+}

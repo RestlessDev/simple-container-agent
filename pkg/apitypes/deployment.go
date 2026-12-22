@@ -283,9 +283,9 @@ func (r *DeploymentRequest) Validate() error {
 			}
 		}
 		switch svc.Profile {
-		case ProfileDefault, ProfileNested:
+		case ProfileDefault, ProfileNested, ProfileBuilder:
 		default:
-			ve.add("services."+name+".profile", `must be "" or "nested"`)
+			ve.add("services."+name+".profile", `must be "", "nested" or "builder"`)
 		}
 		if h := svc.BackupHooks; h != nil {
 			base := "services." + name + ".backup_hooks"

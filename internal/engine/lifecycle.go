@@ -635,6 +635,8 @@ func (e *Engine) lifecyclePlanImages(r *run, images map[string]string) (*transla
 		IDMap:          e.deployIDMap(r.ctx, r.depID),
 		Profiles:       profilesFor(r.req),
 		Nested:         e.nestedSettings(),
+
+		BuilderAppArmorProfile: e.deps.BuilderAppArmorProfile,
 	})
 }
 

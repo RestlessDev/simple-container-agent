@@ -109,6 +109,7 @@ func (m *Manager) ApplyNetworkOnly(ctx context.Context, raw []byte) (int64, bool
 		merged.MetricsURL = curB.MetricsURL
 		merged.BackupTargets = curB.BackupTargets
 		merged.FeatureFlags = curB.FeatureFlags
+		merged.HostRestarts = curB.HostRestarts
 	}
 	mergedRaw, err := json.Marshal(merged)
 	if err != nil {

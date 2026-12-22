@@ -191,3 +191,24 @@ func TestRecoverUpgrade_MissingJournalIsNoOp(t *testing.T) {
 		t.Fatalf("recoverUpgrade with no journal: %v", err)
 	}
 }
+
+// The watchdog may only roll back between the swap and the verdict.
+func TestUpgradeAwaitingVerdict(t *testing.T) {
+	dir := t.TempDir()
+	if UpgradeAwaitingVerdict(dir) {
+		t.Fatal("no journal: want false")
+	}
+	p := UpgradeJournalPath(dir)
+	if err := writeUpgradeJournal(p, upgradeJournal{OpID: "op_1", To: "0.2.0"}); err != nil {
+		t.Fatal(err)
+	}
+	if UpgradeAwaitingVerdict(dir) {
+		t.Fatal("not swapped yet: want false")
+	}
+	if err := setJournalSwapped(p, "op_1"); err != nil {
+		t.Fatal(err)
+	}
+	if !UpgradeAwaitingVerdict(dir) {
+		t.Fatal("swapped, unconfirmed: want true")
+	}
+}

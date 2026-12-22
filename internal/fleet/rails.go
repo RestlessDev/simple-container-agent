@@ -74,6 +74,9 @@ func (m *Manager) checkRails(ctx context.Context, b apitypes.SignedBundle) error
 		}
 		_ = name
 	}
+	if b.HostRestarts != nil && b.HostRestarts.Validate() != nil {
+		return &InvalidConfigError{Reason: ReasonMalformed}
+	}
 	// Rail 9: the signer must remain in cp_keys so the CP cannot lock
 	// itself out mid-rotation.
 	found := false

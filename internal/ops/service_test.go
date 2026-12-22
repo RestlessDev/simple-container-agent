@@ -428,3 +428,65 @@ func TestOps_WaitCapped120s(t *testing.T) {
 		t.Fatalf("Wait did not respect the 120 s cap")
 	}
 }
+
+// A shutdown cancels the context the work ran on; the outcome must still
+// be recorded, or the operation stays running forever.
+func TestOps_TerminalStateRecordedWithCancelledContext(t *testing.T) {
+	svc, _ := newOpsTest(t)
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	for name, finish := range map[string]func(id string) error{
+		apitypes.OpSucceeded: func(id string) error { return svc.Succeed(cancelled, id, nil) },
+		apitypes.OpFailed:    func(id string) error { return svc.Fail(cancelled, id, context.Canceled) },
+		apitypes.OpFailed + " with result": func(id string) error {
+			return svc.FailWithResult(cancelled, id, context.Canceled, map[string]any{"rolled_back": true})
+		},
+	} {
+		op, err := svc.Start(context.Background(), "app-1", apitypes.OpDeploymentDelete)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := finish(op.ID); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		got, err := svc.Get(context.Background(), op.ID)
+		if err != nil || !strings.HasPrefix(name, got.State) {
+			t.Fatalf("%s: state=%q err=%v", name, got.State, err)
+		}
+	}
+}
+
+func TestOps_FailInterruptedClosesOnlyUnfinished(t *testing.T) {
+	svc, _ := newOpsTest(t)
+	ctx := context.Background()
+	start := func(kind string) string {
+		op, err := svc.Start(ctx, "app-1", kind, "one")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return op.ID
+	}
+	done := start(apitypes.OpDeploymentCreate)
+	if err := svc.Succeed(ctx, done, nil); err != nil {
+		t.Fatal(err)
+	}
+	pending := start(apitypes.OpBackupCreate)
+	running := start(apitypes.OpDeploymentDelete)
+	if err := svc.Step(ctx, running, "one", apitypes.OpRunning, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	closed, err := svc.FailInterrupted(ctx)
+	if err != nil || len(closed) != 2 {
+		t.Fatalf("closed %v (%v), want the 2 unfinished", closed, err)
+	}
+	for _, id := range []string{pending, running} {
+		op, err := svc.Get(ctx, id)
+		if err != nil || op.State != apitypes.OpFailed || op.Error == nil || op.Error.Details["interrupted"] != true {
+			t.Fatalf("op %s = %+v (%v), want failed with details.interrupted", id, op, err)
+		}
+	}
+	if op, _ := svc.Get(ctx, done); op.State != apitypes.OpSucceeded {
+		t.Fatalf("finished op became %q", op.State)
+	}
+}

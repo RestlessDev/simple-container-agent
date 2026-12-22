@@ -163,12 +163,21 @@ type Deps struct {
 	// DiskWatch emits host.disk_low and prunes images under disk
 	// pressure (guide §14.4); nil skips it.
 	DiskWatch interface{ Run(context.Context) }
-	Server    APIServer
+	// HostRestart plans restarts of the host for updates (guide §18.6) and
+	// Housekeeping prunes the state database; nil skips them.
+	HostRestart  interface{ Run(context.Context) }
+	Housekeeping interface{ Run(context.Context) }
+	Server       APIServer
 
 	// RecoverUpgrade finishes an interrupted agent.upgrade operation in
 	// the process that restarts after the binary swap (task 46). It runs
 	// after the healthy-start steps; nil skips it (unit tests).
 	RecoverUpgrade func(ctx context.Context) error
+	// FailInterruptedOps closes the operations a previous process left
+	// pending or running. It runs after RecoverUpgrade (which may still
+	// complete one) and before anything can start a new operation; nil
+	// skips it (unit tests).
+	FailInterruptedOps func(ctx context.Context) error
 
 	// Notify sends a systemd readiness notification (sd_notify); nil
 	// disables it (tests, non-systemd runs).
@@ -282,6 +291,13 @@ func (a *App) Start(ctx context.Context) error {
 			a.log.Error("upgrade recovery", "err", err)
 		}
 	}
+	// Step 7c: close what else the previous process left unfinished.
+	// Best-effort for the same reason.
+	if a.deps.FailInterruptedOps != nil {
+		if err := a.deps.FailInterruptedOps(ctx); err != nil {
+			a.log.Error("close interrupted operations", "err", err)
+		}
+	}
 	// Step 8: background loops.
 	loopCtx, cancel := context.WithCancel(ctx)
 	a.mu.Lock()
@@ -298,6 +314,12 @@ func (a *App) Start(ctx context.Context) error {
 	}
 	if a.deps.DiskWatch != nil {
 		a.startLoop(loopCtx, a.deps.DiskWatch, "disk pressure watch")
+	}
+	if a.deps.HostRestart != nil {
+		a.startLoop(loopCtx, a.deps.HostRestart, "host restart")
+	}
+	if a.deps.Housekeeping != nil {
+		a.startLoop(loopCtx, a.deps.Housekeeping, "housekeeping")
 	}
 	// Step 9: API listener.
 	addr, err := a.listenAddr(ctx)

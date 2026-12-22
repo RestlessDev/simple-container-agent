@@ -98,7 +98,7 @@ The agent binary is generic: nothing about your CP is compiled in. A VM becomes 
    - `SCA_ADMIN_SSH_CIDRS`: comma-separated CIDRs that may still reach SSH once the agent applies its **default-deny firewall** (immediately after registration). **Leave it empty and SSH is closed for good** (console access only). Set it to your operator network or bastion.
    - `--setup-code`: the code from step 1. It is written to `/etc/scagent/setup-code` (mode `0600`) and deleted after a successful registration. The code is a secret: deliver user-data only through your provider's API, never by email or chat.
 
-   Other installer flags (`install.sh --help`): `--version V`, `--release-base URL`, `--data-device DEV`, `--no-data-disk`, `--cp-url URL --token T [--cp-pin sha256:…]` (instead of a setup code), `--no-register`, `--dry-run`, `--allow-old-podman`, `--allow-insecure-cp` (development only). Each flag has an `SCA_*` environment equivalent (`SCA_SETUP_CODE`, `SCA_VERSION`, `SCA_RELEASE_BASE`, `SCA_DATA_DEVICE`, `SCA_YES=1`, …).
+   Other installer flags (`install.sh --help`): `--version V`, `--release-base URL`, `--data-device DEV`, `--no-data-disk`, `--cp-url URL --token T [--cp-pin sha256:…]` (instead of a setup code), `--no-register`, `--dry-run`, `--no-auto-updates`, `--allow-old-podman`, `--allow-insecure-cp` (development only). Each flag has an `SCA_*` environment equivalent (`SCA_SETUP_CODE`, `SCA_VERSION`, `SCA_RELEASE_BASE`, `SCA_DATA_DEVICE`, `SCA_YES=1`, …).
 
 4. **What the installer does**, in order: preflight (root, systemd, architecture, kernel, cgroup v2, RAM, clock) → `apt-get update` and install Podman, nftables, WireGuard tools, XFS tools → storage (data disk / loopback / root) → Podman configuration, subordinate UID/GID range for user namespaces → kernel settings and the WireGuard module → download and verify the agent binary into `/usr/local/bin/scagent` → `/etc/scagent/config.yaml` (never overwritten if present) → systemd units `scagent.service`, `scagent-firewall.service`, `scagent-update.service` → **registration** (`scagent register`) → start the services → `scagent doctor` (the installer fails if any check fails). Output goes to `/var/log/cloud-init-output.log`.
 
@@ -130,7 +130,7 @@ Everything in the API guide below is implemented, with these exceptions. Do not 
 | Area | Status in v0.1 |
 |---|---|
 | Disk quotas | Volume quotas are XFS project quotas on each volume's directory: `volumes.<name>.quota_bytes` gives a volume its own limit (resizable with `PATCH`), `resources.disk_quota_bytes` is one limit shared by the stack's other named volumes, and `quota.exceeded` fires when a limit is reached. Per-service writable-layer quotas (`layer_quota_bytes`) are accepted but **not enforced**. The live-VM quota scenario (e2e scenario 5) must be re-run after the storage fix. |
-| Nested-containers profile, `allow_setuid`, `shm_size`, backup hooks (v0.2) | Implemented and unit-tested; the VM scenarios (`test/e2e/nested_test.go`: nested `podman run`/`build` as a non-root user, escape checks) have **not been run yet** on Ubuntu 24.04 / Debian 12. On Ubuntu 24.04, `kernel.apparmor_restrict_unprivileged_userns=1` may require `nested.apparmor_profile`; `scagent doctor` warns about it. |
+| Nested-containers profile, `allow_setuid`, `shm_size`, backup hooks (v0.2) | Implemented and unit-tested; on VMs, everything but running containers inside a `nested` service works. Nested `podman run` **fails** on Ubuntu 24.04 and Debian 12 with the default settings (Podman's AppArmor profile and seccomp block it). To build and push images inside a container use the `builder` profile, which needs none of that ([§12.5](#125-confinement-profiles-nested-containers-and-setuid)). |
 | Backup `retain` | A **count** only (no age-based retention); applied after scheduled backups. |
 | Incremental backups | Not available (planned). |
 | Verification | The full VM test matrix (Ubuntu 24.04 + Debian 12, data disk + loopback) and an install from a tagged GitHub release on a real cloud VM are still to be run for the `v0.1.0` tag. |
@@ -265,7 +265,7 @@ What the agent deliberately does **not** do: DNS, tenant TLS certificates, HTTP 
            the stack is stopped and the error is on the deployment and its operation.
 ```
 
-States reported on a deployment: `creating`, `running`, `stopped`, `updating`, `failed`, `deleting`. A failed update that could not be rolled back cleanly leaves the deployment `failed` with `last_error.details.rollback_failed: true`. Per-service states are Podman's container states (`created`, `running`, `paused`, `exited`, `stopped`, `dead`), with `stopped` reported for a service whose container does not exist; health is reported separately in `health`.
+States reported on a deployment: `creating`, `running`, `stopped`, `updating`, `failed`, `deleting`. A failed update that could not be rolled back cleanly leaves the deployment `failed` with `last_error.details.rollback_failed: true`. `running` means the deployment is meant to run and its last operation succeeded; it does not promise that every container is up. `services_down` lists the services that should be running and are not (crashed, or still being started again after a host restart). A service that finished its work (exit code 0 without `restart: always`) is not listed. Treat a deployment as healthy when it is `running` **and** `services_down` is absent. Per-service states are Podman's container states (`created`, `running`, `paused`, `exited`, `stopped`, `dead`), with `stopped` reported for a service whose container does not exist; health is reported separately in `health`.
 
 ---
 
@@ -620,7 +620,7 @@ Sent every `heartbeat_interval_s` (default 30). Signed by the agent.
   "uptime_s": 86400,
   "applied_generation": 42,
   "clock_skew_ms": -12,
-  "deployments": { "total": 12, "running": 9 },
+  "deployments": { "total": 12, "running": 9, "degraded": 1 },
   "capacity": { "memory_free_bytes": 3221225472, "cpu_free_millicores": 1500, "disk_free_bytes": 53687091200, "ports_free": 19800 },
   "tunnel": { "last_handshake": "2026-09-20T15:03:58Z" },
   "health": "ok",
@@ -629,6 +629,10 @@ Sent every `heartbeat_interval_s` (default 30). Signed by the agent.
 ```
 
 `clock_skew_ms` is the agent's clock minus yours, measured from the `Date` header of your previous heartbeat response (so it is `0` until the first reply, and accurate to about ±0.5 s plus half the round trip); keep your HTTP server's `Date` header on. Respond `200` with any small JSON body (or `204`). Your reply may include `"latest_generation": 43`; if it exceeds the agent's applied generation the agent pulls config immediately instead of waiting for its next interval. **Use `applied_generation` to show per-agent lag and alert on stragglers.**
+
+`deployments.running` counts deployments in state `running`; `degraded` (omitted when 0) counts those of them with a service in `services_down`.
+
+`host_restart` is present while the host needs a restart, for example after a kernel update: the state, the reasons and the planned time, in the shape shown in [§18.6](#186-planned-host-restarts).
 
 Missing heartbeats mean the agent, its tunnel, or its network is down, **not** that its containers stopped: running containers are owned by Podman and keep running through any CP outage.
 
@@ -1066,6 +1070,8 @@ All paths are relative to `/v1`. **Role** shows the minimum role: `read` (either
 | PUT | `/agent/webhooks` | admin | Register the event webhook URL. |
 | POST | `/agent/rotate-key` | admin | Rotate the agent's API/identity key. |
 | POST | `/agent/upgrade` | admin | Self-update the agent. |
+| GET | `/agent/host-restart` | read | Whether the host needs a restart, and when it is planned ([§18.6](#186-planned-host-restarts)). |
+| PUT | `/agent/host-restart` | admin | Move the planned host restart. |
 | POST | `/agent/decommission` | admin | Wipe everything. |
 | GET | `/agent/logs` | admin | The agent's own logs. |
 | GET | `/operations/{id}` | read | Operation status ([§9.3](#93-long-running-operations)). |
@@ -1253,7 +1259,7 @@ Logs, metrics, events and backups are documented in [§15](#15-logs-metrics-and-
 | `registry_auth[]` | array | `{server, sealed}`: sealed `{"username","password"}` for a registry. Used only when pulling from that registry host (`docker.io` and `index.docker.io` are treated as the same). |
 | `resources` | object | **Stack budget**: `memory_bytes`, `cpu_millicores`, `disk_quota_bytes`. Enforced through a parent cgroup and quotas: `disk_quota_bytes` is one XFS project quota shared by the stack's named volumes that have no `quota_bytes` of their own. |
 | `services.<name>.resources` | object | Per-service `memory_bytes`, `cpu_millicores`, `cpu_shares`, `pids_limit`, `layer_quota_bytes` (writable-layer disk quota). |
-| `services.<name>.profile` | string | `""` (default hardening) or `"nested"`: run containers inside this service ([§12.5](#125-confinement-profiles-nested-containers-and-setuid)). |
+| `services.<name>.profile` | string | `""` (default hardening), `"nested"`: run containers inside this service, or `"builder"`: build images inside it with Buildah ([§12.5](#125-confinement-profiles-nested-containers-and-setuid)). |
 | `services.<name>.allow_setuid` | boolean | Turn off `no-new-privileges` for this service so setuid programs such as `sudo` work ([§12.5](#125-confinement-profiles-nested-containers-and-setuid)). |
 | `services.<name>.backup_hooks` | object | `{pre: [argv], post: [argv], timeout_s}`: commands run in this service around a `consistency: "hooks"` backup ([§16.3](#163-taking-a-backup)). |
 | `services.<name>.ports[]` | array | Per published port: `container_port`, `protocol` (`tcp`/`udp`), `kind` (`http`/`tcp`/`udp`), `hostnames[]` (informational), `groups[]` (proxy groups allowed to reach it, default `["default"]`). |
@@ -1452,7 +1458,7 @@ The agent implements a **subset** of the Compose Specification. Anything outside
 | `secrets` | Sourced from `env_secret` | Mounted through Podman secrets. `file:` rejected. |
 | `depends_on` | Yes | `service_started`, `service_healthy`, `service_completed_successfully`. |
 | `healthcheck` | Yes | |
-| `restart` | Yes | `no`, `always`, `on-failure[:n]`, `unless-stopped`. |
+| `restart` | Yes | `no`, `always`, `on-failure[:n]`, `unless-stopped`. It decides what happens when a container **exits**. After a **host** restart every container that was running is started again, whatever its policy; one that had already finished stays finished. |
 | `networks` | Within the stack | Stack-scoped names, `aliases`, `internal`. `external`, `host`, `none` rejected. Services reach each other by service name. |
 | `deploy.resources.limits`, `mem_limit`, `cpus`, `pids_limit` | As requests | Clamped by the overlay and agent policy. |
 | `shm_size` | Yes | Size of `/dev/shm` (`1g`, `512m`, bytes); default 64 MiB. Capped by the agent's `limits.max_shm_bytes` (default 2 GiB, `shm_too_large`) and by the service's memory limit, since shared memory counts against it (`shm_exceeds_memory`). Browser desktops typically need `1g`. |
@@ -1500,6 +1506,15 @@ Two per-service overlay settings relax the hardening of [§12.2](#122-container-
 | `/proc` masking | default | `/proc/*` unmasked (`/proc/sys` stays read-only) |
 | PID limit | default (512) | `limits.nested_pids_limit` (default 4096) unless compose sets `pids_limit` |
 | User namespace | 65,536 ids | **5 blocks (327,680 ids)** for the whole deployment |
+
+**Building images: `profile: "builder"`.** A lighter profile for a service that only builds and pushes images with Buildah. Its three gates are the local `features.image_builds`, the fleet flag `feature_flags.image_builds` and the request; a closed gate is `builder_not_allowed`. It adds the capabilities `SYS_CHROOT` and `SETFCAP` (inside the deployment's user namespace) and swaps Podman's AppArmor profile for `scagent-builder`, which allows mounts. Everything else stays at the default: `no-new-privileges`, seccomp, no devices, no `SYS_ADMIN`, one id block. Use the vfs driver and chroot isolation:
+
+```sh
+buildah bud --storage-driver=vfs --isolation=chroot -t registry.example.com/app:1 .
+buildah push --storage-driver=vfs registry.example.com/app:1
+```
+
+The `scagent-builder` profile runs in AppArmor's complain mode, because AppArmor cannot express one of the mounts Buildah makes: its `deny` rules (writes to sensitive `/proc` and `/sys` paths) are enforced, anything else is allowed by AppArmor and limited by the user namespace, capabilities and seccomp. vfs copies every layer in full, so give the service enough disk. Steps in a `RUN` run with the service's own rights.
 
 **Subordinate ids.** In a deployment with a nested service, container ids 0–65,535 are the container's own users and the rest are free for the containers it starts. The nested service gets `SCA_NESTED_SUBID_START` (65536) and `SCA_NESTED_SUBID_COUNT` (262144) in its environment: write them to `/etc/subuid` and `/etc/subgid` for the user that runs Podman (for example `coder:65536:262144`) at container start, rather than hard-coding the numbers.
 
@@ -1641,7 +1656,7 @@ Response `Content-Type: application/x-ndjson`, one JSON object per line:
 - `Accept: text/event-stream` with `follow=true` streams Server-Sent Events instead (`data: {…}` per line).
 - Logs of a stopped container remain available until the deployment is deleted.
 - Lines longer than 1 MiB are truncated with a `… [truncated]` suffix; invalid UTF-8 is replaced. Treat `line` as untrusted user data when rendering it.
-- The agent retains logs with size-capped rotation (default 50 MiB × 3 files per container), so a chatty container cannot fill the disk. Old lines are gone once rotated.
+- Each container's log is capped (50 MiB by default, local `logs.max_size`), so a chatty container cannot fill the disk. When the log reaches the cap Podman starts it over, and the older lines are gone: collect logs you must keep with `follow=true`. The cap is set when a container is created, so containers created by an agent before v0.2 get it on their next `redeploy`.
 - A follow stream ends when the client disconnects, the deployment is deleted, or after at most one hour. Reconnect with `since=<last ts>`.
 - The agent's own logs: `GET /agent/logs` (admin).
 
@@ -1708,7 +1723,7 @@ Notes: `cpu_percent` is relative to one core (a service using two cores fully sh
 ```
 
 - `seq` increases monotonically (and survives agent restarts); use it as your cursor. `follow=true` streams. To resume: pass `since` = the last `seq` you processed.
-- Events are persisted (a ring of about 10 000 events or 7 days). If you fall behind further than that, you will miss some: **re-list deployments to resynchronize**. An `overflow` event may tell you a follow stream was dropped for being too slow.
+- Events are persisted (a ring of about 10 000 events or 7 days; finished operations are also kept for 7 days). If you fall behind further than that, you will miss some: **re-list deployments to resynchronize**. An `overflow` event may tell you a follow stream was dropped for being too slow.
 - Payloads carry identifiers, names, states and exit codes only; never secrets, environment values or log text.
 
 | Type | Meaning |
@@ -1722,6 +1737,10 @@ Notes: `cpu_percent` is relative to one core (a service using two cores fully sh
 | `backup.completed`, `backup.failed` | Scheduled or requested backups (`data.backup_id`, `data.target`; completed adds `bytes`, `volumes`, `duration_s`, `restarted`). |
 | `config.applied` | A fleet-config generation was applied (`data.generation`). |
 | `agent.upgraded` | Self-update finished. |
+| `host.restart_needed` | An installed update needs a host restart. `data` is the `host_restart` object of [§18.6](#186-planned-host-restarts), as for the next two. |
+| `host.restart_scheduled` | A host restart was planned or moved (`data.scheduled_at`, `data.latest_at`, `data.scheduled_by`). |
+| `host.restarting` | The host is about to restart. |
+| `host.restarted` | The host is back, whatever restarted it. `data`: `planned`, `booted_at`, `deployments` (`total`, `running`, `degraded`), `not_running` (ids of deployments that did not come back completely). |
 
 #### Webhooks
 
@@ -2015,7 +2034,8 @@ A JSON document **signed by a CP key**:
 | `overlay`, `core_endpoint` | Overlay CIDR and the `host:port` agents dial (DNS names re-resolved every 60 s). |
 | `proxy_groups` | Named groups of proxy identities ([§17.2](#172-proxy-groups)). |
 | `api_sources` | **Direct mode only:** who may reach the API port. In WireGuard mode the API is reachable only from peers marked `"api": true` (normally the core) and only on the tunnel interface. |
-| `feature_flags` | Toggles: `exec`, `allow_setuid`, `nested_containers`. An operator's local settings can forbid what the CP enables, never the reverse: `allow_setuid` and `nested_containers` need `true` here **and** locally; `exec` is on when allowed locally unless you set it to `false`. |
+| `feature_flags` | Toggles: `exec`, `allow_setuid`, `nested_containers`, `image_builds`. An operator's local settings can forbid what the CP enables, never the reverse: `allow_setuid`, `nested_containers` and `image_builds` need `true` here **and** locally; `exec` is on when allowed locally unless you set it to `false`. |
+| `host_restarts` | Optional. Lets agents restart their host for updates that need it, in a nightly window ([§18.6](#186-planned-host-restarts)). Absent or `"enabled": false`: the need is reported and nothing restarts. |
 | `backup_targets` | Same shape as `PUT /agent/backup-targets`; stored on apply. |
 | `heartbeat_interval_s`, `webhook_url`, `metrics_url` | Applied on the next interval / delivery. |
 | `min_agent_version` | An agent older than this reports `status: degraded` in `GET /agent/health` and heartbeats (reason `agent version … is below the fleet minimum …`); it keeps serving. Upgrade it with `POST /agent/upgrade`. |
@@ -2061,7 +2081,7 @@ Rollout pattern: upgrade a canary, wait for `GET /agent/health` = `ok` and the n
 
 ### 18.2 Local configuration vs remote configuration
 
-`/etc/scagent/config.yaml` on the VM holds **local, non-overridable** settings (safety rails, listen ports, limits, overcommit, allowlists, whether persisted secrets, `exec`, `allow_setuid` or `nested_containers` are permitted, `limits.max_shm_bytes`, the `nested.*` profile settings). Your CP-pushed configuration is stored separately and can only operate inside those bounds.
+`/etc/scagent/config.yaml` on the VM holds **local, non-overridable** settings (safety rails, listen ports, limits, overcommit, allowlists, whether persisted secrets, `exec`, `allow_setuid` or `nested_containers` are permitted, `features.host_restarts`, `limits.max_shm_bytes`, the `nested.*` profile settings). Your CP-pushed configuration is stored separately and can only operate inside those bounds.
 
 ### 18.3 Key rotation
 
@@ -2080,6 +2100,69 @@ Rotate an **agent's** identity with `POST /agent/rotate-key`. The response conta
 ### 18.5 State loss
 
 Agents are replaceable: **your CP holds each deployment's spec, and backups hold the data.** Volume data is not backed up unless backups are configured; cloud disk snapshots of the data volume are a complementary option. If a VM dies, create a new VM (new setup code) and restore deployments from backups.
+
+### 18.6 Planned host restarts
+
+The installer turns on automatic security updates. Some of them (a new kernel, libc) take effect only after a restart. The agent notices, tells you, plans the restart for a quiet hour, and lets you move it, so you can warn the people affected and give them a chance to delay.
+
+**Turn it on** by adding a policy to the fleet config ([§17.1](#171-the-fleet-config-bundle)). Only `enabled` is required; the other values shown are the defaults:
+
+```json
+"host_restarts": {
+  "enabled": true,
+  "window_start": "03:00",
+  "window_minutes": 60,
+  "timezone": "UTC",
+  "notice_hours": 24,
+  "max_delay_hours": 168
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `window_start`, `window_minutes`, `timezone` | The nightly window, in an IANA time zone. Each agent uses its own fixed minute in it, so a fleet does not restart all at once. |
+| `notice_hours` | The least time between noticing the need and the planned restart (0 to 720). |
+| `max_delay_hours` | How far past the first planned time you may move the restart, in total (0 to 720). |
+
+Without a policy the agent reports the need and never restarts the host. An operator can forbid planned restarts on a host with local `features.host_restarts: false`; `capabilities.host_restarts` in `GET /agent/info` shows that setting. A policy with an invalid value makes the whole bundle `invalid_config`.
+
+**The object.** `GET /agent/host-restart`, the heartbeat's `host_restart` and the data of the `host.restart_needed`, `host.restart_scheduled` and `host.restarting` events all have this shape:
+
+```json
+{
+  "state": "scheduled",
+  "reasons": ["linux-image-6.8.0-90-generic"],
+  "needed_since": "2026-12-22T06:41:00Z",
+  "scheduled_at": "2026-12-24T03:17:00Z",
+  "latest_at": "2026-12-31T03:17:00Z",
+  "scheduled_by": "agent"
+}
+```
+
+| `state` | Meaning |
+|---|---|
+| `not_needed` | Nothing to do. The heartbeat leaves `host_restart` out. |
+| `needed` | A restart is needed and none is planned, because planned restarts are off. |
+| `scheduled` | The host restarts at `scheduled_at`. `scheduled_by` is `agent` or `control_plane`. |
+| `restarting` | The host is going down. |
+
+`reasons` lists the packages that asked for the restart and can be empty.
+
+**What your CP does:**
+
+1. When a heartbeat carries `state: "scheduled"`, or on `host.restart_scheduled`, tell the owners of the deployments on that agent: the time, the reason, and that they can delay it until `latest_at`.
+2. To move it, call `PUT /agent/host-restart` with `{"scheduled_at": "2026-12-26T03:00:00Z"}`. Any future time up to `latest_at` is accepted, earlier or later than the current one, inside the window or not. The answer is the updated object, the next heartbeat confirms it, and `host.restart_scheduled` is emitted. You can move it as often as you like; `latest_at` does not move.
+3. On `host.restarted`, check `not_running`, and tell the owners it is done. Expect missed heartbeats and an unreachable agent for a few minutes in between.
+
+`PUT` errors: `400 invalid_request` for a time in the past or after `latest_at`; `409 conflict` with `details.reason` `not_needed` (no restart is needed), `not_enabled` (planned restarts are off) or `restarting` (too late).
+
+**No answer means yes.** If nobody responds, or your CP cannot be reached, the restart happens at the planned time.
+
+**At the planned time** the agent waits up to 30 minutes for running operations (backups included) and package installs to finish. If they do not, it moves the restart to the next night. Once `latest_at` has passed it stops waiting and restarts anyway. A planned time that was missed by more than an hour, because the agent was not running, moves to the next night. The containers are stopped by the normal shutdown, so they get their stop signal.
+
+**Afterwards** the firewall and the tunnel come up first, then every container that was running, on the same host ports. When the deployments have settled, or after 5 minutes at most, the agent emits `host.restarted`.
+
+From a shell: `scactl host-restart` shows the plan and `scactl host-restart --at 2026-12-26T03:00:00Z` moves it.
 
 ---
 

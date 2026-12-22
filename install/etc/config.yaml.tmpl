@@ -34,3 +34,10 @@ features:
   # (Podman inside the container: SYS_ADMIN inside its user namespace,
   # /dev/fuse, /dev/net/tun). Leave off for untrusted tenants.
   nested_containers: false
+  # image_builds: let the CP give a service the "builder" profile (build
+  # images inside the container with Buildah; loosens AppArmor for it).
+  image_builds: false
+  # host_restarts: let the control plane's fleet config (host_restarts) plan
+  # restarts of this host when an installed update needs one. Nothing
+  # restarts until it sends a policy.
+  host_restarts: true

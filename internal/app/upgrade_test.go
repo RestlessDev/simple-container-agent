@@ -3,10 +3,19 @@
 package app
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -188,5 +197,98 @@ func TestUpgrade_JournalWrittenAtStartAndClearedOnFailure(t *testing.T) {
 	}
 	if _, err := readUpgradeJournal(jp); err == nil {
 		t.Fatal("journal not cleaned after the operation finished")
+	}
+}
+
+// serveRelease serves a one-file release tarball and prepares u to accept
+// it: installed old binary, passing self-test, allowed host.
+func serveRelease(t *testing.T, u *Upgrader, fr *sys.FakeRunner, k testUpgradeKeys) apitypes.UpgradeRequest {
+	t.Helper()
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	if err := tw.WriteHeader(&tar.Header{Name: "scagent", Mode: 0o755, Size: 3}); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = tw.Write([]byte("new"))
+	_ = tw.Close()
+	_ = gz.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(buf.Bytes())
+	}))
+	t.Cleanup(srv.Close)
+	u.AllowedHosts, u.AllowInsecureEndpoint = []string{"127.0.0.1"}, true
+	u.JournalPath = filepath.Join(t.TempDir(), "upgrade-journal.json")
+	if err := os.WriteFile(filepath.Join(u.BinDir, "scagent"), []byte("old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	staged := filepath.Join(u.StagingDir, "scagent.new")
+	fr.On(staged, "version").Return(sys.Result{}, nil)
+	fr.On(staged, "config", "check").Return(sys.Result{}, nil)
+	sum := sha256.Sum256(buf.Bytes())
+	return signedUpgrade(k, "0.2.0", srv.URL, hex.EncodeToString(sum[:]))
+}
+
+// A successful upgrade must not wait for its own operation in the drain,
+// must record the swap before restarting, and must leave the verdict to
+// the process that starts next.
+func TestUpgrade_SwapsRestartsAndLeavesVerdictToSuccessor(t *testing.T) {
+	u, opsSvc, _, fr, k := newUpgrader(t)
+	req := serveRelease(t, u, fr, k)
+	atRestart := make(chan upgradeJournal, 1)
+	u.Restart = func(context.Context) error {
+		jn, _ := readUpgradeJournal(u.JournalPath)
+		atRestart <- jn
+		return nil
+	}
+	// An unrelated operation does not count as a running upgrade (it is
+	// waited for in the drain instead).
+	other, err := opsSvc.Start(context.Background(), "app-1", apitypes.OpDeploymentDelete)
+	if err != nil {
+		t.Fatal(err)
+	}
+	op, err := u.Upgrade(context.Background(), req)
+	if err != nil {
+		t.Fatalf("Upgrade with an unrelated operation in flight: %v", err)
+	}
+	if err := opsSvc.Succeed(context.Background(), other.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case jn := <-atRestart:
+		if jn.OpID != op.ID || !jn.Swapped {
+			t.Fatalf("journal at restart = %+v, want op %s swapped", jn, op.ID)
+		}
+	case <-time.After(10 * time.Second):
+		got, _ := opsSvc.Get(context.Background(), op.ID)
+		t.Fatalf("restart never requested; op = %+v", got)
+	}
+	if b, _ := os.ReadFile(filepath.Join(u.BinDir, "scagent")); string(b) != "new" {
+		t.Fatalf("bin = %q, want new", b)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if got, _ := opsSvc.Get(context.Background(), op.ID); got.State == apitypes.OpSucceeded || got.State == apitypes.OpFailed {
+		t.Fatalf("op already %q before the new process confirmed it", got.State)
+	}
+	if err := recoverUpgrade(context.Background(), opsSvc, nil, u.JournalPath, "0.2.0", nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := opsSvc.Get(context.Background(), op.ID); got.State != apitypes.OpSucceeded {
+		t.Fatalf("op after recovery = %q, want succeeded", got.State)
+	}
+}
+
+// The restart must not block: systemctl would be killed with the agent.
+func TestUpgradeRunner_RestartIsQueuedAndChecksExitCode(t *testing.T) {
+	u, _, _, fr, _ := newUpgrader(t)
+	fr.On("systemctl", "--no-block", "restart", "scagent").Return(sys.Result{ExitCode: 1, Stderr: []byte("refused")}, nil)
+	if err := (upgradeRunner{u: u}).Restart(context.Background()); err == nil || !strings.Contains(err.Error(), "refused") {
+		t.Fatalf("err = %v, want the systemctl failure", err)
+	}
+	// Killed by the very restart it requested: not a failure.
+	u, _, _, fr, _ = newUpgrader(t)
+	fr.On("systemctl", "--no-block", "restart", "scagent").Return(sys.Result{ExitCode: -1}, nil)
+	if err := (upgradeRunner{u: u}).Restart(context.Background()); err != nil {
+		t.Fatalf("systemctl killed by the restart: %v", err)
 	}
 }

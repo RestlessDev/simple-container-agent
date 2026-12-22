@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/RestlessDev/simple-container-agent/internal/apierr"
+	"github.com/RestlessDev/simple-container-agent/internal/ops"
 	"github.com/RestlessDev/simple-container-agent/internal/podman"
 	"github.com/RestlessDev/simple-container-agent/pkg/apitypes"
 )
@@ -98,6 +99,11 @@ func (e *Engine) runExec(opID, depID string, req apitypes.ExecRequest, container
 		Timeout:   timeout,
 		MaxOutput: maxOut,
 	})
+	if ctx.Err() != nil {
+		// Shutdown. The client may still have returned a (partial) result
+		// without an error; the command did not run to its end.
+		err = ops.ErrInterrupted()
+	}
 	if err != nil {
 		if ferr := e.deps.Ops.Fail(ctx, opID, err); ferr != nil {
 			e.deps.Log.Error("ops fail", "op", opID, "err", ferr)

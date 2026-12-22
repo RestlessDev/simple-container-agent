@@ -50,6 +50,7 @@ func Default() Config {
 			Exec:           false,
 			IPv6:           false,
 			PersistSecrets: true,
+			HostRestarts:   true,
 		},
 		Nested: NestedConfig{IDMapBlocks: 5},
 		Disk: DiskConfig{

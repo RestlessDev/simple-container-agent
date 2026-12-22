@@ -45,6 +45,15 @@ main() {
 		rm -f /etc/containers/storage.conf
 	fi
 
+	sca_log "removing the automatic update settings"
+	rm -f /etc/apt/apt.conf.d/60scagent
+
+	sca_log "removing AppArmor profile"
+	if [ -f /etc/apparmor.d/scagent-builder ]; then
+		apparmor_parser -R /etc/apparmor.d/scagent-builder 2>/dev/null || true
+		rm -f /etc/apparmor.d/scagent-builder
+	fi
+
 	sca_log "removing sysctl and modules fragments"
 	rm -f /etc/sysctl.d/99-scagent.conf
 	rm -f /etc/modules-load.d/scagent.conf

@@ -25,7 +25,7 @@ type upgradeJournal struct {
 	OpID string `json:"op"`
 	From string `json:"from"`
 	To   string `json:"to"`
-	// Swapped is set once the binary swap (and restart) completed; a
+	// Swapped is set once the binary swap completed, before the restart; a
 	// successor process that finds the old binary running afterwards can
 	// tell "rolled back" (swapped) from "interrupted before the swap".
 	Swapped bool `json:"swapped,omitempty"`
@@ -36,6 +36,22 @@ func (u *Upgrader) journalPath() string {
 		return u.JournalPath
 	}
 	return filepath.Join(u.StagingDir, "upgrade-journal.json")
+}
+
+// UpgradeJournalPath is where the agent journals a running upgrade. It is
+// in the data dir, not the staging dir: the unit's private /var/tmp is
+// deleted when the service stops, and the next process needs it.
+func UpgradeJournalPath(dataDir string) string {
+	return filepath.Join(dataDir, "upgrade-journal.json")
+}
+
+// UpgradeAwaitingVerdict reports whether an upgrade swapped the binary and
+// no process has confirmed or rejected it yet. Only then does a failing
+// agent mean a failed upgrade; scagent.prev alone does not, because it is
+// kept after a successful one.
+func UpgradeAwaitingVerdict(dataDir string) bool {
+	jn, err := readUpgradeJournal(UpgradeJournalPath(dataDir))
+	return err == nil && jn.Swapped
 }
 
 func writeUpgradeJournal(path string, jn upgradeJournal) error {

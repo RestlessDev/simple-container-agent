@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/RestlessDev/simple-container-agent/internal/apierr"
@@ -50,12 +51,17 @@ type Upgrader struct {
 	// ExtraKeys are additional operator-approved release public keys.
 	ExtraKeys [][]byte
 	// JournalPath overrides the upgrade journal location. Defaults to
-	// <StagingDir>/upgrade-journal.json (tests only).
+	// <StagingDir>/upgrade-journal.json; production must set it, because the
+	// journal has to survive a service restart.
 	JournalPath string
 }
 
-// upgradeRunner adapts the app seams to selfupdate.Runner.
-type upgradeRunner struct{ u *Upgrader }
+// upgradeRunner adapts the app seams to selfupdate.Runner for one
+// agent.upgrade operation.
+type upgradeRunner struct {
+	u    *Upgrader
+	opID string
+}
 
 // Drainer pauses/resumes the reconciler around the binary swap.
 type Drainer interface {
@@ -85,15 +91,30 @@ func (r upgradeRunner) InFlightOps(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	return len(lst), nil
+	n := 0
+	for _, op := range lst {
+		if op.ID != r.opID { // the upgrade must not wait for itself
+			n++
+		}
+	}
+	return n, nil
 }
 
 func (r upgradeRunner) Restart(ctx context.Context) error {
 	if r.u.Restart != nil {
 		return r.u.Restart(ctx)
 	}
-	_, err := r.u.Run.Run(ctx, sys.Cmd{Name: "systemctl", Args: []string{"restart", "scagent"}})
-	return err
+	// systemctl runs in the agent's own cgroup, so the restart it asks for
+	// also kills it. --no-block narrows that window but does not close it:
+	// being killed by a signal (exit -1) means the restart is under way.
+	res, err := r.u.Run.Run(ctx, sys.Cmd{Name: "systemctl", Args: []string{"--no-block", "restart", "scagent"}})
+	if err != nil {
+		return err
+	}
+	if res.ExitCode > 0 {
+		return fmt.Errorf("systemctl restart scagent: exit %d: %s", res.ExitCode, strings.TrimSpace(string(res.Stderr)))
+	}
+	return nil
 }
 
 func (r upgradeRunner) Health(ctx context.Context) bool { return true }
@@ -104,7 +125,7 @@ func (r upgradeRunner) Health(ctx context.Context) bool { return true }
 // handler answers 202 + Location.
 func (u *Upgrader) Upgrade(ctx context.Context, req apitypes.UpgradeRequest) (apitypes.Operation, error) {
 	sreq := pubReq(req)
-	up := u.newUpdater()
+	up := u.newUpdater("")
 	if err := up.Validate(sreq); err != nil {
 		return apitypes.Operation{}, mapValidationError(err)
 	}
@@ -117,7 +138,7 @@ func (u *Upgrader) Upgrade(ctx context.Context, req apitypes.UpgradeRequest) (ap
 			&selfupdate.ErrInvalidRequest{Parameter: "signature", Reason: err.Error()})
 	}
 	// Reject overlapping upgrades (guide §10.7: 409 operation_in_progress).
-	if _, running, err := u.Ops.InFlight(ctx, ""); err != nil {
+	if _, running, err := u.Ops.InFlightKind(ctx, apitypes.OpAgentUpgrade); err != nil {
 		return apitypes.Operation{}, err
 	} else if running {
 		return apitypes.Operation{}, apierr.NewCode(apierr.OperationInProgress, "an upgrade is already running")
@@ -133,23 +154,25 @@ func (u *Upgrader) Upgrade(ctx context.Context, req apitypes.UpgradeRequest) (ap
 	if err := writeUpgradeJournal(u.journalPath(), upgradeJournal{
 		OpID: op.ID, From: u.versionFrom(), To: sreq.Version,
 	}); err != nil {
-		_ = u.Ops.Fail(ctx, op.ID, err)
+		u.fail(ctx, op.ID, err)
 		return apitypes.Operation{}, fmt.Errorf("app: upgrade journal: %w", err)
 	}
 	// The upgrade op outlives the HTTP request (202 accepted); a detached
 	// context keeps the binary swap and its terminal op write alive after
 	// the handler returns (same class as the backup op fix).
-	go u.run(context.WithoutCancel(ctx), op.ID, up, sreq)
+	go u.run(context.WithoutCancel(ctx), op.ID, u.newUpdater(op.ID), sreq)
 	return op, nil
 }
 
-func (u *Upgrader) newUpdater() *selfupdate.Updater {
+// newUpdater builds the updater for operation opID (empty when only the
+// synchronous checks are needed).
+func (u *Upgrader) newUpdater(opID string) *selfupdate.Updater {
 	drainTimeout := u.DrainTimeout
 	if drainTimeout <= 0 {
 		drainTimeout = 60 * time.Second
 	}
 	return &selfupdate.Updater{
-		Runner:                upgradeRunner{u},
+		Runner:                upgradeRunner{u: u, opID: opID},
 		Run:                   u.Run.Run,
 		BinDir:                u.BinDir,
 		StagingDir:            u.StagingDir,
@@ -160,6 +183,10 @@ func (u *Upgrader) newUpdater() *selfupdate.Updater {
 		RestartAfterSwap:      u.RestartAfterSwap,
 		RestartFn:             u.Restart,
 		ExtraKeys:             u.ExtraKeys,
+		// Recorded before the restart: a successor that finds the old
+		// version running can then tell "rolled back" from "never swapped"
+		// (task 46).
+		OnSwapped: func() error { return setJournalSwapped(u.journalPath(), opID) },
 	}
 }
 
@@ -170,22 +197,33 @@ func (u *Upgrader) versionFrom() string {
 	return version.Version
 }
 
+// fail records a failed upgrade. The operation only carries the public
+// error ("internal error" for an unknown cause), so the cause is logged.
+func (u *Upgrader) fail(ctx context.Context, opID string, cause error) {
+	if u.Log != nil {
+		u.Log.Error("agent upgrade failed", "op", opID, "err", cause)
+	}
+	if err := u.Ops.Fail(ctx, opID, cause); err != nil && u.Log != nil {
+		u.Log.Error("ops fail", "op", opID, "err", err)
+	}
+}
+
 func (u *Upgrader) run(ctx context.Context, opID string, up *selfupdate.Updater, req selfupdate.Request) {
 	res, err := up.Update(ctx, req)
 	if err != nil {
+		u.fail(ctx, opID, err)
 		_ = clearUpgradeJournal(u.journalPath(), opID)
-		if res != nil && res.RolledBack {
-			_ = u.Ops.FailWithResult(ctx, opID, err, map[string]any{"rolled_back": true})
-			return
-		}
-		_ = u.Ops.Fail(ctx, opID, err)
 		return
 	}
-	// The binary swap (and restart) completed. Record it before marking
-	// the operation so a restarted process that finds this operation
-	// still unfinished can distinguish "rolled back" from "never
-	// swapped" (task 46).
-	_ = setJournalSwapped(u.journalPath(), opID)
+	if up.RestartAfterSwap || up.RestartFn != nil {
+		// The restart is only queued. Whether the upgrade worked is for
+		// the process that comes up next to say (recoverUpgrade), so the
+		// operation and its journal stay open.
+		if u.Log != nil {
+			u.Log.Info("agent binary swapped; restarting", "op", opID, "from", res.From, "to", res.To)
+		}
+		return
+	}
 	_ = u.Ops.Succeed(ctx, opID, res)
 	_ = clearUpgradeJournal(u.journalPath(), opID)
 }

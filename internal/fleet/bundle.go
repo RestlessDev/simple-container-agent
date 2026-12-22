@@ -144,6 +144,22 @@ func (m *Manager) FeatureFlags(ctx context.Context) map[string]bool {
 	return b.FeatureFlags
 }
 
+// HostRestarts returns the applied bundle's host_restarts policy, nil when
+// none is applied or it sets none (guide §18.6).
+func (m *Manager) HostRestarts(ctx context.Context) *apitypes.HostRestartPolicy {
+	raw, ok, err := m.Store.Bundle(ctx)
+	if err != nil || !ok {
+		return nil
+	}
+	var b struct {
+		HostRestarts *apitypes.HostRestartPolicy `json:"host_restarts"`
+	}
+	if json.Unmarshal(raw, &b) != nil {
+		return nil
+	}
+	return b.HostRestarts
+}
+
 // assignedOverlay returns the overlay CIDR the agent was assigned at
 // registration (guide §17.4 rail 2).
 func (m *Manager) assignedOverlay(ctx context.Context) (netip.Prefix, error) {

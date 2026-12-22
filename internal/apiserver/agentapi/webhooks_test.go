@@ -38,6 +38,7 @@ type testEnv struct {
 	rot  *fakeRotator
 	dec  *fakeDecommissioner
 	up   *fakeUpgrader
+	hr   fakeHostRestart
 	feat *fakeFeatures
 }
 
@@ -86,6 +87,7 @@ func newTestEnv(t *testing.T) *testEnv {
 		Rotator:      env.rot,
 		Decommission: env.dec,
 		Upgrader:     env.up,
+		HostRestart:  &env.hr,
 		Features:     env.feat,
 		Clock:        clk,
 		Version:      "0.1.0",

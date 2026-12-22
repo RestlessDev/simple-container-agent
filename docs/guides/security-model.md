@@ -53,14 +53,21 @@ vulnerability, see `SECURITY.md`.
   host, the metadata service, private ranges or the overlay (README
   §13.5).
 - Relaxations are opt-in three times over (README §12.5): the operator's
-  local `features.allow_setuid` / `features.nested_containers` (default
-  off, and the ceiling), the CP's fleet `feature_flags`, and a per-service
-  overlay request signed by a pinned CP key. Compose text can never ask
-  for them.
+  local `features.allow_setuid` / `features.nested_containers` /
+  `features.image_builds` (default off, and the ceiling), the CP's fleet
+  `feature_flags`, and a per-service overlay request signed by a pinned
+  CP key. Compose text can never ask for them.
 - `allow_setuid` only turns off `no-new-privileges`: a process can become
   root inside the container, which in the deployment's user namespace is
   an unprivileged host user with the default capabilities, seccomp and
   LSM confinement.
+- The `builder` profile adds `SYS_CHROOT` and `SETFCAP` inside the user
+  namespace and replaces Podman's AppArmor profile with
+  `scagent-builder`, which allows mounts and enforces only its `deny`
+  rules (complain mode). `no-new-privileges`, seccomp, the user
+  namespace, cgroup limits and network isolation are unchanged. AppArmor
+  is no longer a second barrier for that service, so the user namespace
+  and seccomp carry the isolation.
 - The `nested` profile adds `SYS_ADMIN` inside the user namespace,
   `/dev/fuse`, `/dev/net/tun`, `label=disable` and unmasked `/proc/*`, and
   widens the deployment's id range to five blocks. The user namespace,
@@ -109,6 +116,17 @@ vulnerability, see `SECURITY.md`.
   the agent was installed from, check the checksum, then atomically swap keeping
   `scagent.prev`. A binary that does not report healthy back in 60 seconds
   is rolled back.
+
+### Host updates
+
+- The installer turns on automatic security updates. Updates that need a
+  restart are reported to the CP and, when its fleet config allows it,
+  applied by a planned restart. A plan can be delayed by at most
+  `max_delay_hours` (7 days by default), so a host cannot be left on an old
+  kernel by repeated delays.
+- Moving the restart needs an admin key, like every other change. The
+  signed fleet config turns the feature on; local
+  `features.host_restarts: false` forbids it.
 
 ## Test coverage
 

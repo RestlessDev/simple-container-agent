@@ -34,6 +34,17 @@ Start with `scagent doctor` on the VM (one line per check: podman, state, identi
 | `409 host_disk_low` | Free disk below `disk.low_free_percent`; a `host.disk_low` event was emitted and unused images pruned. Free space. |
 | `422 image_pull_failed` | Wrong image name, missing `registry_auth`, or registry not in `features.registry_allowlist`. |
 | `422 post_deploy_failed` | The script failed; output is in the operation result. |
+| `state: running` but the app is down | Look at `services_down` and the service's `exit_code`. A service that crashed without a `restart` policy stays down until you start or redeploy it. |
+
+## Host restarts
+
+| Symptom | Cause / fix |
+|---|---|
+| `host_restart.state` stays `needed` | No `host_restarts` policy with `"enabled": true` in the fleet config, or `features.host_restarts: false` on the host (`409` `reason: not_enabled`). |
+| The planned time moved to the next night | An operation or package install was still running 30 minutes after it, the agent was not running then, or the restart failed. `journalctl -u scagent` has the reason. |
+| `400` on `PUT /agent/host-restart` | The time is in the past or after `latest_at`. |
+| A deployment is in `not_running` after a restart | A service did not come back within 5 minutes. The agent keeps trying: check `services_down`, then the service's logs. |
+| Security updates do not install | `systemctl list-timers 'apt-daily*'`, `/var/log/unattended-upgrades/`; `systemctl status unattended-upgrades` shows whether the unit is masked. |
 
 ## Backups
 

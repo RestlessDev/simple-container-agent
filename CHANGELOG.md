@@ -25,16 +25,54 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   (`nested.idmap_blocks`, default 5) with `SCA_NESTED_SUBID_START/COUNT`.
   Capabilities `nested_containers` and `allow_setuid`; `scagent doctor`
   check; installer loads `fuse` and `tun`.
+- `services.<name>.profile: "builder"` (build and push images inside the
+  container with Buildah) behind local `features.image_builds` + fleet
+  flag + host preflight (`builder_not_allowed`): `SYS_CHROOT`, `SETFCAP`
+  and the `scagent-builder` AppArmor profile, which the installer loads.
+  Hosts installed earlier need the installer run again. Capability
+  `image_builds`; `scagent doctor` check.
 - Backup `consistency: hooks`: `services.<name>.backup_hooks`
   (`pre`/`post` argv, `timeout_s`); `hook_warnings` in the result and the
   `backup.completed` event.
+- Planned host restarts (guide §18.6): the agent reports when an update
+  needs a restart (heartbeat `host_restart`, `host.restart_needed`), plans
+  it in the nightly window of the fleet config's `host_restarts` policy
+  with 24 h of notice, and `PUT /v1/agent/host-restart` moves it. Running
+  operations finish first; `host.restarted` reports whether every
+  deployment came back. Off until a policy is sent; local
+  `features.host_restarts: false` forbids it. `scactl host-restart`.
+- The installer turns on automatic security updates (`--no-auto-updates`
+  to decline). Hosts installed earlier need the installer run again.
+- `services_down` on deployments and `deployments.degraded` in the
+  heartbeat: services that should be running and are not.
 - `409 insufficient_capacity` with `resource: "idmap"`; `409 conflict`
   `reason: "idmap_range"` when a nested profile cannot widen in place.
 
 ### Fixed
+- The container log limit never reached Podman, so logs grew without end.
+  It applies to containers created from now on.
+- Containers without a `restart` policy stayed down after a host restart
+  while their deployment said `running`. What was running comes back.
+- The reconciler always saw exit code 0, so `restart: on-failure`
+  containers were not restarted after a crash.
+- Old events, finished operations and idempotency keys were never deleted
+  from the state database.
 - `capabilities.disk_quota` reported `true` without project quotas.
 - `feature_flags.exec: false` in fleet config did not turn exec off.
 - Backup manifests carried the long version string as `agent_version`.
+- Restore refused a volume that contained an absolute symlink, or a
+  relative one pointing out of the volume. Symlinks are restored as they
+  were, with their owner.
+- Self-update could not work with the shipped unit: `/usr/local/bin` was
+  read-only for the agent, the new binary was renamed across mounts, the
+  upgrade waited for its own operation, and its journal was lost on
+  restart. Existing installs need the new `scagent.service` once.
+- The upgrade watchdog rolls back only an unconfirmed upgrade. It would
+  have restored `scagent.prev` on any agent crash after a good one.
+- Failed upgrades log their cause, and the agent resumes reconciling.
+- Operations interrupted by an agent restart are marked failed
+  (`details.interrupted`) instead of staying `running`, and only a
+  running upgrade blocks a new one.
 
 ## v0.1 (unreleased candidate)
 

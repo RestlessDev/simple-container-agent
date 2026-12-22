@@ -62,6 +62,7 @@ func (r *Reconciler) observeDesired(ctx context.Context) (DesiredState, error) {
 				Name:        svc.Name,
 				ContainerID: svc.ContainerID,
 				Restart:     restarts[svc.Name],
+				LastState:   svc.State,
 				SpecHash:    svc.SpecHash,
 			})
 		}

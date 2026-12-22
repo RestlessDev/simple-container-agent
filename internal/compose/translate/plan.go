@@ -29,11 +29,15 @@ type Input struct {
 	Profiles map[string]ServiceProfile
 	// Nested configures the nested profile (used when a service has it).
 	Nested NestedSettings
+	// BuilderAppArmorProfile is the AppArmor profile of services with the
+	// builder profile; "" on hosts without AppArmor.
+	BuilderAppArmorProfile string
 }
 
 // ServiceProfile is one service's confinement relaxations (guide §12.5).
 type ServiceProfile struct {
 	Nested      bool // profile "nested": run containers inside
+	Builder     bool // profile "builder": build images inside
 	AllowSetuid bool // no-new-privileges off (implied by Nested)
 }
 

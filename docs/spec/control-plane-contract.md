@@ -12,7 +12,7 @@ What a control plane (CP) must implement so agents can register, stay in sync an
 | Endpoint | Purpose | Reference |
 |---|---|---|
 | `POST {u}/api/agents/register` | Body: `token`, `agent` (version, machine/instance ids), `public_keys` (`sign`, `enc`, `wg`, `tls_spki`), `labels`, `facts`. Validate the token (single use, unexpired, bound to the VM record), allocate a tunnel IP, write the agent's peer file on the core, answer `agent_id`, `cp` keys and client pins, `tunnel`, the first signed `fleet_config`, `heartbeat_interval_s`, `webhook_url`. `401` for any bad token, `409` if the VM is already registered, `422` for unacceptable facts. | §5.3, §5.4; `cpkit.Registrar` |
-| `POST {u}/api/agents/{agent_id}/heartbeat` | Liveness, version, `applied_generation`, capacity summary. Reply `200`/`204`; optionally `{"latest_generation": N}` to trigger an immediate config pull. | §5.3; `cpkit.HeartbeatHandler` |
+| `POST {u}/api/agents/{agent_id}/heartbeat` | Liveness, version, `applied_generation`, capacity summary, `deployments` (`total`, `running`, `degraded`), and `host_restart` while the host needs a restart (§18.6). Reply `200`/`204`; optionally `{"latest_generation": N}` to trigger an immediate config pull. | §5.3; `cpkit.HeartbeatHandler` |
 | `GET {u}/api/agents/{agent_id}/config` | The current signed fleet-config bundle for that agent, with `ETag`; `304` when unchanged. | §5.3, §17; `cpkit.ConfigHandler` |
 | `POST <webhook_url>` *(optional)* | Signed event batches `{agent_id, events[]}`; at-least-once, dedupe by `(agent_id, seq)`; `2xx` acknowledges. | §15.3; `cpkit.VerifyWebhook`, `cpkit.SeqDeduper` |
 | `POST <metrics_url>` *(optional)* | Signed metrics batches. | §15.2 |
@@ -23,7 +23,8 @@ What a control plane (CP) must implement so agents can register, stay in sync an
 - **The core:** WireGuard hub on a stable endpoint, one peer file per agent (§4.3); remove it on decommission.
 - **Setup codes and provisioning:** issue codes, render cloud-init, bind tokens to VM records (README *Deploying agents to new VMs*).
 - **Fleet config:** increasing generations, signed over the canonical JSON you send (§17.1); push with `PUT /v1/agent/config`, serve for pull, watch `applied_generation`.
-- **Feature gates:** enable `feature_flags` (`exec`, `allow_setuid`, `nested_containers`) only on agents whose `capabilities` show the operator allowed them; request `allow_setuid` / `profile: "nested"` per service in the overlay, never in compose (§12.5).
+- **Feature gates:** enable `feature_flags` (`exec`, `allow_setuid`, `nested_containers`, `image_builds`) only on agents whose `capabilities` show the operator allowed them; request `allow_setuid` / `profile: "nested"` / `profile: "builder"` per service in the overlay, never in compose (§12.5).
+- **Host restarts** *(optional)*: set `host_restarts` in the fleet config to allow planned restarts, tell the affected organizations when a heartbeat or `host.restart_scheduled` announces one, and pass a delay on with `PUT /v1/agent/host-restart` up to `latest_at`. Without an answer the restart happens as planned (§18.6).
 - **Desired state:** deployment specs, tenant secrets (sealed per agent, §8), routing table `hostname → (tunnel_ip, host_port)` (§13), custom-domain ownership checks, public L4 port allocations.
 - **Reconciliation:** idempotency keys, operation tracking, event cursors, periodic re-listing (§19).
 - **Backups:** targets and recipients, unwrapping data keys and re-sealing them for restores (§16).

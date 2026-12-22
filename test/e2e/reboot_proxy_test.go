@@ -53,7 +53,7 @@ func cpClientKey(t *testing.T) apitypes.CPKey {
 func deployNginxOnce(t *testing.T, c *client.Client) string {
 	t.Helper()
 	id := "e2e-" + randSuffix()
-	t.Cleanup(func() { _, _ = c.DeleteDeployment(context.Background(), id, client.WithPurgeVolumes(true)) })
+	purgeOnCleanup(t, id)
 	op, err := c.CreateDeployment(context.Background(), apitypes.DeploymentRequest{
 		DeploymentID: id,
 		Compose:      nginxCompose,
@@ -165,6 +165,8 @@ func TestE2E_ProxyGroupUpdate(t *testing.T) {
 	}
 	registerAgent(t)
 	c := newClient(t, env.AgentURL())
+	waitAgentUp(t, c)
+	gen := time.Now().Unix() // above every generation another test pushed
 
 	// Build and sign a fleet config with a distinct, newer generation.
 	signKey := loadSignKey(t)
@@ -189,7 +191,7 @@ func TestE2E_ProxyGroupUpdate(t *testing.T) {
 	// Rail 9 requires the signer to appear in cp_keys, so include it.
 	cpPub := signKey.Public().(ed25519.PublicKey)
 	base := apitypes.FleetConfig{
-		Generation: 9000,
+		Generation: gen,
 		DataPath:   "direct",
 		Overlay:    apitypes.Overlay{CIDR: "10.0.0.0/16", ListenPort: 0},
 		CPKeys: []apitypes.CPKey{
@@ -213,7 +215,7 @@ func TestE2E_ProxyGroupUpdate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("put config: %v", err)
 	}
-	if !applied.Changed && applied.AppliedGeneration != 9000 {
+	if !applied.Changed && applied.AppliedGeneration != gen {
 		// A re-push of the same generation may be a no-op, but the sil defined
 		// generation must at least be accepted.
 		t.Logf("config applied: changed=%v generation=%d", applied.Changed, applied.AppliedGeneration)
@@ -222,12 +224,12 @@ func TestE2E_ProxyGroupUpdate(t *testing.T) {
 	// The agent's info must now report the new applied_generation.
 	genOK := waitFor(t, 30*time.Second, func() bool {
 		info, err := c.AgentInfo(context.Background())
-		return err == nil && info.AppliedGeneration >= 9000
+		return err == nil && info.AppliedGeneration >= gen
 	})
 	if !genOK {
 		// The API may track generation slightly differently; accept the
 		// config.applied event as the success signal instead.
-		t.Logf("applied_generation not >= 9000 within 30s (event path used)")
+		t.Logf("applied_generation not >= gen within 30s (event path used)")
 	}
 
 	// A stale (younger) generation must be rejected.

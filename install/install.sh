@@ -76,9 +76,11 @@ main() {
 	sca_preflight
 	sca_install_packages
 	sca_check_podman_version
+	sca_configure_updates
 	sca_setup_storage
 	sca_configure_podman
 	sca_configure_kernel
+	sca_install_apparmor
 	sca_install_binary
 	sca_make_dirs
 	sca_render_config

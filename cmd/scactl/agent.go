@@ -4,9 +4,11 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/RestlessDev/simple-container-agent/pkg/apitypes"
 )
@@ -109,6 +111,48 @@ func upgradeCmd(args []string, stdout, stderr io.Writer) int {
 		return apiError(stderr, "upgrade", err)
 	}
 	return writeOperation(stdout, stderr, op)
+}
+
+// hostRestartCmd implements `scactl host-restart [--at RFC3339]`: show the
+// host's pending restart, or move it.
+func hostRestartCmd(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("host-restart", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	var g globalFlags
+	addGlobalFlags(fs, &g)
+	at := fs.String("at", "", "move the planned restart to this time (RFC 3339)")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	var when time.Time
+	if *at != "" {
+		var err error
+		if when, err = time.Parse(time.RFC3339, *at); err != nil {
+			fmt.Fprintf(stderr, "host-restart: --at: %v\n", err)
+			return 2
+		}
+	}
+	c, err := newClient(&g)
+	if err != nil {
+		fmt.Fprintf(stderr, "host-restart: %v\n", err)
+		return 1
+	}
+	var st *apitypes.HostRestart
+	if when.IsZero() {
+		st, err = c.HostRestart(context.Background())
+	} else {
+		st, err = c.ScheduleHostRestart(context.Background(), when)
+	}
+	if err != nil {
+		return apiError(stderr, "host-restart", err)
+	}
+	enc := json.NewEncoder(stdout)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(st); err != nil {
+		fmt.Fprintf(stderr, "host-restart: %v\n", err)
+		return 1
+	}
+	return 0
 }
 
 // decommissionCmd implements `scactl decommission --confirm AGENT_ID`:

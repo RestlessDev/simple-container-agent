@@ -232,3 +232,102 @@ func mustDecompressZstd(t *testing.T, z []byte) []byte {
 	}
 	return raw.Bytes()
 }
+
+// TestTarUntar_KeepsSymlinksVerbatim: links that only resolve inside the
+// container (absolute, or climbing out of the volume) are ordinary volume
+// content and must come back exactly as they were.
+func TestTarUntar_KeepsSymlinksVerbatim(t *testing.T) {
+	links := map[string]string{
+		"sh":            "/bin/busybox",
+		"dangling":      "/no/such/file",
+		"d/up":          "../sibling",
+		"d/out":         "../../../etc/hostname",
+		"etc-directory": "/etc",
+	}
+	src := t.TempDir()
+	if err := os.Mkdir(filepath.Join(src, "d"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, target := range links {
+		if err := os.Symlink(target, filepath.Join(src, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var buf bytes.Buffer
+	if err := TarVolume(context.Background(), src, &buf, TarOptions{}); err != nil {
+		t.Fatalf("TarVolume: %v", err)
+	}
+	dst := t.TempDir()
+	if err := UntarVolume(context.Background(), &buf, dst, UntarOptions{}); err != nil {
+		t.Fatalf("UntarVolume: %v", err)
+	}
+	for name, want := range links {
+		if got, err := os.Readlink(filepath.Join(dst, name)); err != nil || got != want {
+			t.Errorf("%s -> %q (%v), want %q", name, got, err, want)
+		}
+	}
+}
+
+// TestUntar_NeverWritesThroughSymlink: an archive that plants a link out of
+// the volume and then addresses entries through it must fail and leave the
+// outside untouched.
+func TestUntar_NeverWritesThroughSymlink(t *testing.T) {
+	outside := t.TempDir()
+	victim := filepath.Join(outside, "victim")
+	if err := os.WriteFile(victim, []byte("original"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(victim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dst := t.TempDir()
+	rel, err := filepath.Rel(dst, outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := func(target string) tar.Header {
+		return tar.Header{Name: "link", Typeflag: tar.TypeSymlink, Linkname: target}
+	}
+	for name, hdrs := range map[string][]tar.Header{
+		"file under absolute link":  {link(outside), {Name: "link/new", Mode: 0o644, Typeflag: tar.TypeReg}},
+		"file under relative link":  {link(rel), {Name: "link/new", Mode: 0o644, Typeflag: tar.TypeReg}},
+		"overwrite through link":    {link(victim), {Name: "link", Mode: 0o777, Typeflag: tar.TypeReg}},
+		"directory under link":      {link(outside), {Name: "link/newdir", Mode: 0o755, Typeflag: tar.TypeDir}},
+		"directory in place of it":  {link(outside), {Name: "link", Mode: 0o777, Typeflag: tar.TypeDir}},
+		"hardlink from link":        {link(outside), {Name: "hard", Typeflag: tar.TypeLink, Linkname: "link/victim"}},
+		"hardlink into link":        {{Name: "in", Mode: 0o644, Typeflag: tar.TypeReg}, link(outside), {Name: "link/new", Typeflag: tar.TypeLink, Linkname: "in"}},
+		"symlink created under one": {link(outside), {Name: "link/new", Typeflag: tar.TypeSymlink, Linkname: "x"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var buf bytes.Buffer
+			tw := tar.NewWriter(&buf)
+			for i := range hdrs {
+				if err := tw.WriteHeader(&hdrs[i]); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := tw.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.RemoveAll(filepath.Join(dst, "link")); err != nil {
+				t.Fatal(err)
+			}
+			_ = os.Remove(filepath.Join(dst, "in"))
+			if err := UntarVolume(context.Background(), bytes.NewReader(mustCompressZstd(t, buf.Bytes())), dst, UntarOptions{}); err == nil {
+				t.Error("extraction succeeded, want an error")
+			}
+			ents, err := os.ReadDir(outside)
+			if err != nil || len(ents) != 1 {
+				t.Errorf("outside dir changed: %v (%v)", ents, err)
+			}
+			after, err := os.Stat(victim)
+			if err != nil || after.Mode() != before.Mode() || !after.ModTime().Equal(before.ModTime()) {
+				t.Errorf("victim metadata changed: %v (%v)", after, err)
+			}
+			if b, _ := os.ReadFile(victim); string(b) != "original" {
+				t.Errorf("victim content changed: %q", b)
+			}
+		})
+	}
+}

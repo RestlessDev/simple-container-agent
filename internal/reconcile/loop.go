@@ -32,6 +32,11 @@ type Deps struct {
 	Clock    sys.Clock
 	Cfg      config.Config
 	Log      *slog.Logger
+	// BootTime is when the host booted; zero turns off restarting what a
+	// host restart stopped.
+	BootTime time.Time
+	// HostStopping reports that the host is shutting down; nil means never.
+	HostStopping func(ctx context.Context) bool
 }
 
 // FirewallSync is the subset of the firewall applier the reconciler
@@ -66,6 +71,7 @@ func New(d Deps) *Reconciler {
 			Crashlooping: map[string]bool{},
 			Orphans:      map[string]time.Time{},
 			OOMEmitted:   map[string]bool{},
+			Resume:       map[string]bool{},
 		},
 	}
 }
@@ -234,8 +240,14 @@ func (r *Reconciler) Pass(ctx context.Context) (PassReport, error) {
 	if err != nil {
 		return PassReport{}, err
 	}
+	// While the host shuts down, systemd stops the containers. Recording
+	// that (or repairing it) would lose which ones to bring back.
+	if r.deps.HostStopping != nil && anyStopped(desired, observed) && r.deps.HostStopping(ctx) {
+		return PassReport{}, nil
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.noteInterrupted(desired, observed)
 
 	// Load persisted crashlooping marks and clear the ones the CP acted
 	// on (the deployment was updated after the mark).
@@ -271,6 +283,48 @@ func (r *Reconciler) Pass(ctx context.Context) (PassReport, error) {
 	return report, nil
 }
 
+// findContainer returns the observed container of a service, or nil.
+func findContainer(observed Observed, depID, svc string) *ObservedContainer {
+	for i, c := range observed.Containers {
+		if c.Labels[translate.LabelDeployment] == depID && c.Labels[translate.LabelService] == svc {
+			return &observed.Containers[i]
+		}
+	}
+	return nil
+}
+
+// anyStopped reports whether a container that was running at the last
+// pass no longer is.
+func anyStopped(desired DesiredState, observed Observed) bool {
+	for _, d := range desired.Deployments {
+		for _, svc := range d.Services {
+			if c := findContainer(observed, d.ID, svc.Name); svc.LastState == "running" && c != nil && c.State != "running" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// noteInterrupted remembers the services a host restart stopped until
+// they run again. The stored state cannot carry that: the first pass
+// after the boot overwrites it, and a start may need several tries.
+func (r *Reconciler) noteInterrupted(desired DesiredState, observed Observed) {
+	for _, d := range desired.Deployments {
+		for i := range d.Services {
+			svc := &d.Services[i]
+			key := serviceKey(d.ID, svc.Name)
+			c := findContainer(observed, d.ID, svc.Name)
+			switch {
+			case d.Desired != apitypes.StateRunning || c == nil || c.State == "running" || !c.StartedAt.Before(r.deps.BootTime):
+				delete(r.hist.Resume, key)
+			case interrupted(*c, svc, r.deps.BootTime):
+				r.hist.Resume[key] = true
+			}
+		}
+	}
+}
+
 // persistObserved caches the observed container states in the services
 // table (the last-observed state GET /deployments serves). A container
 // that is missing maps to "" (the engine's convention for unknown).
@@ -278,13 +332,12 @@ func (r *Reconciler) persistObserved(ctx context.Context, desired DesiredState, 
 	for _, d := range desired.Deployments {
 		for _, svc := range d.Services {
 			state := ""
-			for _, c := range observed.Containers {
-				if c.Labels[translate.LabelDeployment] == d.ID && c.Labels[translate.LabelService] == svc.Name {
-					state = c.State
-					break
-				}
+			c := findContainer(observed, d.ID, svc.Name)
+			if c != nil {
+				state = c.State
 			}
-			if err := r.deps.Store.UpdateServiceState(ctx, d.ID, svc.Name, state); err != nil {
+			isDown := down(d, svc, c, r.hist.Resume[serviceKey(d.ID, svc.Name)])
+			if err := r.deps.Store.UpdateServiceState(ctx, d.ID, svc.Name, state, isDown); err != nil {
 				return err
 			}
 		}

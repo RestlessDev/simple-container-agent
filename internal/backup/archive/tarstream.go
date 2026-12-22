@@ -160,9 +160,12 @@ func writeDirTree(ctx context.Context, root *os.Root, rel string, tw *tar.Writer
 
 // UntarVolume streams r (zstd-compressed tar) into dir, applying the new
 // deployment's uid/gid offsets. It is zip-slip safe: entries whose cleaned
-// path escapes dir, absolute paths, absolute/escaping symlink targets,
-// hardlinks pointing outside, devices and fifos are rejected. Symlink
-// creation is no-follow via os.Root.
+// path escapes dir, absolute paths, hardlinks pointing outside, devices
+// and fifos are rejected. Symlinks are restored verbatim, whatever they
+// point to: a volume may legitimately hold links such as
+// /etc/alternatives/x that only resolve inside the container. They are
+// never followed out of dir, because every write goes through os.Root,
+// which refuses a path that leaves the root through a link.
 func UntarVolume(ctx context.Context, r io.Reader, dir string, opts UntarOptions) error {
 	zr, err := zstd.NewReader(r)
 	if err != nil {
@@ -203,11 +206,12 @@ func UntarVolume(ctx context.Context, r io.Reader, dir string, opts UntarOptions
 				return err
 			}
 		case tar.TypeSymlink:
-			if !safeSymlinkTarget(hdr.Linkname) {
-				return fmt.Errorf("archive: unsafe symlink target %q for %q", hdr.Linkname, name)
-			}
 			if err := root.Symlink(hdr.Linkname, name); err != nil {
 				return fmt.Errorf("archive: symlink %q -> %q: %w", name, hdr.Linkname, err)
+			}
+			// The link itself, never its target.
+			if hdr.Uid >= 0 && hdr.Gid >= 0 {
+				_ = root.Lchown(name, hdr.Uid+opts.UIDOffset, hdr.Gid+opts.GIDOffset)
 			}
 		case tar.TypeLink:
 			old, ok := safeName(hdr.Linkname)
@@ -265,18 +269,4 @@ func safeName(name string) (string, bool) {
 		return "", false
 	}
 	return cleaned, true
-}
-
-// safeSymlinkTarget accepts relative targets that do not escape the root
-// via ".."; absolute targets and ".."-prefixed targets are rejected.
-// (os.Root additionally refuses any link target that would escape it.)
-func safeSymlinkTarget(target string) bool {
-	if target == "" {
-		return true
-	}
-	if path.IsAbs(target) {
-		return false
-	}
-	cleaned := path.Clean(target)
-	return cleaned != ".." && !strings.HasPrefix(cleaned, "../")
 }

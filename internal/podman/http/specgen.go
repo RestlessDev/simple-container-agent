@@ -3,8 +3,6 @@
 package http
 
 import (
-	"strconv"
-
 	"github.com/RestlessDev/simple-container-agent/internal/podman"
 )
 
@@ -167,7 +165,9 @@ func buildSpecGenerator(s podman.ContainerSpec) map[string]any {
 	if s.Log.Driver != "" {
 		lc := map[string]any{"driver": s.Log.Driver}
 		if s.Log.MaxSizeBytes > 0 {
-			lc["options"] = map[string]any{"max-size": strconv.FormatInt(s.Log.MaxSizeBytes, 10)}
+			// libpod reads the limit from size; it ignores a max-size option,
+			// which only the podman command line understands.
+			lc["size"] = s.Log.MaxSizeBytes
 		}
 		g["log_configuration"] = lc
 	}

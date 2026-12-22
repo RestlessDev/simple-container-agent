@@ -20,6 +20,7 @@ func localFeatures(cfg config.Config) map[string]bool {
 		"exec":                         cfg.Features.Exec,
 		engine.FeatureAllowSetuid:      cfg.Features.AllowSetuid,
 		engine.FeatureNestedContainers: cfg.Features.NestedContainers,
+		engine.FeatureImageBuilds:      cfg.Features.ImageBuilds,
 	}
 }
 
@@ -30,11 +31,12 @@ type fleetFlags interface {
 
 // featureGate implements engine.FeatureGate: a feature is usable only
 // when the local config allows it, the fleet config enables it, and
-// (for the nested profile) the host preflight passes.
+// (for the nested and builder profiles) the host preflight passes.
 type featureGate struct {
 	cfg       config.Config
 	fleet     fleetFlags
 	preflight func() (bool, string) // nested-containers host checks
+	builder   func() (bool, string) // image-builds host checks
 }
 
 func (g featureGate) Feature(ctx context.Context, name string) (bool, string) {
@@ -53,7 +55,45 @@ func (g featureGate) Feature(ctx context.Context, name string) (bool, string) {
 			return false, "host preflight failed: " + why
 		}
 	}
+	if name == engine.FeatureImageBuilds && g.builder != nil {
+		if ok, why := g.builder(); !ok {
+			return false, "host preflight failed: " + why
+		}
+	}
 	return true, ""
+}
+
+// builderAppArmor is the AppArmor profile of builder services, installed
+// by the installer (install/etc/apparmor-builder).
+const builderAppArmor = "scagent-builder"
+
+// builderAppArmorProfile returns the profile builder services must use:
+// none on a host without AppArmor, where naming one makes Podman fail.
+func builderAppArmorProfile(root string) string {
+	b, err := os.ReadFile(filepath.Join(root, "/sys/module/apparmor/parameters/enabled"))
+	if err != nil || strings.TrimSpace(string(b)) != "Y" {
+		return ""
+	}
+	return builderAppArmor
+}
+
+// builderPreflight checks that the builder AppArmor profile is loaded
+// where one is needed.
+func builderPreflight(root string) (bool, string) {
+	name := builderAppArmorProfile(root)
+	if name == "" {
+		return true, ""
+	}
+	b, err := os.ReadFile(filepath.Join(root, "/sys/kernel/security/apparmor/profiles"))
+	if err != nil {
+		return false, "cannot list the loaded AppArmor profiles: " + err.Error()
+	}
+	for _, l := range strings.Split(string(b), "\n") {
+		if strings.HasPrefix(l, name+" (") {
+			return true, ""
+		}
+	}
+	return false, "AppArmor profile " + name + " is not loaded (run the installer again)"
 }
 
 // nestedPreflight checks what the nested profile needs from the host:
@@ -92,11 +132,13 @@ func nestedAppArmorNote(cfg config.Config, root string) string {
 
 // capabilities is the capability map of /agent/info and registration
 // facts (guide §10.1).
-func capabilities(cfg config.Config, quotaOK, nestedOK bool) map[string]bool {
+func capabilities(cfg config.Config, quotaOK, nestedOK, builderOK bool) map[string]bool {
 	return map[string]bool{
 		"compose": true, "wireguard": !cfg.Wireguard.AllowDirect,
-		"disk_quota": quotaOK, "backup": true, "cgroup_v2": true, "exec": cfg.Features.Exec,
+		"host_restarts": cfg.Features.HostRestarts,
+		"disk_quota":    quotaOK, "backup": true, "cgroup_v2": true, "exec": cfg.Features.Exec,
 		engine.FeatureAllowSetuid:      cfg.Features.AllowSetuid,
 		engine.FeatureNestedContainers: cfg.Features.NestedContainers && nestedOK,
+		engine.FeatureImageBuilds:      cfg.Features.ImageBuilds && builderOK,
 	}
 }

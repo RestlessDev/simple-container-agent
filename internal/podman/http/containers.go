@@ -148,6 +148,15 @@ func (c *Client) InspectContainer(ctx context.Context, id string) (podman.Contai
 	return info, nil
 }
 
+// unixTime maps libpod's list timestamps; zero and Go's zero time (a
+// large negative number) mean "never".
+func unixTime(s int64) time.Time {
+	if s <= 0 {
+		return time.Time{}
+	}
+	return time.Unix(s, 0).UTC()
+}
+
 // ListContainers maps GET /containers/json?all=true&filters=... The
 // filters value is JSON {"label":["k=v",...]} URL-encoded exactly once.
 func (c *Client) ListContainers(ctx context.Context, labels map[string]string) ([]podman.ContainerInfo, error) {
@@ -170,7 +179,11 @@ func (c *Client) ListContainers(ctx context.Context, labels map[string]string) (
 		Image  string            `json:"Image"`
 		State  string            `json:"State"`
 		Labels map[string]string `json:"Labels"`
-		Ports  []struct {
+		// Unix seconds here, unlike inspect.
+		ExitCode  int   `json:"ExitCode"`
+		StartedAt int64 `json:"StartedAt"`
+		ExitedAt  int64 `json:"ExitedAt"`
+		Ports     []struct {
 			ContainerPort int    `json:"container_port"`
 			HostPort      int    `json:"host_port"`
 			HostIp        string `json:"host_ip"`
@@ -192,6 +205,10 @@ func (c *Client) ListContainers(ctx context.Context, labels map[string]string) (
 			Image:  r.Image,
 			State:  mapState(r.State),
 			Labels: r.Labels,
+
+			ExitCode:   r.ExitCode,
+			StartedAt:  unixTime(r.StartedAt),
+			FinishedAt: unixTime(r.ExitedAt),
 		}
 		for _, p := range r.Ports {
 			ci.Ports = append(ci.Ports, podman.PortPublish{

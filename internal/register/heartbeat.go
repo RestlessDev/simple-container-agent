@@ -35,6 +35,7 @@ type HeartbeatState struct {
 	LastHandshake     *time.Time
 	Health            string
 	DegradedReasons   []string
+	HostRestart       *apitypes.HostRestart // nil: no restart needed
 }
 
 // Heartbeater sends periodic signed heartbeats to the CP and triggers
@@ -117,6 +118,7 @@ func (h *Heartbeater) Beat(ctx context.Context) error {
 		Tunnel:            apitypes.HeartbeatTunnel{LastHandshake: st.LastHandshake},
 		Health:            st.Health,
 		DegradedReasons:   st.DegradedReasons,
+		HostRestart:       st.HostRestart,
 	})
 	if err != nil {
 		return err

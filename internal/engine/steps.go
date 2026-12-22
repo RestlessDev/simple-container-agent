@@ -488,6 +488,8 @@ func (e *Engine) demandPlan(r *run) (*translate.Plan, error) {
 		Log:            e.deps.Cfg.Logs,
 		Profiles:       profilesFor(r.req),
 		Nested:         e.nestedSettings(),
+
+		BuilderAppArmorProfile: e.deps.BuilderAppArmorProfile,
 	})
 }
 
@@ -510,6 +512,8 @@ func (e *Engine) realPlan(r *run) (*translate.Plan, error) {
 		IDMap:          idMap,
 		Profiles:       profilesFor(r.req),
 		Nested:         e.nestedSettings(),
+
+		BuilderAppArmorProfile: e.deps.BuilderAppArmorProfile,
 	})
 }
 

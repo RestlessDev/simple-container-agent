@@ -620,3 +620,99 @@ func TestPause_MakesPassANoOpAndResumes(t *testing.T) {
 		return false
 	})
 }
+
+// serviceRow returns the stored row of a service.
+func serviceRow(t *testing.T, env *testEnv, name string) state.Service {
+	t.Helper()
+	svcs, err := env.st.ListServices(context.Background(), "app-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range svcs {
+		if s.Name == name {
+			return s
+		}
+	}
+	t.Fatalf("no service %s", name)
+	return state.Service{}
+}
+
+func (env *testEnv) pass(t *testing.T) PassReport {
+	t.Helper()
+	rep, err := env.r.Pass(context.Background())
+	if err != nil {
+		t.Fatalf("Pass: %v", err)
+	}
+	return rep
+}
+
+func (env *testEnv) containerID(service string) string {
+	cs, _ := env.fake.ListContainers(context.Background(), nil)
+	for _, c := range cs {
+		if c.Labels["scagent.service"] == service {
+			return c.ID
+		}
+	}
+	return ""
+}
+
+// A host restart stops every container. One without a restart policy comes
+// back if it was running, and stays finished if it had finished.
+func TestPass_HostRestartBringsBackWhatWasRunning(t *testing.T) {
+	for _, finished := range []bool{false, true} {
+		env := newTestEnv(t)
+		req := happyReq()
+		req.Compose = strings.Replace(req.Compose, "    restart: always\n", "", 1)
+		createAndWait(t, env, req)
+		web := env.containerID("web")
+		if finished {
+			env.fake.SetContainerState(web, "exited", 0)
+		}
+		env.pass(t)
+		if serviceRow(t, env, "web").Down {
+			t.Fatalf("finished=%v: a service that runs or completed is not down", finished)
+		}
+
+		// The host goes down: systemd stops the containers while the agent
+		// still runs. That must not be recorded.
+		stopping := true
+		env.r.deps.HostStopping = func(context.Context) bool { return stopping }
+		env.fake.SetContainerState(web, "exited", 0)
+		if rep := env.pass(t); len(rep.Actions) != 0 {
+			t.Fatalf("acted during the shutdown: %+v", rep.Actions)
+		}
+		if !finished && serviceRow(t, env, "web").State != "running" {
+			t.Fatal("the shutdown was recorded as the service's own exit")
+		}
+
+		// A new process after the boot.
+		stopping = false
+		env.clk.Advance(time.Minute)
+		d := env.r.deps
+		d.BootTime = env.clk.Now()
+		env.r = New(d)
+		rep := env.pass(t)
+		if finished {
+			if hasKind(rep.Actions, ActionStart) || serviceRow(t, env, "web").Down {
+				t.Fatalf("a finished job was started again or counted as down: %+v", rep.Actions)
+			}
+			continue
+		}
+		if !hasKind(rep.Actions, ActionStart) || !serviceRow(t, env, "web").Down {
+			t.Fatalf("web not started after the boot: %+v", rep.Actions)
+		}
+		env.e.Wait()
+	}
+}
+
+func TestPass_MarksCrashedServiceDown(t *testing.T) {
+	env := newTestEnv(t)
+	req := happyReq()
+	req.Compose = strings.Replace(req.Compose, "    restart: always\n", "", 1)
+	createAndWait(t, env, req)
+	env.fake.SetContainerState(env.containerID("web"), "exited", 1)
+	env.pass(t)
+	if !serviceRow(t, env, "web").Down || serviceRow(t, env, "db").Down {
+		t.Fatal("web crashed and db runs: want only web down")
+	}
+}

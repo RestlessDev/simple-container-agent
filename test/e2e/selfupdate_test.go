@@ -222,7 +222,10 @@ func waitUpgradeTerminal(t *testing.T, c *client.Client, opID string, timeout ti
 	for time.Now().Before(deadline) {
 		op, err := c.GetOperation(context.Background(), opID)
 		if err != nil {
-			t.Fatalf("get operation: %v", err)
+			// The upgrade restarts the agent: a poll can hit the gap.
+			t.Logf("get operation (agent restarting?): %v", err)
+			time.Sleep(2 * time.Second)
+			continue
 		}
 		if op.State == apitypes.OpSucceeded || op.State == apitypes.OpFailed {
 			return op
@@ -305,6 +308,19 @@ func TestE2E_SelfUpdate(t *testing.T) {
 	// Tenant workloads were not restarted by the upgrade.
 	if got := containerStartedAt(t, depID, "web"); got != beforeStart {
 		t.Fatalf("web container started-at changed across upgrade: %q → %q", beforeStart, got)
+	}
+
+	// A crash after a confirmed upgrade must not bring the old binary back
+	// (scagent.prev is still there and the watchdog runs on every failure).
+	if out, err := ssh(t, "sudo systemctl kill --kill-who=main -s KILL scagent"); err != nil {
+		t.Fatalf("kill agent: %v\n%s", err, out)
+	}
+	time.Sleep(3 * time.Second)
+	resetForward()
+	c = cFor(t)
+	waitAgentUp(t, c)
+	if got := agentVersion(t, c); !strings.HasPrefix(got, toVer) {
+		t.Fatalf("agent version after a crash = %q, want still %q", got, toVer)
 	}
 
 	// --- 2. a broken release → watchdog rollback within 60s ------------

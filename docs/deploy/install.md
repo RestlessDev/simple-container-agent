@@ -38,6 +38,10 @@ In order, each step is a function in `install/lib.sh`:
    ca-certificates uidmap`. Podman ≥ 4.9 is required; on Ubuntu 22.04 the
    distro Podman is too old, so the installer fails with instructions unless
    `--allow-old-podman` is passed.
+   Then automatic security updates: installs `unattended-upgrades`, writes
+   `/etc/apt/apt.conf.d/60scagent` and enables the apt timers. apt's own
+   automatic restart is off; the agent plans restarts with the control plane
+   (guide §18.6). Skipped with `--no-auto-updates`.
 3. **Data disk** — formats and mounts an XFS data disk at `/var/lib/scagent`
    with `defaults,prjquota,nofail` in `/etc/fstab` (by UUID, never by
    `/dev/vdX` name). `mkfs.xfs` runs **only** if the device has no filesystem
@@ -69,7 +73,8 @@ In order, each step is a function in `install/lib.sh`:
    `/var/log/scagent`. The agent runs as root by design (rootful Podman).
 8. **Config** — renders `/etc/scagent/config.yaml` from a template, only if
    absent (never overwrites operator edits). The template lists the gated
-   features (`exec`, `allow_setuid`, `nested_containers`), all `false`;
+   features (`exec`, `allow_setuid`, `nested_containers`,
+   `image_builds`), all `false`, and `host_restarts`, which is `true`;
    agents installed before v0.2 lack those lines, so add a `features:`
    block by hand to allow them.
 9. **Units** — installs `scagent.service`, `scagent-firewall.service`
@@ -95,6 +100,7 @@ In order, each step is a function in `install/lib.sh`:
 | `--version V` | Agent version (default: latest release). |
 | `--release-base URL` | HTTPS directory to download the installer bundle and binary from (self-hosted release). |
 | `--yes` | Accept destructive actions without prompting. |
+| `--no-auto-updates` | Leave the host's update settings alone (`SCA_NO_AUTO_UPDATES=1`). |
 | `--allow-old-podman` | Allow Podman < 4.9 (not recommended). |
 | `--no-register` | Install but do not register. |
 | `--dry-run` | Print actions and change nothing. |
@@ -102,7 +108,7 @@ In order, each step is a function in `install/lib.sh`:
 
 Environment equivalents: `SCA_SETUP_CODE`, `SCA_CP_URL`, `SCA_TOKEN`,
 `SCA_CP_PIN`, `SCA_DATA_DEVICE`, `SCA_VERSION`, `SCA_RELEASE_BASE`,
-`SCA_LOCAL_BINARY`, `SCA_YES`. Explicit flags win over the environment.
+`SCA_LOCAL_BINARY`, `SCA_YES`, `SCA_NO_AUTO_UPDATES`. Explicit flags win over the environment.
 Environment only: `SCA_ADMIN_SSH_CIDRS` (comma-separated CIDRs allowed to
 SSH; written to `firewall.admin_ssh_cidrs`), `SCA_LOOP_SIZE` (loopback
 image size, default `4G`).
@@ -113,7 +119,8 @@ image size, default `4G`).
 sudo sh install/uninstall.sh
 ```
 
-Removes the systemd units, the binary, the config, and the whole data
+Removes the systemd units, the binary, the config, the automatic update
+settings (`unattended-upgrades` stays installed), and the whole data
 directory (state, keys and container storage). Decommission the agent first
 (`POST /v1/agent/decommission`).
 

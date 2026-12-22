@@ -16,6 +16,9 @@ type Service struct {
 	SpecHash     string
 	State        string
 	RestartCount int
+	// Down: the service should be running and is not, as of the
+	// reconciler's last pass. Written by UpdateServiceState only.
+	Down bool
 }
 
 // UpsertService inserts or updates a service row.
@@ -31,7 +34,7 @@ func (tx *Tx) UpsertService(ctx context.Context, svc Service) error {
 		ON CONFLICT(deployment_id, name) DO UPDATE SET
 		container_id = excluded.container_id, image_ref = excluded.image_ref,
 		image_digest = excluded.image_digest, spec_hash = excluded.spec_hash,
-		state = excluded.state, restart_count = excluded.restart_count`,
+		state = excluded.state, restart_count = excluded.restart_count, down = 0`,
 		svc.DeploymentID, svc.Name, svc.ContainerID, svc.ImageRef, svc.ImageDigest,
 		svc.SpecHash, svc.State, svc.RestartCount)
 	return err
@@ -54,7 +57,7 @@ func (s *Store) ListServices(ctx context.Context, depID string) ([]Service, erro
 // ListServices returns the services of a deployment, ordered by name.
 func (tx *Tx) ListServices(ctx context.Context, depID string) ([]Service, error) {
 	rows, err := tx.tx.QueryContext(ctx, `SELECT deployment_id, name, container_id, image_ref,
-		image_digest, spec_hash, state, restart_count FROM services WHERE deployment_id = ? ORDER BY name`, depID)
+		image_digest, spec_hash, state, restart_count, down FROM services WHERE deployment_id = ? ORDER BY name`, depID)
 	if err != nil {
 		return nil, err
 	}
@@ -62,7 +65,7 @@ func (tx *Tx) ListServices(ctx context.Context, depID string) ([]Service, error)
 	for rows.Next() {
 		var svc Service
 		if err := rows.Scan(&svc.DeploymentID, &svc.Name, &svc.ContainerID, &svc.ImageRef,
-			&svc.ImageDigest, &svc.SpecHash, &svc.State, &svc.RestartCount); err != nil {
+			&svc.ImageDigest, &svc.SpecHash, &svc.State, &svc.RestartCount, &svc.Down); err != nil {
 			_ = rows.Close()
 			return nil, err
 		}
@@ -85,15 +88,15 @@ func (tx *Tx) DeleteService(ctx context.Context, depID, name string) error {
 	return err
 }
 
-// UpdateServiceState updates the cached observed state of one service
-// (the reconciler's last-observed cache, task 31).
-func (s *Store) UpdateServiceState(ctx context.Context, depID, name, state string) error {
-	return s.WithTx(ctx, func(tx *Tx) error { return tx.UpdateServiceState(ctx, depID, name, state) })
+// UpdateServiceState updates the cached observed state of one service,
+// and whether it is down while it should run (the reconciler's last-observed cache, task 31).
+func (s *Store) UpdateServiceState(ctx context.Context, depID, name, state string, down bool) error {
+	return s.WithTx(ctx, func(tx *Tx) error { return tx.UpdateServiceState(ctx, depID, name, state, down) })
 }
 
 // UpdateServiceState updates the cached observed state of one service.
-func (tx *Tx) UpdateServiceState(ctx context.Context, depID, name, state string) error {
-	_, err := tx.tx.ExecContext(ctx, `UPDATE services SET state = ? WHERE deployment_id = ? AND name = ?`,
-		state, depID, name)
+func (tx *Tx) UpdateServiceState(ctx context.Context, depID, name, state string, down bool) error {
+	_, err := tx.tx.ExecContext(ctx, `UPDATE services SET state = ?, down = ? WHERE deployment_id = ? AND name = ?`,
+		state, down, depID, name)
 	return err
 }
