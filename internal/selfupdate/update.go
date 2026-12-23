@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+// Package selfupdate downloads, verifies and installs a new agent version
+// and rolls back one that does not start.
 package selfupdate
 
 import (

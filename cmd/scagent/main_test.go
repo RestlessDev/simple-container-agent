@@ -79,7 +79,7 @@ func (h host) open(t *testing.T) *state.Store {
 func (h host) register(t *testing.T, id state.Identity) {
 	t.Helper()
 	st := h.open(t)
-	defer st.Close()
+	defer func() { _ = st.Close() }()
 	if err := st.SetIdentity(context.Background(), id); err != nil {
 		t.Fatal(err)
 	}
@@ -255,7 +255,7 @@ func TestAdminKey(t *testing.T) {
 		}
 	}
 	st := h.open(t)
-	defer st.Close()
+	defer func() { _ = st.Close() }()
 	rec, _, err := st.GetIdentity(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -346,7 +346,7 @@ func TestRollback_RestoresAndRestarts(t *testing.T) {
 		t.Errorf("systemctl calls = %q", got)
 	}
 	st = h.open(t)
-	defer st.Close()
+	defer func() { _ = st.Close() }()
 	svc.Store = st
 	for id, want := range map[string]string{upgrade.ID: apitypes.OpFailed, other.ID: apitypes.OpPending} {
 		if op, err := svc.Get(ctx, id); err != nil || op.State != want {
@@ -392,7 +392,7 @@ func TestSdNotify(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer os.RemoveAll(dir)
+	defer func() { _ = os.RemoveAll(dir) }()
 	sock := filepath.Join(dir, "notify")
 	t.Setenv("NOTIFY_SOCKET", sock)
 	if err := sdNotify("READY=1"); err == nil {
@@ -402,7 +402,7 @@ func TestSdNotify(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ln.Close()
+	defer func() { _ = ln.Close() }()
 	if err := sdNotify("READY=1"); err != nil {
 		t.Fatal(err)
 	}

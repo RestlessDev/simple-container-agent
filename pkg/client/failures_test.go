@@ -258,7 +258,7 @@ func TestStreams_StopWhenCancelled(t *testing.T) {
 			if _, err := io.WriteString(w, line); err != nil {
 				return
 			}
-			http.NewResponseController(w).Flush()
+			_ = http.NewResponseController(w).Flush()
 		}
 	}))
 	defer srv.Close()

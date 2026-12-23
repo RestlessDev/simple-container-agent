@@ -29,7 +29,7 @@ func freeAddr(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer l.Close()
+	defer func() { _ = l.Close() }()
 	return l.Addr().String()
 }
 
@@ -100,7 +100,7 @@ func TestServe(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				defer resp.Body.Close()
+				defer func() { _ = resp.Body.Close() }()
 				var out apitypes.RegisterResponse
 				_ = json.NewDecoder(resp.Body).Decode(&out)
 				return resp.StatusCode, out
@@ -133,7 +133,7 @@ func TestServe(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				resp.Body.Close()
+				_ = resp.Body.Close()
 				if resp.StatusCode != want {
 					t.Errorf("unsigned %s = %d, want %d", path, resp.StatusCode, want)
 				}
@@ -147,7 +147,7 @@ func TestServe_Failures(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer busy.Close()
+	defer func() { _ = busy.Close() }()
 	if code, _, errOut := run("serve", "--data-dir", t.TempDir(), "--listen", busy.Addr().String()); code != 1 || !strings.Contains(errOut, "in use") {
 		t.Errorf("a busy port = %d, %s", code, errOut)
 	}
@@ -301,7 +301,7 @@ func TestAdmin_Refusals(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		if resp.StatusCode != c.want {
 			t.Errorf("%s %s = %d, want %d", c.method, c.path, resp.StatusCode, c.want)
 		}
@@ -343,7 +343,7 @@ func TestWebhook_StoresEvents(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		if resp.StatusCode != want {
 			t.Errorf("signed by %s = %d, want %d", signer, resp.StatusCode, want)
 		}
@@ -352,7 +352,7 @@ func TestWebhook_StoresEvents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if b, _ := io.ReadAll(resp.Body); strings.Count(string(b), "service.died") != 1 {
 		t.Errorf("events = %s", b)
 	}

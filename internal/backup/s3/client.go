@@ -241,6 +241,7 @@ func (c *Client) PutObject(ctx context.Context, key string, body []byte) error {
 
 // contentMD5 returns the Content-MD5 header value of body.
 func contentMD5(body []byte) string {
+	// #nosec G401 -- the checksum S3 asks for, not a security measure.
 	sum := md5.Sum(body)
 	return base64.StdEncoding.EncodeToString(sum[:])
 }

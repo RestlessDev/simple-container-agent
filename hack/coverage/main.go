@@ -42,16 +42,16 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if fs.NArg() != 2 {
-		fmt.Fprintln(stderr, "usage: coverage [-update] <profile> <floors file>")
+		_, _ = fmt.Fprintln(stderr, "usage: coverage [-update] <profile> <floors file>")
 		return 2
 	}
 	problems, err := check(fs.Arg(0), fs.Arg(1), *update, stdout)
 	if err != nil {
-		fmt.Fprintln(stderr, "coverage:", err)
+		_, _ = fmt.Fprintln(stderr, "coverage:", err)
 		return 1
 	}
 	for _, p := range problems {
-		fmt.Fprintln(stderr, "coverage:", p)
+		_, _ = fmt.Fprintln(stderr, "coverage:", p)
 	}
 	if len(problems) > 0 {
 		return 1
@@ -60,6 +60,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 func check(profilePath, floorsPath string, update bool, stdout io.Writer) (problems []string, err error) {
+	// #nosec G304 -- a developer tool reads the files it is given.
 	text, err := os.ReadFile(floorsPath)
 	if err != nil {
 		return nil, err
@@ -68,11 +69,12 @@ func check(profilePath, floorsPath string, update bool, stdout io.Writer) (probl
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", floorsPath, err)
 	}
+	// #nosec G304 -- a developer tool reads the files it is given.
 	f, err := os.Open(profilePath)
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	packages, err := readProfile(f, floors.excluded)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", profilePath, err)
@@ -96,10 +98,11 @@ func check(profilePath, floorsPath string, update bool, stdout io.Writer) (probl
 			problems = append(problems, pkg+" has a floor but no code in the profile; if it was removed, run make cover-update")
 		}
 	}
-	fmt.Fprintf(stdout, "coverage: %.1f%% of statements in %d packages\n", all.percent(), len(packages))
+	_, _ = fmt.Fprintf(stdout, "coverage: %.1f%% of statements in %d packages\n", all.percent(), len(packages))
 	if len(problems) > 0 || !update {
 		return problems, nil
 	}
+	// #nosec G306 -- a file of the repository, not a secret.
 	return nil, os.WriteFile(floorsPath, []byte(raise(string(text), floors.percent, packages)), 0o644)
 }
 

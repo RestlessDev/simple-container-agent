@@ -87,7 +87,7 @@ func backupLs(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if fs.NArg() != 1 {
-		fmt.Fprintln(stderr, "backup ls: ID is required")
+		_, _ = fmt.Fprintln(stderr, "backup ls: ID is required")
 		return 2
 	}
 	c, err := newClient(&g)

@@ -49,7 +49,7 @@ func (f *fakeS3Server) serve() *httptest.Server {
 			_, _ = io.WriteString(w, "<ListBucketResult>")
 			for _, k := range slices.Sorted(maps.Keys(f.objects)) {
 				if strings.HasPrefix(k, q.Get("prefix")) {
-					fmt.Fprintf(w, "<Contents><Key>%s</Key><Size>%d</Size></Contents>", k, len(f.objects[k]))
+					_, _ = fmt.Fprintf(w, "<Contents><Key>%s</Key><Size>%d</Size></Contents>", k, len(f.objects[k]))
 				}
 			}
 			_, _ = io.WriteString(w, "</ListBucketResult>")

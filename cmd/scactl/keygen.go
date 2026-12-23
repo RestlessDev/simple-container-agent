@@ -94,7 +94,7 @@ func keygenCmd(args []string, stdout, stderr io.Writer) int {
 	// belong to the key on disk, which may be older than this run.
 	signKey, _, err := loadSignKey(*dir)
 	if err != nil {
-		fmt.Fprintf(stderr, "keygen: %v\n", err)
+		_, _ = fmt.Fprintf(stderr, "keygen: %v\n", err)
 		return 1
 	}
 	pub = signKey.Public().(ed25519.PublicKey)
