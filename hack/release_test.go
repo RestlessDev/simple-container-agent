@@ -97,12 +97,13 @@ func TestWorkflowYAMLValid(t *testing.T) {
 			assertWorkflowRunStep(t, e.Name(), wf, "check", "make check")
 		case "release.yml":
 			assertWorkflowRunStep(t, e.Name(), wf, "release", "./hack/relwrap")
-			assertWorkflowStepMentioning(t, e.Name(), wf, "release", "buildx")
+			assertWorkflowRunStep(t, e.Name(), wf, "release", "-f images/scagent-wg/Dockerfile")
 			assertWorkflowRunStep(t, e.Name(), wf, "release", "./hack/verify-release.sh --signed")
 			assertWorkflowRunStep(t, e.Name(), wf, "release", "./hack/release-notes")
 		case "release-test.yml":
 			assertWorkflowRunStep(t, e.Name(), wf, "release-test", "./hack/relwrap")
 			assertWorkflowRunStep(t, e.Name(), wf, "release-test", "./hack/verify-release.sh --signed")
+			assertWorkflowRunStep(t, e.Name(), wf, "image", "-f images/scagent-wg/Dockerfile")
 		}
 	}
 }
@@ -133,27 +134,6 @@ func assertWorkflowRunStep(t *testing.T, name string, wf map[string]any, job, ne
 		}
 	}
 	t.Fatalf("%s: job %q has no run step containing %q", name, job, needle)
-}
-
-// assertWorkflowStepMentioning asserts any step in the named job mentions
-// the needle (used for action-level checks like docker buildx).
-func assertWorkflowStepMentioning(t *testing.T, name string, wf map[string]any, job, needle string) {
-	t.Helper()
-	jobs, ok := wf["jobs"].(map[string]any)
-	if !ok {
-		t.Fatalf("%s: no jobs map", name)
-	}
-	j, ok := jobs[job].(map[string]any)
-	if !ok {
-		t.Fatalf("%s: missing job %q", name, job)
-	}
-	var sb strings.Builder
-	if raw, err := yaml.Marshal(j); err == nil {
-		sb.Write(raw)
-	}
-	if !strings.Contains(sb.String(), needle) {
-		t.Fatalf("%s: job %q has nothing mentioning %q", name, job, needle)
-	}
 }
 
 // TestReproducibleBuild builds ./cmd/scagent twice with -trimpath and the

@@ -14,6 +14,8 @@ on:
       - 'internal/**'
       - 'pkg/**'
       - 'go.*'
+      - 'images/**'
+      - '.dockerignore'
       - 'Makefile'
       - '.github/workflows/release*.yml'
   pull_request:
@@ -24,6 +26,8 @@ on:
       - 'internal/**'
       - 'pkg/**'
       - 'go.*'
+      - 'images/**'
+      - '.dockerignore'
       - 'Makefile'
       - '.github/workflows/release*.yml'
 
@@ -54,3 +58,13 @@ jobs:
           ./hack/verify-release.sh --signed dist/releases/9.9.9-test
         env:
           SCA_RELEASE_KEY: ${{ steps.key.outputs.secret }}
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - name: Build the scagent-wg sidecar image without pushing it
+        run: |
+          docker buildx build --platform linux/amd64,linux/arm64 \
+            -f images/scagent-wg/Dockerfile .

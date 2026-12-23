@@ -36,6 +36,8 @@ jobs:
           go-version-file: go.mod
       - name: Extract CHANGELOG section for release notes
         run: ./hack/release-notes "${GITHUB_REF_NAME#v}" > "$RUNNER_TEMP/notes.md"
+      - name: Set up QEMU (the arm64 image runs apk)
+        uses: docker/setup-qemu-action@v3
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
       - name: Log in to GHCR
@@ -64,7 +66,7 @@ jobs:
             -t "ghcr.io/restlessdev/scagent-wg:${GITHUB_REF_NAME}" \
             -t "ghcr.io/restlessdev/scagent-wg:${VERSION}" \
             -t "ghcr.io/restlessdev/scagent-wg:latest" \
-            --push ./images/scagent-wg
+            -f images/scagent-wg/Dockerfile --push .
       - name: Create the GitHub Release
         uses: softprops/action-gh-release@v2
         with:

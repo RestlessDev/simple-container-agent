@@ -4,7 +4,7 @@ All notable changes to the simple-container-agent are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## Unreleased (v0.2)
+## v0.2.0 - 2026-12-23
 
 ### Added
 - `pkg/compose`: the compose parser and policy as a public package
@@ -68,7 +68,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Webhook events for containers carry `data.container_id`, as documented.
 - `hack/relwrap` printed the upgrade signature without its base64 padding,
   so agents refused it, and ignored a failed signature. The release
-  workflow no longer publishes unsigned tarballs, and finds its notes.
+  workflow no longer publishes unsigned tarballs, finds its notes, and
+  can build the `scagent-wg` image.
+- Built with Go 1.26.12, which fixes 47 known vulnerabilities of Go 1.25.0.
 - Debian 12 is no longer listed as supported: its Podman (4.3) is too old
   and the installer refuses it.
 - The container log limit never reached Podman, so logs grew without end.

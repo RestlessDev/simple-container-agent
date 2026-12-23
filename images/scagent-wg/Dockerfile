@@ -3,6 +3,8 @@
 # scagent-wg: the WireGuard sidecar for the core deployment (guide §4.3).
 # Multi-stage build: compile the static binary, then assemble a minimal
 # runtime image with the wireguard-tools (wg) and iproute2 (ip) binaries.
+# The build context is the repository root:
+#   docker build -f images/scagent-wg/Dockerfile .
 #
 # Run with:
 #   --cap-add=NET_ADMIN --device=/dev/net/tun --network=host
@@ -12,12 +14,14 @@
 #   -v /var/lib/scagent-wg:/var/lib/scagent-wg
 
 # ---- build stage: compile the static binary ----
-FROM golang:1.25-alpine AS build
+# On the builder's own architecture: Go cross-compiles faster than QEMU runs.
+FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS build
+ARG TARGETOS TARGETARCH
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/scagent-wg ./cmd/scagent-wg
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/scagent-wg ./cmd/scagent-wg
 
 # ---- tools stage: collect wg and ip with their shared libs ----
 FROM alpine:3.20 AS tools
