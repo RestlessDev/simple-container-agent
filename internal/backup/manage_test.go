@@ -108,6 +108,7 @@ func TestListAndDeleteBackups(t *testing.T) {
 			t.Errorf("%s refused: no error", method)
 		}
 	}
+	f.fail = refuse(http.MethodGet, "")
 	if _, err := r.ListBackups(ctx, "b2", "app-1"); err == nil {
 		t.Error("a list that is refused: no error")
 	}
