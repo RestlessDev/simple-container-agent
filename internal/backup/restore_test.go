@@ -31,6 +31,8 @@ type fakeRestoreEngine struct {
 	resealed    []byte
 	depResult   *apitypes.Deployment
 	failSwap    error
+	failCreate  error
+	failReseal  error
 	failBuild   error
 }
 
@@ -39,7 +41,7 @@ func (f *fakeRestoreEngine) CreateSkeleton(ctx context.Context, req apitypes.Dep
 	defer f.mu.Unlock()
 	f.order = append(f.order, "skeleton")
 	f.skeletonReq = &req
-	return f.idMapBase, f.mounts, nil
+	return f.idMapBase, f.mounts, f.failCreate
 }
 
 func (f *fakeRestoreEngine) SwapInVolumes(ctx context.Context, depID string, staged map[string]string) error {
@@ -70,7 +72,7 @@ func (f *fakeRestoreEngine) ResealSecrets(ctx context.Context, depID string, sec
 	defer f.mu.Unlock()
 	f.order = append(f.order, "reseal")
 	f.resealed = secrets
-	return nil
+	return f.failReseal
 }
 
 func (f *fakeRestoreEngine) Lock(depID string) func() {

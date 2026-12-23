@@ -238,10 +238,14 @@ func (o *Orchestrator) run(ctx context.Context, req BackupRequest, target Target
 		}
 		restarted := false
 		restart := func() {
-			if wasRunning && !restarted {
-				restarted = true
-				_ = o.Deployment.StartWholeStack(ctx, req.DeploymentID)
+			if !wasRunning || restarted {
+				return
 			}
+			if err := o.Deployment.StartWholeStack(ctx, req.DeploymentID); err != nil {
+				o.logger().Error("backup: start the stack again", "deployment", req.DeploymentID, "err", err)
+				return
+			}
+			restarted = true
 		}
 		defer restart()
 
@@ -424,10 +428,9 @@ func (o *Orchestrator) secretBytes(ctx context.Context, depID string) ([]byte, e
 // system temp dir). Only the parts this backup wrote are uploaded, and
 // the directory is removed when the backup finishes.
 type stagingSink struct {
-	parent  string // configured staging dir ("" = system temp dir)
-	dir     string // this backup's private dir, created on first part
-	parts   []stagedPart
-	maxPart int
+	parent string // configured staging dir ("" = system temp dir)
+	dir    string // this backup's private dir, created on first part
+	parts  []stagedPart
 }
 
 // stagedPart maps a local staging file to its manifest part name.
@@ -455,7 +458,7 @@ func (s *stagingSink) NewPart(name string) (io.WriteCloser, error) {
 		return nil, err
 	}
 	s.parts = append(s.parts, stagedPart{file: file, name: name})
-	return &countingWriter{w: f, up: &s.maxPart}, nil
+	return f, nil
 }
 
 // cleanup removes this backup's staging directory.
@@ -473,7 +476,6 @@ type objectSink struct {
 	client *s3.Client
 	ctx    context.Context
 	base   string
-	limit  int64
 }
 
 func (s *objectSink) NewPart(name string) (io.WriteCloser, error) {
@@ -494,21 +496,6 @@ func (s *objectSink) NewPart(name string) (io.WriteCloser, error) {
 func objectKey(base, name string) string {
 	return base + "/" + name
 }
-
-// countingWriter tracks max written size and forwards writes to a sink.
-type countingWriter struct {
-	w  io.WriteCloser
-	up *int
-}
-
-func (c *countingWriter) Write(p []byte) (int, error) {
-	n, err := c.w.Write(p)
-	if n > *c.up {
-		*c.up = n
-	}
-	return n, err
-}
-func (c *countingWriter) Close() error { return c.w.Close() }
 
 // pipeWriter feeds an upload through a pipe; Close ends the stream and
 // waits for the upload's result.
@@ -595,14 +582,6 @@ func partsToManifestParts(parts []archive.PartInfo) []apitypes.ManifestPart {
 	out := make([]apitypes.ManifestPart, 0, len(parts))
 	for _, p := range parts {
 		out = append(out, apitypes.ManifestPart{Name: p.Name, Size: p.Size, SHA256: p.SHA256})
-	}
-	return out
-}
-
-func volumeNames(v []VolumeReader) []string {
-	out := make([]string, 0, len(v))
-	for _, x := range v {
-		out = append(out, x.Name)
 	}
 	return out
 }

@@ -63,7 +63,7 @@ func (r *Retention) Prune(ctx context.Context, deploymentID string, p RetainPara
 	for i, b := range backups {
 		fromEnd := len(backups) - i // 1 = newest
 		byCount := p.Keep > 0 && fromEnd > p.Keep
-		byAge := p.MaxAge > 0 && now.Sub(b.CreatedAt) > p.MaxAge
+		byAge := p.MaxAge > 0 && fromEnd > 1 && now.Sub(b.CreatedAt) > p.MaxAge
 		if byCount || byAge {
 			toDelete = append(toDelete, b)
 		}

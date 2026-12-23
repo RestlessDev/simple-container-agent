@@ -9,10 +9,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -28,6 +30,7 @@ type fakeS3Server struct {
 	objects map[string][]byte
 	order   []string // object keys in write order
 	parts   map[string]map[int][]byte
+	fail    func(method, key string) bool // refuse these requests with 403
 }
 
 func (f *fakeS3Server) serve() *httptest.Server {
@@ -38,6 +41,20 @@ func (f *fakeS3Server) serve() *httptest.Server {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		q := r.URL.Query()
+		if f.fail != nil && f.fail(r.Method, key) {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		if q.Get("list-type") == "2" {
+			_, _ = io.WriteString(w, "<ListBucketResult>")
+			for _, k := range slices.Sorted(maps.Keys(f.objects)) {
+				if strings.HasPrefix(k, q.Get("prefix")) {
+					fmt.Fprintf(w, "<Contents><Key>%s</Key><Size>%d</Size></Contents>", k, len(f.objects[k]))
+				}
+			}
+			_, _ = io.WriteString(w, "</ListBucketResult>")
+			return
+		}
 		// Minimal multipart upload (the streaming live/hooks path).
 		switch {
 		case r.Method == http.MethodPost && q.Has("uploads"):
@@ -103,6 +120,9 @@ type fakeDeployment struct {
 	stopCount  int
 	startCount int
 	stopped    bool
+	stopErr    error
+	startErr   error
+	volsErr    error
 	writeOrder []string
 	vols       []VolumeReader
 }
@@ -112,6 +132,9 @@ func (d *fakeDeployment) StopWholeStack(ctx context.Context, depID string) (bool
 	defer d.mu.Unlock()
 	d.stopCount++
 	d.writeOrder = append(d.writeOrder, "stop")
+	if d.stopErr != nil {
+		return false, d.stopErr
+	}
 	was := !d.stopped
 	d.stopped = true
 	return was, nil
@@ -122,12 +145,15 @@ func (d *fakeDeployment) StartWholeStack(ctx context.Context, depID string) erro
 	defer d.mu.Unlock()
 	d.startCount++
 	d.writeOrder = append(d.writeOrder, "start")
+	if d.startErr != nil {
+		return d.startErr
+	}
 	d.stopped = false
 	return nil
 }
 
 func (d *fakeDeployment) VolumeReaders(ctx context.Context, depID string) ([]VolumeReader, error) {
-	return d.vols, nil
+	return d.vols, d.volsErr
 }
 
 func newOrchestrator(t *testing.T, dep *fakeDeployment, targetRecipients []archive.Recipient) (*Orchestrator, *fakeS3Server, *memTargetStore) {
