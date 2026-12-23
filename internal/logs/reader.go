@@ -68,10 +68,10 @@ func ParseQuery(v url.Values, now time.Time) (Query, error) {
 	}
 
 	var err error
-	if q.Since, err = parseTime(v.Get("since")); err != nil {
+	if q.Since, err = parseTime("since", v); err != nil {
 		return Query{}, err
 	}
-	if q.Until, err = parseTime(v.Get("until")); err != nil {
+	if q.Until, err = parseTime("until", v); err != nil {
 		return Query{}, err
 	}
 	if !q.Since.IsZero() && !q.Until.IsZero() && q.Since.After(q.Until) {
@@ -113,7 +113,8 @@ func ParseQuery(v url.Values, now time.Time) (Query, error) {
 }
 
 // parseTime parses one time parameter: RFC3339 or unix seconds.
-func parseTime(v string) (time.Time, error) {
+func parseTime(param string, q url.Values) (time.Time, error) {
+	v := q.Get(param)
 	if v == "" {
 		return time.Time{}, nil
 	}
@@ -124,7 +125,7 @@ func parseTime(v string) (time.Time, error) {
 		return time.Unix(n, 0).UTC(), nil
 	}
 	return time.Time{}, apierr.NewCode(apierr.InvalidRequest, "time must be RFC3339 or unix seconds").
-		WithDetails("parameter", "since")
+		WithDetails("parameter", param)
 }
 
 // Reader reads and merges the logs of one or more containers.
