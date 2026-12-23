@@ -10,7 +10,7 @@ import (
 	"github.com/RestlessDev/simple-container-agent/internal/app"
 )
 
-// configCmd implements `scagent config check <path>`: load and
+// configCmd implements `scagent config check [path]`: load and
 // validate the config, printing each problem with its line number.
 func configCmd(args []string) int {
 	fs := flag.NewFlagSet("config", flag.ContinueOnError)
@@ -18,8 +18,8 @@ func configCmd(args []string) int {
 		return 2
 	}
 	rest := fs.Args()
-	if len(rest) != 1 || rest[0] != "check" {
-		fmt.Fprintln(os.Stderr, "usage: scagent config check <path>")
+	if len(rest) < 1 || len(rest) > 2 || rest[0] != "check" {
+		fmt.Fprintln(os.Stderr, "usage: scagent config check [path]")
 		return 2
 	}
 	path := "/etc/scagent/config.yaml"

@@ -20,6 +20,9 @@ import (
 	"github.com/RestlessDev/simple-container-agent/pkg/apitypes"
 )
 
+// binDir holds the agent's binaries (a variable for tests).
+var binDir = "/usr/local/bin"
+
 // updateCmd implements `scagent update` (task 46). Two modes:
 //
 //	--check    what the auto-update timer runs: report the current
@@ -106,7 +109,7 @@ func updateRollback(configPath string) int {
 			restart = true
 		}
 	}
-	if err := selfupdate.Rollback("/usr/local/bin"); err != nil {
+	if err := selfupdate.Rollback(binDir); err != nil {
 		fmt.Fprintln(os.Stderr, "update rollback:", err)
 	} else {
 		// A previous binary was restored; bounce the service onto it.

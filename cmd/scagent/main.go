@@ -9,32 +9,20 @@ import (
 	"os"
 )
 
-func main() {
-	if len(os.Args) < 2 {
-		usage()
-	}
-	switch os.Args[1] {
-	case "run":
-		os.Exit(runCmd(os.Args[2:]))
-	case "register":
-		os.Exit(registerCmd(os.Args[2:]))
-	case "doctor":
-		os.Exit(doctorCmd(os.Args[2:]))
-	case "version":
-		os.Exit(versionCmd(os.Args[2:]))
-	case "config":
-		os.Exit(configCmd(os.Args[2:]))
-	case "admin-key":
-		os.Exit(adminKeyCmd(os.Args[2:]))
-	case "update":
-		os.Exit(updateCmd(os.Args[2:]))
-	default:
-		usage()
-	}
-}
+func main() { os.Exit(run(os.Args[1:])) }
 
-func usage() {
+// run executes one subcommand and returns the exit code.
+func run(args []string) int {
+	if len(args) > 0 {
+		cmds := map[string]func([]string) int{
+			"run": runCmd, "register": registerCmd, "doctor": doctorCmd, "version": versionCmd,
+			"config": configCmd, "admin-key": adminKeyCmd, "update": updateCmd,
+		}
+		if cmd, ok := cmds[args[0]]; ok {
+			return cmd(args[1:])
+		}
+	}
 	fmt.Fprintln(os.Stderr, "usage: scagent <command>")
 	fmt.Fprintln(os.Stderr, "commands: run, register, doctor, version, config check, admin-key add, update")
-	os.Exit(2)
+	return 2
 }
