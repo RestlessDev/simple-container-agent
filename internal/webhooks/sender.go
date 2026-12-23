@@ -136,7 +136,15 @@ func (s *Sender) drain(ctx context.Context) error {
 		if len(evs) == 0 {
 			return nil
 		}
+		// The cursor also passes the events that the filter leaves out.
+		last := evs[len(evs)-1].Seq
 		batch := s.buildBatch(cursor, evs, wc)
+		if len(batch) == 0 {
+			if err := s.st.SetWebhookCursor(ctx, last); err != nil {
+				return err
+			}
+			continue
+		}
 		if len(batch) < batchSize {
 			// Wait up to 1 s for more events before flushing.
 			select {
@@ -145,7 +153,7 @@ func (s *Sender) drain(ctx context.Context) error {
 				return ctx.Err()
 			}
 		}
-		if err := s.send(ctx, wc, batch); err != nil {
+		if err := s.send(ctx, wc, batch, last); err != nil {
 			return err
 		}
 	}
@@ -184,9 +192,9 @@ func (s *Sender) buildBatch(cursor int64, evs []state.Event, cfg Config) []apity
 
 // send POSTs one batch, retrying 5xx/429/3xx with exponential backoff
 // (1 s up to 5 min, ±20 % jitter, honoring Retry-After). 2xx and
-// non-retryable 4xx advance the cursor; the latter also count as
+// non-retryable 4xx advance the cursor to last; the latter also count as
 // rejected.
-func (s *Sender) send(ctx context.Context, cfg Config, batch []apitypes.Event) error {
+func (s *Sender) send(ctx context.Context, cfg Config, batch []apitypes.Event, last int64) error {
 	body, err := json.Marshal(apitypes.EventBatch{AgentID: s.agentID, Events: batch})
 	if err != nil {
 		return err
@@ -212,7 +220,7 @@ func (s *Sender) send(ctx context.Context, cfg Config, batch []apitypes.Event) e
 
 		switch {
 		case resp.StatusCode >= 200 && resp.StatusCode < 300:
-			return s.ack(ctx, batch)
+			return s.st.SetWebhookCursor(ctx, last)
 		case resp.StatusCode == 429:
 			delay := retryDelay(attempt, retryAfter(resp.Header.Get("Retry-After")), s.rnd)
 			if err := s.wait(ctx, delay); err != nil {
@@ -226,15 +234,9 @@ func (s *Sender) send(ctx context.Context, cfg Config, batch []apitypes.Event) e
 		default:
 			// 400/401/403/404: drop the batch, advance the cursor.
 			s.rejected.Add(1)
-			return s.ack(ctx, batch)
+			return s.st.SetWebhookCursor(ctx, last)
 		}
 	}
-}
-
-// ack advances the cursor past the batch.
-func (s *Sender) ack(ctx context.Context, batch []apitypes.Event) error {
-	last := batch[len(batch)-1].Seq
-	return s.st.SetWebhookCursor(ctx, last)
 }
 
 // wait sleeps for delay or until ctx is cancelled.
