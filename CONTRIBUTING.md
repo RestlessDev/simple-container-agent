@@ -28,7 +28,8 @@ make fmt-check   # gofmt -l must be empty
 make vet         # go vet ./...
 make lint        # golangci-lint (skipped if not installed)
 make test-race   # the whole suite under the race detector
-make check       # fmt-check + vet + lint + test-race + sh-check + install-test
+make cover       # test-race + the coverage floor of each package
+make check       # fmt-check + vet + lint + cover + sh-check + install-test
 ```
 
 `make check` is the merge gate. If it fails on a PR, so does the PR.
@@ -36,6 +37,14 @@ make check       # fmt-check + vet + lint + test-race + sh-check + install-test
 If your change touches shell scripts, run `make sh-check` (POSIX `sh -n`
 plus `dash -n`). Nothing but a perfectly clean `make check` is good enough
 to merge.
+
+## Coverage
+
+`hack/coverage/floors.txt` holds the least coverage of each package, and
+`make cover` (part of `make check` and CI) fails when a package drops below
+it. A new package needs 80 %. After you add tests, run `make cover-update`
+and commit the raised floors with them; it never lowers one. To lower a
+floor, edit the file and give the reason in the commit message.
 
 ## Tests for docs and the contract
 

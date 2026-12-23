@@ -54,8 +54,8 @@ against `apiserver.Routes()` both ways. Change these together:
 ## Running the suite
 
 ```bash
-make check              # the merge gate (fmt, vet, lint, race, sh-check)
-make test-race ./pkg/…  # a single package with the race detector
+make check              # the merge gate (fmt, vet, lint, race, coverage, shell)
+go test -race ./pkg/… # a single package with the race detector
 make vm-test            # VM integration tests (needs the VM harness)
 ```
 

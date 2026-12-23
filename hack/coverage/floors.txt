@@ -1,0 +1,73 @@
+# The least statement coverage of each package, in percent. `make cover`
+# fails below it, and below 80 for a package that is not listed.
+# `make cover-update` raises the floors; lowering one is a hand edit that
+# needs a reason in the commit message.
+
+# Test support: fakes and helpers that only tests use.
+exclude internal/podman/fake.go
+exclude internal/podman/podmantest
+exclude internal/testutil
+exclude internal/testutil/fakecp
+
+cmd/fakecp 89
+cmd/scactl 96
+cmd/scagent 91
+cmd/scagent-wg 90
+hack 88
+hack/coverage 98
+hack/sign-release 92
+hack/testvectors 83
+internal/apierr 83
+internal/apiserver 85
+internal/apiserver/agentapi 88
+internal/apiserver/backupapi 97
+internal/apiserver/deployments 94
+internal/apiserver/eventsapi 98
+internal/apiserver/fleetapi 84
+internal/apiserver/logsapi 82
+internal/apiserver/metricsapi 82
+internal/app 89
+internal/backup 94
+internal/backup/archive 81
+internal/backup/s3 96
+internal/capacity 87
+internal/cli 99
+internal/compose 93
+internal/compose/translate 86
+internal/config 80
+internal/cpclient 99
+internal/crypto/atrest 81
+internal/crypto/seal 80
+internal/crypto/sign 92
+internal/engine 80
+internal/events 83
+internal/firewall 88
+internal/fleet 93
+internal/fsx 75
+internal/hostrestart 79
+internal/identity 88
+internal/logs 95
+internal/metrics/container 84
+internal/metrics/host 85
+internal/metrics/prom 97
+internal/metrics/push 97
+internal/oomlog 96
+internal/ops 80
+internal/podman 88
+internal/podman/http 87
+internal/ports 91
+internal/quota 98
+internal/reconcile 80
+internal/register 84
+internal/secret 88
+internal/selfupdate 91
+internal/state 92
+internal/sys 85
+internal/version 88
+internal/webhooks 91
+internal/wireguard 82
+pkg/apitypes 87
+pkg/client 95
+pkg/client/helpers 92
+pkg/compose 88
+pkg/cpkit 96

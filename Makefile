@@ -6,7 +6,7 @@ COMMIT ?= none
 DATE ?= unknown
 LDFLAGS := -s -w -X github.com/RestlessDev/simple-container-agent/internal/version.Version=$(VERSION) -X github.com/RestlessDev/simple-container-agent/internal/version.Commit=$(COMMIT) -X github.com/RestlessDev/simple-container-agent/internal/version.Date=$(DATE)
 
-.PHONY: fmt fmt-check vet lint test test-race build check sh-check install-test lint-sh vm-up vm-test vm-integration vm-e2e vm-down
+.PHONY: fmt fmt-check vet lint test test-race cover cover-update cover-profile build check sh-check install-test lint-sh vm-up vm-test vm-integration vm-e2e vm-down
 
 fmt:
 	gofmt -w .
@@ -26,6 +26,17 @@ test:
 test-race:
 	CGO_ENABLED=1 $(GO) test -race -count=1 ./...
 
+# The suite under the race detector, and the coverage floor of each package.
+cover: cover-profile
+	$(GO) run ./hack/coverage coverage.out hack/coverage/floors.txt
+
+# Raise the floors to the current coverage.
+cover-update: cover-profile
+	$(GO) run ./hack/coverage -update coverage.out hack/coverage/floors.txt
+
+cover-profile:
+	CGO_ENABLED=1 $(GO) test -race -count=1 -coverprofile=coverage.out ./...
+
 build:
 	mkdir -p dist
 	@for cmd in $$(ls cmd); do \
@@ -33,7 +44,7 @@ build:
 		CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o dist/$$cmd ./cmd/$$cmd || exit 1; \
 	done
 
-check: fmt-check vet lint test-race sh-check install-test
+check: fmt-check vet lint cover sh-check install-test
 
 # Shell syntax check (POSIX sh; dash is the strictest /bin/sh).
 sh-check:
