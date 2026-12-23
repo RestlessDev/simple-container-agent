@@ -28,7 +28,7 @@ Supporting material, all in this repository:
 | [`pkg/client`](pkg/client), [`pkg/client/helpers`](pkg/client/helpers), [`pkg/cpkit`](pkg/cpkit), [`pkg/apitypes`](pkg/apitypes) | Go SDK (every endpoint, signing, pinning), sealing/fleet-signing helpers, CP-side helpers (setup codes, WireGuard peer files, overlay allocation), and the shared wire types. |
 | [`pkg/compose`](pkg/compose) | The agent's compose parser and policy as a public package: lint compose files exactly as an agent would, without one ([§12](#12-compose-support-and-policy)). |
 | [`cmd/scactl`](cmd/scactl) | A CLI over the SDK (`scactl info`, `deploy`, `backup …`, …) — handy for debugging your integration. |
-| [`fakecp`](fakecp) | A minimal fake control plane used by the test harness; a working reference for the agent → CP endpoints. |
+| [`cmd/fakecp`](cmd/fakecp) | A minimal fake control plane used by the test harness; a working reference for the agent → CP endpoints. |
 
 ## Architecture in one minute
 
@@ -68,7 +68,7 @@ The agent binary is generic: nothing about your CP is compiled in. A VM becomes 
 
 3. **Run the core** (your CP + reverse proxy + the `ghcr.io/restlessdev/scagent-wg` WireGuard sidecar) on a stable public address with UDP `51820` open ([§4.2](#42-overlay-addressing-and-the-core-endpoint), [§4.3](#43-the-core-deployment-and-the-wireguard-sidecar)).
 
-4. **Implement the three agent → CP endpoints** ([§5.3](#53-the-agent--cp-endpoints-you-implement)): `POST /api/agents/register`, `POST /api/agents/{agent_id}/heartbeat`, `GET /api/agents/{agent_id}/config`. On registration you validate the one-time token, allocate a tunnel IP, write the agent's WireGuard peer file on the core, and return the CP keys, tunnel address and a signed fleet config. `fakecp/` is a compact working example; `pkg/cpkit` has the overlay allocator, peer-file writer, setup-code store and fleet-config signer.
+4. **Implement the three agent → CP endpoints** ([§5.3](#53-the-agent--cp-endpoints-you-implement)): `POST /api/agents/register`, `POST /api/agents/{agent_id}/heartbeat`, `GET /api/agents/{agent_id}/config`. On registration you validate the one-time token, allocate a tunnel IP, write the agent's WireGuard peer file on the core, and return the CP keys, tunnel address and a signed fleet config. `cmd/fakecp/` is a compact working example; `pkg/cpkit` has the overlay allocator, peer-file writer, setup-code store and fleet-config signer.
 
 ### Per VM
 
