@@ -152,8 +152,12 @@ func TestApply_FirewallFailureRollsBackToPreviousGeneration(t *testing.T) {
 		t.Fatalf("bundle after rollback = %s", raw)
 	}
 	// The firewall was re-applied from the previous bundle.
-	if env.fw.calls != 2 {
-		t.Fatalf("firewall applies = %d, want 2 (apply + rollback)", env.fw.calls)
+	if env.fw.calls != 3 {
+		t.Fatalf("firewall applies = %d, want 3 (42, 43, rollback to 42)", env.fw.calls)
+	}
+	// So were the WireGuard peers.
+	if len(env.wg.cfgs) != 3 {
+		t.Fatalf("wg reconfigures = %d, want 3", len(env.wg.cfgs))
 	}
 }
 

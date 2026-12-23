@@ -162,21 +162,19 @@ func (m *Manager) applyNew(ctx context.Context, b apitypes.SignedBundle, raw []b
 // effort).
 func (m *Manager) rollback(ctx context.Context) {
 	prev, ok, err := m.Store.Previous(ctx)
-	if err != nil || !ok {
-		m.Log.Error("fleet: rollback: no previous bundle", "err", err)
+	if err != nil {
+		m.Log.Error("fleet: rollback: read the previous bundle", "err", err)
 		return
 	}
 	if err := m.Store.RestorePrevious(ctx); err != nil {
 		m.Log.Error("fleet: rollback: restore", "err", err)
 		return
 	}
-	prevB, err := apitypes.ParseSignedBundle(prev)
-	if err != nil {
-		return
-	}
-	if prevB.DataPath == "wireguard" {
-		if cfg, err := m.wgConfig(ctx, prevB); err == nil {
-			_ = m.WG.Reconfigure(ctx, cfg)
+	if ok {
+		if prevB, err := apitypes.ParseSignedBundle(prev); err == nil && prevB.DataPath == "wireguard" {
+			if cfg, err := m.wgConfig(ctx, prevB); err == nil {
+				_ = m.WG.Reconfigure(ctx, cfg)
+			}
 		}
 	}
 	_ = m.Firewall.Apply(ctx)
