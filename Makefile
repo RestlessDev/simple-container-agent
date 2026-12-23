@@ -6,7 +6,7 @@ COMMIT ?= none
 DATE ?= unknown
 LDFLAGS := -s -w -X github.com/RestlessDev/simple-container-agent/internal/version.Version=$(VERSION) -X github.com/RestlessDev/simple-container-agent/internal/version.Commit=$(COMMIT) -X github.com/RestlessDev/simple-container-agent/internal/version.Date=$(DATE)
 
-.PHONY: fmt fmt-check vet lint test test-race build check sh-check lint-sh vm-up vm-test vm-integration vm-e2e vm-down
+.PHONY: fmt fmt-check vet lint test test-race build check sh-check install-test lint-sh vm-up vm-test vm-integration vm-e2e vm-down
 
 fmt:
 	gofmt -w .
@@ -33,7 +33,7 @@ build:
 		CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o dist/$$cmd ./cmd/$$cmd || exit 1; \
 	done
 
-check: fmt-check vet lint test-race sh-check
+check: fmt-check vet lint test-race sh-check install-test
 
 # Shell syntax check (POSIX sh; dash is the strictest /bin/sh).
 sh-check:
@@ -43,6 +43,10 @@ sh-check:
 		sh -n "$$f" || exit 1; \
 		if command -v dash >/dev/null 2>&1; then dash -n "$$f" || exit 1; fi; \
 	done
+
+# Installer tests: a sandbox with stubbed system commands, no root needed.
+install-test:
+	sh install/test/install_test.sh
 
 # Shellcheck if installed (prints a skip message otherwise).
 lint-sh:

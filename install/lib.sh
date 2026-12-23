@@ -12,6 +12,9 @@ sca_fail() { printf 'scagent: ERROR: %s\n' "$*" >&2; exit 1; }
 
 # --- flag/env parsing --------------------------------------------------
 
+# The switches of the features: section of config.yaml.tmpl.
+sca_known_features="exec allow_setuid nested_containers image_builds host_restarts"
+
 # sca_parse_flags parses the installer's own argv into the SCA_* globals.
 # Unknown flags exit 2. Returns the remaining positional args (none).
 sca_parse_flags() {
@@ -29,6 +32,7 @@ sca_parse_flags() {
 	sca_no_register=0
 	sca_dry_run=0
 	sca_allow_insecure_cp=0
+	sca_features=
 
 	while [ "$#" -gt 0 ]; do
 		case "$1" in
@@ -55,6 +59,9 @@ sca_parse_flags() {
 		--release-base)
 			[ "$#" -ge 2 ] || sca_usage "flag $1 needs an argument"
 			sca_release_url=$2; shift 2 ;;
+		--enable-features)
+			[ "$#" -ge 2 ] || sca_usage "flag $1 needs an argument"
+			sca_features=$2; shift 2 ;;
 		--yes)
 			sca_yes=1; shift ;;
 		--no-auto-updates)
@@ -93,6 +100,9 @@ usage: install.sh [flags]
   --release-base URL        download the agent from URL/ instead of GitHub
                             Releases (self-hosted mirror: URL must serve
                             scagent_linux_<arch>.tar.gz and SHA256SUMS)
+  --enable-features LIST    turn on local features in a new config.yaml,
+                            comma-separated: exec, allow_setuid,
+                            nested_containers, image_builds, host_restarts
   --yes                     accept destructive actions without prompting
   --no-auto-updates         do not turn on automatic security updates
   --allow-old-podman        allow Podman < 4.9 (not recommended)
@@ -102,6 +112,7 @@ usage: install.sh [flags]
 
 Environment: SCA_SETUP_CODE, SCA_CP_URL, SCA_TOKEN, SCA_CP_PIN,
 SCA_DATA_DEVICE, SCA_VERSION, SCA_RELEASE_BASE, SCA_LOCAL_BINARY, SCA_YES,
+SCA_FEATURES (like --enable-features),
 SCA_ADMIN_SSH_CIDRS (comma-separated CIDRs allowed to SSH once the
 firewall is applied; empty = SSH closed).
 EOF
@@ -119,6 +130,7 @@ sca_apply_env() {
 	[ -z "$sca_data_device" ] && sca_data_device=${SCA_DATA_DEVICE:-}
 	[ -z "$sca_version" ] && sca_version=${SCA_VERSION:-}
 	[ -z "$sca_release_url" ] && sca_release_url=${SCA_RELEASE_BASE:-}
+	[ -z "$sca_features" ] && sca_features=${SCA_FEATURES:-}
 	if [ "$sca_yes" -eq 0 ] && [ "${SCA_YES:-0}" = "1" ]; then
 		sca_yes=1
 	fi
@@ -153,6 +165,23 @@ sca_validate_input() {
 	if [ "$sca_allow_insecure_cp" -eq 1 ] && [ -n "$sca_cp_pin" ]; then
 		sca_fail "--allow-insecure-cp is unnecessary when a pin is provided"
 	fi
+	sca_validate_features
+}
+
+# sca_validate_features refuses a feature name the config does not have.
+# It leaves the names in sca_features separated by single spaces.
+sca_validate_features() {
+	set -f # a name is never a file pattern
+	# shellcheck disable=SC2046
+	set -- $(printf '%s' "$sca_features" | tr ',' ' ')
+	set +f
+	for f in "$@"; do
+		case " $sca_known_features " in
+		*" $f "*) : ;;
+		*) sca_fail "unknown feature '$f' in --enable-features/SCA_FEATURES (known: $sca_known_features)" ;;
+		esac
+	done
+	sca_features=$*
 }
 
 # sca_redact prints a setup code with the token redacted (for --dry-run).
@@ -592,9 +621,15 @@ sca_make_dirs() {
 sca_render_config() {
 	if [ -e "${sca_root:-}/etc/scagent/config.yaml" ]; then
 		sca_log "config.yaml exists; not overwriting"
+		[ -z "${sca_features:-}" ] ||
+			sca_warn "$sca_features not turned on: edit features: in /etc/scagent/config.yaml, then run: systemctl restart scagent"
 		return 0
 	fi
 	sca_render "${sca_root:-}/etc/scagent/config.yaml" "$sca_etc_dir/config.yaml.tmpl"
+	for f in ${sca_features:-}; do
+		sca_log "setting features.$f=true"
+		sed -i "s|^  $f: false\$|  $f: true|" "${sca_root:-}/etc/scagent/config.yaml"
+	done
 	# If the operator supplied SCA_ADMIN_SSH_CIDRS, inject it before the
 	# firewall is applied so SSH is not dropped on first registration.
 	if [ -n "${SCA_ADMIN_SSH_CIDRS:-}" ]; then
@@ -729,6 +764,7 @@ sca_dry_run() {
 	fi
 	sca_log "  install binary to /usr/local/bin/scagent"
 	sca_log "  write /etc/scagent/config.yaml"
+	[ -z "${sca_features:-}" ] || sca_log "  local features: $sca_features"
 	sca_log "  install and enable systemd units"
 	sca_log "  register agent"
 }

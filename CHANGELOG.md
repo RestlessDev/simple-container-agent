@@ -43,6 +43,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `features.host_restarts: false` forbids it. `scactl host-restart`.
 - The installer turns on automatic security updates (`--no-auto-updates`
   to decline). Hosts installed earlier need the installer run again.
+- Installer `--enable-features LIST` / `SCA_FEATURES`: turns on local
+  features (`allow_setuid`, `image_builds`, …) in a new `config.yaml`.
 - `services_down` on deployments and `deployments.degraded` in the
   heartbeat: services that should be running and are not.
 - `409 insufficient_capacity` with `resource: "idmap"`; `409 conflict`

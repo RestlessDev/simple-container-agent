@@ -31,7 +31,7 @@ Running containers belong to Podman: restarting or upgrading the agent never res
 |---|---|---|
 | `firewall.admin_ssh_cidrs` | `[]` | CIDRs allowed to SSH once the firewall is applied. Empty closes SSH. The installer sets it from `SCA_ADMIN_SSH_CIDRS`. |
 | `features.exec` | `false` | Whether `POST /deployments/{id}/exec` may be enabled at all (the CP must also set the `exec` fleet flag). |
-| `features.allow_setuid` | `false` | Whether the CP may turn off `no-new-privileges` for a service (`sudo` in workspaces); the CP must also set the `allow_setuid` fleet flag. |
+| `features.allow_setuid` | `false` | (This and the other `features.*` switches can be turned on at install time with `--enable-features`.) Whether the CP may turn off `no-new-privileges` for a service (`sudo` in workspaces); the CP must also set the `allow_setuid` fleet flag. |
 | `features.nested_containers` | `false` | Whether the CP may give a service the `nested` profile (Podman inside the container); the CP must also set the `nested_containers` fleet flag. Check `scagent doctor`. Leave off for untrusted tenants. |
 | `features.image_builds` | `false` | Whether the CP may give a service the `builder` profile (Buildah inside the container); the CP must also set the `image_builds` fleet flag. On AppArmor hosts it needs the `scagent-builder` profile, which the installer loads. Check `scagent doctor`. |
 | `features.host_restarts` | `true` | Whether the CP may plan restarts of this host for updates that need one. Nothing restarts until its fleet config turns them on. |

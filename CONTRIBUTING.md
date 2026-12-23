@@ -28,7 +28,7 @@ make fmt-check   # gofmt -l must be empty
 make vet         # go vet ./...
 make lint        # golangci-lint (skipped if not installed)
 make test-race   # the whole suite under the race detector
-make check       # fmt-check + vet + lint + test-race + sh-check
+make check       # fmt-check + vet + lint + test-race + sh-check + install-test
 ```
 
 `make check` is the merge gate. If it fails on a PR, so does the PR.

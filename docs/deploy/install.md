@@ -74,9 +74,12 @@ In order, each step is a function in `install/lib.sh`:
 8. **Config** — renders `/etc/scagent/config.yaml` from a template, only if
    absent (never overwrites operator edits). The template lists the gated
    features (`exec`, `allow_setuid`, `nested_containers`,
-   `image_builds`), all `false`, and `host_restarts`, which is `true`;
-   agents installed before v0.2 lack those lines, so add a `features:`
-   block by hand to allow them.
+   `image_builds`), all `false`, and `host_restarts`, which is `true`.
+   `--enable-features` (or `SCA_FEATURES`) sets the named ones to `true` in
+   the new file. When `config.yaml` already exists the installer leaves it
+   alone and warns that the features were not turned on; edit `features:`
+   by hand and restart `scagent`. Agents installed before v0.2 lack those
+   lines, so add the block.
 9. **Units** — installs `scagent.service`, `scagent-firewall.service`
    (re-applies the agent's nftables table at boot before containers start)
    and `scagent-update.service` (upgrade rollback watchdog); with
@@ -99,6 +102,7 @@ In order, each step is a function in `install/lib.sh`:
 | `--no-data-disk` | Use the root filesystem (no project quota). |
 | `--version V` | Agent version (default: latest release). |
 | `--release-base URL` | HTTPS directory to download the installer bundle and binary from (self-hosted release). |
+| `--enable-features LIST` | Turn on local features in a new `config.yaml`, comma-separated: `exec`, `allow_setuid`, `nested_containers`, `image_builds`, `host_restarts`. An unknown name fails before anything changes. The control plane must also set the matching fleet `feature_flags` (guide §12.5). |
 | `--yes` | Accept destructive actions without prompting. |
 | `--no-auto-updates` | Leave the host's update settings alone (`SCA_NO_AUTO_UPDATES=1`). |
 | `--allow-old-podman` | Allow Podman < 4.9 (not recommended). |
@@ -108,7 +112,8 @@ In order, each step is a function in `install/lib.sh`:
 
 Environment equivalents: `SCA_SETUP_CODE`, `SCA_CP_URL`, `SCA_TOKEN`,
 `SCA_CP_PIN`, `SCA_DATA_DEVICE`, `SCA_VERSION`, `SCA_RELEASE_BASE`,
-`SCA_LOCAL_BINARY`, `SCA_YES`, `SCA_NO_AUTO_UPDATES`. Explicit flags win over the environment.
+`SCA_LOCAL_BINARY`, `SCA_YES`, `SCA_NO_AUTO_UPDATES`, `SCA_FEATURES`. Explicit flags win over
+the environment.
 Environment only: `SCA_ADMIN_SSH_CIDRS` (comma-separated CIDRs allowed to
 SSH; written to `firewall.admin_ssh_cidrs`), `SCA_LOOP_SIZE` (loopback
 image size, default `4G`).
