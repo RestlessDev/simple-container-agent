@@ -22,9 +22,16 @@ var errClientRejected = errors.New("apiserver: client certificate rejected")
 // connection. Client certificate expiry is ignored: trust comes from the
 // pin, not the clock.
 func (s *Server) TLSConfig() *tls.Config {
+	getCert := s.opts.GetCert
+	if getCert == nil {
+		getCert = func() tls.Certificate { return s.opts.Cert }
+	}
 	return &tls.Config{
-		MinVersion:             tls.VersionTLS13,
-		Certificates:           []tls.Certificate{s.opts.Cert},
+		MinVersion: tls.VersionTLS13,
+		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+			cert := getCert()
+			return &cert, nil
+		},
 		ClientAuth:             tls.RequireAnyClientCert,
 		SessionTicketsDisabled: true,
 		VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {

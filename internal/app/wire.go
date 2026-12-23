@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -308,7 +309,7 @@ func NewProduction(cfg config.Config, log *slog.Logger) (*App, error) {
 		return nil, fmt.Errorf("app: audit sink: %w", err)
 	}
 	srv := apiserver.New(apiserver.Options{
-		Cert:    ident.TLS,
+		GetCert: func() tls.Certificate { c, _ := ident.Current(); return c },
 		Keys:    keys,
 		Logger:  log,
 		Clock:   clk,
@@ -586,11 +587,12 @@ func (i identityInfo) AgentID() string {
 }
 
 func (i identityInfo) PublicKeys() apitypes.PublicKeys {
+	_, pin := i.ident.Current()
 	return apitypes.PublicKeys{
 		Sign:    base64.StdEncoding.EncodeToString(i.ident.SignPub),
 		Enc:     base64.StdEncoding.EncodeToString(i.ident.EncPub),
 		WG:      base64.StdEncoding.EncodeToString(i.ident.WGPub[:]),
-		TLSSPKI: i.ident.CertPin,
+		TLSSPKI: pin,
 	}
 }
 

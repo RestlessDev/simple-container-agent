@@ -302,6 +302,14 @@ func (id *Identity) NextTLSConfig() *tls.Config {
 	return &tls.Config{Certificates: []tls.Certificate{id.TLS}}
 }
 
+// Current returns the TLS certificate in use and its pin. It is safe to
+// call while NextTLSConfig swaps in a rotated one.
+func (id *Identity) Current() (tls.Certificate, string) {
+	id.mu.Lock()
+	defer id.mu.Unlock()
+	return id.TLS, id.CertPin
+}
+
 // lockDir takes an exclusive advisory lock on <dir>/.lock so concurrent
 // processes (the agent service and a doctor/CLI boot racing on first
 // install) serialize their identity create/load. The lock file itself

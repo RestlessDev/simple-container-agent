@@ -29,8 +29,11 @@ type Readiness interface {
 
 // Options configures the server.
 type Options struct {
-	Ready           Readiness // nil = always ready (tests); task 38 wires the real one
-	Cert            tls.Certificate
+	Ready Readiness // nil = always ready (tests); task 38 wires the real one
+	Cert  tls.Certificate
+	// GetCert returns the certificate for a new connection, so a rotated
+	// one is served without a restart; nil always serves Cert.
+	GetCert         func() tls.Certificate
 	Keys            *sign.KeySet
 	Logger          *slog.Logger
 	Clock           sys.Clock

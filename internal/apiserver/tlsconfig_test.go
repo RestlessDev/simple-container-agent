@@ -31,8 +31,15 @@ func TestTLSConfig_Properties(t *testing.T) {
 	if !cfg.SessionTicketsDisabled {
 		t.Fatalf("session tickets must be disabled")
 	}
-	if len(cfg.Certificates) != 1 {
-		t.Fatalf("Certificates: got %d, want 1", len(cfg.Certificates))
+	got, err := cfg.GetCertificate(&tls.ClientHelloInfo{})
+	if err != nil || got.Leaf != cert.Leaf {
+		t.Fatalf("GetCertificate = %v, %v; want the configured certificate", got, err)
+	}
+	// A rotated certificate applies to the next connection.
+	rotated, _ := testutil.GenCert(t)
+	s.opts.GetCert = func() tls.Certificate { return *rotated }
+	if got, err := s.TLSConfig().GetCertificate(&tls.ClientHelloInfo{}); err != nil || got.Leaf != rotated.Leaf {
+		t.Fatalf("GetCertificate = %v, %v; want the rotated certificate", got, err)
 	}
 }
 
