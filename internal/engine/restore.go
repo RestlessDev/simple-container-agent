@@ -281,6 +281,7 @@ func (r *RestoreEngine) BuildStack(ctx context.Context, depID string, start bool
 		return nil, err
 	}
 	br := &run{e: e, ctx: ctx, depID: depID, willRun: start}
+	defer br.releaseImages()
 	if err := e.loadLifecycle(ctx, br); err != nil {
 		return nil, fmt.Errorf("engine: restore build: %w", err)
 	}

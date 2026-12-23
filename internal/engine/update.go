@@ -91,7 +91,9 @@ func (e *Engine) runUpdate(opID, depID string, req apitypes.DeploymentRequest, o
 	ctx, cancel := context.WithCancel(e.baseCtx)
 	defer cancel()
 	r := &run{e: e, ctx: ctx, opID: opID, depID: depID, req: req}
-	if err := e.updatePipeline(ctx, r, opts); err != nil {
+	err := e.updatePipeline(ctx, r, opts)
+	r.releaseImages()
+	if err != nil {
 		e.failUpdate(ctx, r, err)
 		return
 	}

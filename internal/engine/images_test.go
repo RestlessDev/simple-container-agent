@@ -153,3 +153,74 @@ func TestDelete_FailedCreateDoesNotHoldImage(t *testing.T) {
 		t.Fatalf("removed.images = %d, want 1", res.Removed.Images)
 	}
 }
+
+func TestImageKey(t *testing.T) {
+	for ref, want := range map[string]string{
+		"nginx":                      "docker.io/library/nginx:latest",
+		"nginx:1.27":                 sharedImage,
+		"docker.io/library/nginx":    "docker.io/library/nginx:latest",
+		"acme/app:2":                 "docker.io/acme/app:2",
+		"ghcr.io/acme/app":           "ghcr.io/acme/app:latest",
+		"localhost/app:dev":          "localhost/app:dev",
+		"registry:5000/app":          "registry:5000/app:latest",
+		"ghcr.io/acme/app@sha256:ab": "ghcr.io/acme/app@sha256:ab",
+	} {
+		if got := imageKey(ref); got != want {
+			t.Errorf("imageKey(%q) = %q, want %q", ref, got, want)
+		}
+	}
+}
+
+func TestImageHolds_ReleasedByLastHolder(t *testing.T) {
+	var h imageHolds
+	first, second := h.hold("nginx:1.27"), h.hold(sharedImage)
+	first()
+	if h.held[sharedImage] != 1 {
+		t.Fatalf("held = %v, want one holder left", h.held)
+	}
+	second()
+	if len(h.held) != 0 {
+		t.Fatalf("held = %v, want none", h.held)
+	}
+}
+
+// An update to a new image holds it the same way, and lets go at the end.
+func TestDelete_KeepsImageOfUpdateInFlight(t *testing.T) {
+	env := newTestEngine(t)
+	ctx := context.Background()
+	createAndWait(t, env, imageReq("app-a", sharedImage))
+	createAndWait(t, env, imageReq("app-b", "docker.io/library/nginx:1.26"))
+
+	g := gate(env, "PullImage")
+	op, err := env.e.Update(ctx, "app-b", imageReq("app-b", sharedImage), UpdateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-g.entered
+	deleteAndWait(t, env, "app-a", DefaultDeleteOptions())
+	close(g.release)
+	if op := waitForOpAdvancing(t, env, op.ID); op.State != apitypes.OpSucceeded {
+		t.Fatalf("update = %s: %s", op.State, op.ErrorJSON)
+	}
+	if len(env.e.images.held) != 0 {
+		t.Fatalf("still held after the update: %v", env.e.images.held)
+	}
+}
+
+func TestRemoveUnusedImage_Errors(t *testing.T) {
+	env := newTestEngine(t)
+	ctx := context.Background()
+	boom := errors.New("boom")
+	env.fake.FailOnce("RemoveImage", boom)
+	if ok, err := env.e.removeUnusedImage(ctx, "app-a", sharedImage); ok || !errors.Is(err, boom) {
+		t.Fatalf("podman error: got %v, %v", ok, err)
+	}
+	if ok, err := env.e.removeUnusedImage(ctx, "app-a", sharedImage); ok || err != nil {
+		t.Fatalf("image already gone: got %v, %v", ok, err)
+	}
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if ok, err := env.e.removeUnusedImage(canceled, "app-a", sharedImage); ok || err == nil {
+		t.Fatalf("store error: got %v, %v", ok, err)
+	}
+}

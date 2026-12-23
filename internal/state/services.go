@@ -4,6 +4,7 @@ package state
 
 import (
 	"context"
+	"errors"
 )
 
 // Service is one row of the services table.
@@ -99,4 +100,26 @@ func (tx *Tx) UpdateServiceState(ctx context.Context, depID, name, state string,
 	_, err := tx.tx.ExecContext(ctx, `UPDATE services SET state = ?, down = ? WHERE deployment_id = ? AND name = ?`,
 		state, down, depID, name)
 	return err
+}
+
+// ImagesOfOthers returns the image refs the services of every deployment
+// but depID run from. Deployments being deleted do not count.
+func (s *Store) ImagesOfOthers(ctx context.Context, depID string) ([]string, error) {
+	var out []string
+	err := s.WithTx(ctx, func(tx *Tx) error {
+		rows, err := tx.tx.QueryContext(ctx, `SELECT DISTINCT s.image_ref FROM services s
+			JOIN deployments d ON d.id = s.deployment_id
+			WHERE d.id <> ? AND d.state <> 'deleting' ORDER BY s.image_ref`, depID)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var ref string
+			err = errors.Join(err, rows.Scan(&ref))
+			out = append(out, ref)
+		}
+		return errors.Join(err, rows.Err())
+	})
+	return out, err
 }

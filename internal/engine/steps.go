@@ -186,7 +186,8 @@ func (e *Engine) stepPersist(ctx context.Context, r *run) error {
 }
 
 // stepResolveImages pulls each distinct image once with the matching
-// registry auth and pins the digest for translate.
+// registry auth and pins the digest for translate. The images are held
+// until the operation ends (releaseImages).
 func (e *Engine) stepResolveImages(ctx context.Context, r *run) error {
 	pulled := map[string]string{} // ref -> digest
 	resolved := make(map[string]string, len(r.project.Services))
@@ -194,6 +195,7 @@ func (e *Engine) stepResolveImages(ctx context.Context, r *run) error {
 		ref := svc.Image
 		digest, ok := pulled[ref]
 		if !ok {
+			r.imageReleases = append(r.imageReleases, e.images.hold(ref))
 			auth := e.authFor(r, ref)
 			d, err := e.deps.Podman.PullImage(ctx, ref, auth)
 			if err != nil {

@@ -162,18 +162,15 @@ func (e *Engine) removeStack(ctx context.Context, r *run, opts DeleteOptions) er
 		removed.Secrets++
 	}
 
-	// 6. images no longer used by any other deployment. force=false:
-	// a 409 (in use) is success and not counted.
+	// 6. images no other deployment and no running operation uses.
 	for _, svc := range r.project.Services {
-		err := e.deps.Podman.RemoveImage(ctx, svc.Image, false)
-		if err == nil {
+		ok, err := e.removeUnusedImage(ctx, r.depID, svc.Image)
+		if err != nil {
+			return err
+		}
+		if ok {
 			removed.Images++
-			continue
 		}
-		if errors.Is(err, podman.ErrNotFound) || errors.Is(err, podman.ErrConflict) {
-			continue
-		}
-		return err
 	}
 
 	// 7. quota project. With purge_volumes=false the volume quotas

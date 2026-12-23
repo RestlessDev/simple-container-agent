@@ -268,6 +268,9 @@ func TestRestoreEngine_BuildStackStopsWhenStartFalse(t *testing.T) {
 	if err != nil || len(svcs) != 2 || svcs[0].ContainerID == "" {
 		t.Fatalf("service rows = %+v (err %v), want persisted container ids", svcs, err)
 	}
+	if len(env.e.images.held) != 0 {
+		t.Fatalf("images still held after the build: %v", env.e.images.held)
+	}
 }
 
 func TestRestoreEngine_BuildStackStartsAndAppliesOverrides(t *testing.T) {

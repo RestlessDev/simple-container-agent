@@ -29,6 +29,7 @@ type Engine struct {
 	cancel  context.CancelFunc
 	wg      sync.WaitGroup
 	locks   *keyedMutex
+	images  imageHolds
 }
 
 // Deps is everything the engine needs. Sealer opens sealed values with

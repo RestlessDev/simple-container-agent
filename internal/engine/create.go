@@ -79,6 +79,17 @@ type run struct {
 	imageBytes     int64
 	hookResults    []HookResult
 	result         any
+	imageReleases  []func() // images held since stepResolveImages
+}
+
+// releaseImages lets deletes remove the images the operation pulled. Call
+// it when the pipeline has ended, before the operation reports so: from
+// then on its containers and its rows in the store protect what it uses.
+func (r *run) releaseImages() {
+	for _, release := range r.imageReleases {
+		release()
+	}
+	r.imageReleases = nil
 }
 
 // createWillRun reports whether a create request starts the stack. The
@@ -97,7 +108,9 @@ func (e *Engine) runCreate(opID string, req apitypes.DeploymentRequest, specHash
 		e: e, ctx: ctx, opID: opID, req: req, depID: req.DeploymentID,
 		willRun: createWillRun(req), specHash: specHash,
 	}
-	if err := e.pipeline(ctx, r); err != nil {
+	err := e.pipeline(ctx, r)
+	r.releaseImages()
+	if err != nil {
 		e.failCreate(ctx, r, err)
 		return
 	}
