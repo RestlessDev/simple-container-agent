@@ -7,7 +7,7 @@ Start with `scagent doctor` on the VM (one line per check: podman, state, identi
 | Symptom | Cause / fix |
 |---|---|
 | `refusing to format /dev/… without --yes (stdin is not a TTY)` | A blank data disk was found under cloud-init. Pass `--yes`, or name it with `--data-device`, or `--no-data-disk`. |
-| `Podman X is too old (need >= 4.9)` | Use Ubuntu 24.04 or Debian 12 (Ubuntu 22.04 ships an older Podman). |
+| `Podman X is too old (need >= 4.9)` | Use Ubuntu 24.04 (Ubuntu 22.04 and Debian 12 ship an older Podman). |
 | `installer bundle checksum verification failed` / `checksum verification failed` | The release location is incomplete or a file was replaced; re-publish the whole `dist/releases/<version>/` directory. |
 | `curl: (22) … 404` while fetching `scagent-installer.tar.gz` or a binary | The release location is wrong, the GitHub repository is private, or the tag has no release yet. Use `--release-base` with a self-hosted copy. |
 | Locked out of SSH after registration | `SCA_ADMIN_SSH_CIDRS` / `firewall.admin_ssh_cidrs` was empty. Use the provider console, set the key in `/etc/scagent/config.yaml`, `systemctl restart scagent`. |

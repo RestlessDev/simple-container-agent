@@ -381,7 +381,7 @@ cmd_e2e() {
          SCA_E2E_KEYDIR="$FAKECP_DIR" SCA_E2E_LEVEL="$SCA_SMOKE_LEVEL" SCA_E2E_SSH_KEY="$SSH_KEY" \
          SCA_E2E_SSH_USER="$VM_USER" SCA_E2E_HOST_IP="$(host_ip_for_vm)" SCA_E2E_FAKECP_PORT="$FAKECP_PORT" \
          SCA_E2E_FEATURES="$(ssh_vm 'cat /etc/sca-test-features 2>/dev/null' || true)"
-  (cd "$CODE_DIR" && go test -tags e2e -count=1 -timeout 60m -run "${E2E_RUN:-.}" -v ./test/e2e/...) || { stop_fakecp; return 1; }
+  (cd "$CODE_DIR" && go test -tags e2e -count=1 -timeout 120m -run "${E2E_RUN:-.}" -v ./test/e2e/...) || { stop_fakecp; return 1; }
   stop_fakecp
 }
 

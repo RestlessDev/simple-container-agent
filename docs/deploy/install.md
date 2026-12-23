@@ -1,6 +1,6 @@
 # Installing an agent
 
-One command turns a fresh Ubuntu 24.04 or Debian 12 VM (amd64 or arm64)
+One command turns a fresh Ubuntu 24.04 VM (amd64 or arm64)
 into a registered agent. The installer is idempotent and safe to re-run.
 The end-to-end procedure, including the release location, keys and
 cloud-init, is in the repository README (*Deploying agents to new VMs*).
@@ -35,8 +35,8 @@ In order, each step is a function in `install/lib.sh`:
    kernel ≥ 5.10, cgroup v2, 2 GiB+ RAM, sane clock. Fails with a message
    naming the fix.
 2. **Packages** — `apt-get update`, then `podman nftables wireguard-tools xfsprogs iproute2 curl
-   ca-certificates uidmap`. Podman ≥ 4.9 is required; on Ubuntu 22.04 the
-   distro Podman is too old, so the installer fails with instructions unless
+   ca-certificates uidmap`. Podman ≥ 4.9 is required; on Ubuntu 22.04 and
+   Debian 12 the distro Podman is too old, so the installer fails with instructions unless
    `--allow-old-podman` is passed.
    Then automatic security updates: installs `unattended-upgrades`, writes
    `/etc/apt/apt.conf.d/60scagent` and enables the apt timers. apt's own

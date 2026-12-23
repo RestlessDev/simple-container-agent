@@ -573,14 +573,16 @@ sca_install_binary() {
 	aarch64) arch=arm64 ;;
 	esac
 	base=$(sca_asset_base)
-	url="$base/scagent_linux_${arch}.tar.gz"
+	asset="scagent_linux_${arch}.tar.gz"
+	url="$base/$asset"
 	sums_url="$base/SHA256SUMS"
 	tmp=$(mktemp -d)
-	sca_run curl -fsSL -o "$tmp/agent.tar.gz" "$url"
+	sca_run curl -fsSL -o "$tmp/$asset" "$url"
 	sca_run curl -fsSL -o "$tmp/SHA256SUMS" "$sums_url"
 	# Verify the checksum before installing.
-	( cd "$tmp" && sha256sum -c --ignore-missing SHA256SUMS ) || sca_fail "checksum verification failed; aborting before install"
-	sca_run tar -xzf "$tmp/agent.tar.gz" -C "$tmp"
+	# The line for exactly this file: no line fails too.
+	( cd "$tmp" && grep "  $asset\$" SHA256SUMS | sha256sum -c - ) || sca_fail "checksum verification failed; aborting before install"
+	sca_run tar -xzf "$tmp/$asset" -C "$tmp"
 	sca_run install -m 0755 "$tmp/scagent" /usr/local/bin/scagent
 	rm -rf "$tmp"
 }

@@ -45,12 +45,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   to decline). Hosts installed earlier need the installer run again.
 - Installer `--enable-features LIST` / `SCA_FEATURES`: turns on local
   features (`allow_setuid`, `image_builds`, …) in a new `config.yaml`.
+- `service.oom` events: a container the kernel killed for memory is
+  reported after its `service.died`, also when Podman restarts it at once.
+  The agent reads the kernel log for this, which needs the new
+  `scagent.service` (`CAP_SYSLOG`): run the installer again on hosts
+  installed earlier.
+- `hack/verify-release.sh --signed`, `hack/release-notes` and
+  `dev/vm-test.sh release-install` (install a VM from a dry-run release).
 - `services_down` on deployments and `deployments.degraded` in the
   heartbeat: services that should be running and are not.
 - `409 insufficient_capacity` with `resource: "idmap"`; `409 conflict`
   `reason: "idmap_range"` when a nested profile cannot widen in place.
 
 ### Fixed
+- The installer refused every agent it downloaded ("no file was
+  verified"), so installing from a release never worked.
+- Deleting a deployment removed its image while another deployment was
+  being created from it, which failed that create.
+- `service.died` said `oom_killed: false` for OOM-killed containers on
+  Ubuntu 24.04. The `oom_killed` field of deployment status and metrics
+  still comes from Podman and can stay `false` there.
+- Webhook events for containers carry `data.container_id`, as documented.
+- `hack/relwrap` printed the upgrade signature without its base64 padding,
+  so agents refused it, and ignored a failed signature. The release
+  workflow no longer publishes unsigned tarballs, and finds its notes.
+- Debian 12 is no longer listed as supported: its Podman (4.3) is too old
+  and the installer refuses it.
 - The container log limit never reached Podman, so logs grew without end.
   It applies to containers created from now on.
 - Containers without a `restart` policy stayed down after a host restart

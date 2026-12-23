@@ -277,7 +277,7 @@ volumes:
 
 - Per packet: 16-byte WireGuard data header + 16-byte auth tag + outer UDP/IP headers = **60 bytes over IPv4 (80 over IPv6)**. Default tunnel MTU 1420; the agent derives it from the NIC MTU minus 80 (e.g. **1380 on clouds with a 1460 MTU such as GCP**) and clamps TCP MSS on `wg-sca`. Large UDP datagrams may fragment or need application-level sizing.
 - CPU and latency: encryption is ChaCha20-Poly1305 in the kernel with no userspace copy, and there is no cost when idle beyond periodic rekeys (about every 2 minutes under traffic). It is generally a small CPU cost and adds well under a millisecond, and throughput is usually limited by the VM's NIC or the internet path before WireGuard. I haven't benchmarked it on your VM sizes, so the dev rig includes an `iperf3` and latency comparison (direct vs tunnel) for small VMs (§12) and the number will be measured, not assumed.
-- Limitations: needs a kernel with WireGuard (Ubuntu 24.04/Debian 12 have it; the installer verifies or installs the module); an ISP/provider that blocks the UDP port is rare and the port is configurable; WireGuard's own ACL is just `AllowedIPs`, so nft rules sit on top; a core or proxy that can't run WireGuard (e.g. a managed load-balancer service) can't use the tunnel and must use `direct` mode with app-level TLS; a Docker-hosted core doesn't have this limitation (see above).
+- Limitations: needs a kernel with WireGuard (Ubuntu 24.04 has it; the installer verifies or installs the module); an ISP/provider that blocks the UDP port is rare and the port is configurable; WireGuard's own ACL is just `AllowedIPs`, so nft rules sit on top; a core or proxy that can't run WireGuard (e.g. a managed load-balancer service) can't use the tunnel and must use `direct` mode with app-level TLS; a Docker-hosted core doesn't have this limitation (see above).
 
 **Alternatives considered.**
 
@@ -633,7 +633,7 @@ A per-deployment mutex serializes operations on the same deployment; a global se
 
 ### 7.1 Supported base OS
 
-**[DECISION]** **Ubuntu 24.04 LTS** and **Debian 12/13** first-class (Podman 4.9+/5.x in distro repos, cgroup v2 default, cloud images everywhere). Fedora/Rocky/Alma follow later (SELinux considerations). amd64 and arm64.
+**[DECISION]** **Ubuntu 24.04 LTS** first-class (Podman 4.9 in its repos, cgroup v2 default, cloud images everywhere). Debian 12 ships Podman 4.3, which is too old; Debian 13 has 5.4 but is untested. Fedora/Rocky/Alma follow later (SELinux considerations). amd64 and arm64.
 
 ### 7.2 What the installer sets up
 
@@ -850,7 +850,7 @@ The agent doesn't do DNS, tenant TLS, or routing; it provides what a proxy needs
 
 ### 12.1 Local virtualization setup
 
-**[DECISION]** QEMU/KVM via libvirt with the official Ubuntu 24.04 and Debian 12 **cloud images** and a **cloud-init NoCloud** seed ISO, exercising the same cloud-init path as real providers. (Multipass or Vagrant+libvirt are quick alternatives.) Scripts under `dev/`:
+**[DECISION]** QEMU/KVM via libvirt with the official Ubuntu 24.04 **cloud image** and a **cloud-init NoCloud** seed ISO, exercising the same cloud-init path as real providers. (Multipass or Vagrant+libvirt are quick alternatives.) Scripts under `dev/`:
 
 - `vm-up.sh` — fetch/cache image, create qcow2 overlay, build `user-data`/`meta-data` seed (`cloud-localds`), `virt-install --import`; variants **with** an extra virtual disk (data-disk XFS path) and **without** (loopback path). Install the agent either from a local build (served by a local HTTP server, with a dev release key) or from a real GitHub release.
 - `fake-cp/` — minimal control plane implementing the §10 contract (register, heartbeat, config), fleet-config signing, setup-code generation; a `scactl` CLI for deploy/backup/etc.
@@ -885,7 +885,7 @@ The agent doesn't do DNS, tenant TLS, or routing; it provides what a proxy needs
 | Migration | Full recipe old→new agent with a stateful stack; new ports reported; old side fully purged; archive → unarchive cycle. |
 | Resilience | `kill -9` agent mid-deploy → reconciler recovers; reboot → stacks/ports/firewall restored; disk fill → `host.disk_low` and refusal; Podman socket killed → degraded then healthy; CP down → containers unaffected. |
 | Upgrade | Self-update success; automatic rollback on a deliberately broken build; version skew between CP client and agent. |
-| Portability | Same suite on Ubuntu 24.04 and Debian 12 (amd64, arm64 via QEMU optional); smoke test on ≥2 real clouds (DigitalOcean + AWS/GCP) with identical user-data, including the **GitHub-hosted installer**. |
+| Portability | Same suite on Ubuntu 24.04 (amd64, arm64 via QEMU optional); smoke test on ≥2 real clouds (DigitalOcean + AWS/GCP) with identical user-data, including the **GitHub-hosted installer**. |
 
 CI: unit tests plus integration tests against a real Podman on a privileged runner or nested-virt VM; the full VM suite nightly and on release.
 

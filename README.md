@@ -2,7 +2,7 @@
 
 A single Go binary (`scagent`) that runs on a dedicated Linux VM and manages Podman containers (compose-style stacks) on behalf of a **control plane** (CP): your web app, platform or service that deploys and manages containers on many such VMs. The agent enforces resource limits, publishes container ports over an encrypted WireGuard tunnel, manages the VM firewall, backs up and restores deployments, and reports logs, metrics, capacity and lifecycle events.
 
-**Status:** `v0.1` release candidate (pre-1.0). API `v1`. Everything described in this README is implemented unless it is listed under [Implementation status](#implementation-status-v01).
+**Status:** `v0.2` (pre-1.0). API `v1`. Everything described in this README is implemented unless it is listed under [Implementation status](#implementation-status-v02).
 
 ## Start here
 
@@ -10,7 +10,7 @@ This README is the complete integration reference. If you are building a control
 
 1. [Architecture in one minute](#architecture-in-one-minute) — what runs where.
 2. [Deploying agents to new VMs](#deploying-agents-to-new-vms) — keys, releases, cloud-init, verification.
-3. [Implementation status (v0.1)](#implementation-status-v01) — what is not built yet, so you don't build on it.
+3. [Implementation status (v0.2)](#implementation-status-v02) — what is not built yet, so you don't build on it.
 4. The [API and Integration Guide](#api-and-integration-guide) below — every endpoint, payload, error and event (sections 1–22).
 
 Supporting material, all in this repository:
@@ -62,7 +62,7 @@ The agent binary is generic: nothing about your CP is compiled in. A VM becomes 
    - **GitHub Releases** (default when `--release-base` is not given): pushing a `v*` tag runs `.github/workflows/release.yml`, which builds, signs and publishes all of the above. URLs: `https://github.com/RestlessDev/simple-container-agent/releases/download/v<version>/<file>` (or `…/releases/latest/download/<file>`). **This only works while the repository is public**; VMs download anonymously.
    - **Self-hosted** (works with a private repository): run `hack/relwrap <version> linux amd64` and `hack/relwrap <version> linux arm64` (set `SCA_RELEASE_KEY` to sign for self-update), then serve `dist/releases/<version>/` over HTTPS — from your CP, an object-store bucket, or a CDN — and pass that URL as `--release-base`. Plain HTTP is refused.
 
-   Before the first real release, generate the **release signing key** (`go run ./hack/sign-release keygen`), commit its public half to `internal/selfupdate/release-key.pub` and keep the private half as the `SCA_RELEASE_KEY` secret: agents verify every self-update ([§18.1](#181-upgrades)) against the key compiled into them, and the repository's placeholder key rejects all upgrades. Installing does not depend on it.
+   Before the first real release, generate the **release signing key** (`go run ./hack/sign-release keygen`), commit its public half in `internal/selfupdate/release-key.pub` and keep the private half as the `SCA_RELEASE_KEY` secret: agents verify every self-update ([§18.1](#181-upgrades)) against the key compiled into them. Installing does not depend on it.
 
 2. **Generate the CP keys** ([§4.1](#41-cp-keys)): an Ed25519 signing key and a client TLS certificate (the same key may serve both). `scactl keygen --dir <dir>` writes `client.crt`, `client.key` and `sign.key` and prints the public key, or use OpenSSL / your language's crypto library. Give the key an id (e.g. `k1`) and role `admin`; add a separate `read-only` key for monitoring. These go into every registration response and fleet-config bundle.
 
@@ -75,7 +75,7 @@ The agent binary is generic: nothing about your CP is compiled in. A VM becomes 
 1. **Create a VM record and a setup code** ([§5.1](#51-setup-codes)): `sca1.` + base64url of `{"u": "<your CP base URL>", "t": "<256-bit one-time token>", "p": "<optional sha256 pin of your CP's TLS cert>", "l": {<labels>}}`. Store only a hash of the token, single use, short-lived (1 hour is the default in `pkg/cpkit`). `apitypes.EncodeSetupCode` builds the string in Go; `docs/spec/testvectors/setup_code.json` has a vector.
 
 2. **Create the VM** with these properties:
-   - Ubuntu 24.04 LTS or Debian 12 (amd64 or arm64), systemd, cgroup v2, kernel ≥ 5.10, ≥ 2 GiB RAM, Podman ≥ 4.9 available from the distribution (Ubuntu 22.04's Podman is too old).
+   - Ubuntu 24.04 LTS (amd64 or arm64), systemd, cgroup v2, kernel ≥ 5.10, ≥ 2 GiB RAM, Podman ≥ 4.9 available from the distribution (the Podman of Ubuntu 22.04 and Debian 12 is too old, and the installer refuses it).
    - Recommended: an **attached, empty data disk** for container storage. The installer formats it XFS with project quotas and mounts it at `/var/lib/scagent`. Without one it creates a loopback XFS image (4 GiB by default, `SCA_LOOP_SIZE`); with `--no-data-disk` it uses the root filesystem and disk quotas are unavailable (`disk_quota: false` in `GET /v1/agent/info`).
    - Outbound access (no inbound access is needed): HTTPS to your CP URL, the release location, the distribution's package mirrors and the container registries your tenants use; UDP to your core endpoint (`51820`).
    - The user-data below.
@@ -117,24 +117,25 @@ The agent binary is generic: nothing about your CP is compiled in. A VM becomes 
 The same flow works unattended; your CP replaces the operator:
 
 1. Create the VM record and setup code (store the token hash, expiry, and the labels you will expect).
-2. Call the provider API with the rendered user-data, the image (Ubuntu 24.04 / Debian 12), the instance size, and an empty attached volume (DigitalOcean `user_data` + a volume, AWS `UserData` (base64) + an EBS volume, Hetzner `user_data` + a volume, GCP `metadata.user-data` + a persistent disk). No inbound firewall rules are needed beyond optional SSH from `SCA_ADMIN_SSH_CIDRS`.
+2. Call the provider API with the rendered user-data, the image (Ubuntu 24.04), the instance size, and an empty attached volume (DigitalOcean `user_data` + a volume, AWS `UserData` (base64) + an EBS volume, Hetzner `user_data` + a volume, GCP `metadata.user-data` + a persistent disk). No inbound firewall rules are needed beyond optional SSH from `SCA_ADMIN_SSH_CIDRS`.
 3. Record the provider's instance id. At registration, compare it with `agent.cloud_instance_id` in the request (and the public IP with `facts.public_ips`) before accepting the token — this binds the token to the VM you created ([§5.1](#51-setup-codes)).
 4. Wait for the registration call (time out after, e.g., 15 minutes and destroy the VM if it never registers), then verify as in step 5 above.
 5. To retire an agent: `POST /v1/agent/decommission` with `{"confirm": "<agent_id>"}`, remove its peer file from the core, then destroy the VM through the provider API.
 
 Never bake a *registered* VM into an image: identity keys are created on first start and the agent refuses to start if its machine or instance id changes ([§5.5](#55-identity-cloning-and-re-registration)). Baking an image with the installer's packages pre-installed (but not registered) is fine and speeds up provisioning.
 
-## Implementation status (v0.1)
+## Implementation status (v0.2)
 
 Everything in the API guide below is implemented, with these exceptions. Do not build features on them yet:
 
-| Area | Status in v0.1 |
+| Area | Status in v0.2 |
 |---|---|
-| Disk quotas | Volume quotas are XFS project quotas on each volume's directory: `volumes.<name>.quota_bytes` gives a volume its own limit (resizable with `PATCH`), `resources.disk_quota_bytes` is one limit shared by the stack's other named volumes, and `quota.exceeded` fires when a limit is reached. Per-service writable-layer quotas (`layer_quota_bytes`) are accepted but **not enforced**. The live-VM quota scenario (e2e scenario 5) must be re-run after the storage fix. |
-| Nested-containers profile, `allow_setuid`, `shm_size`, backup hooks (v0.2) | Implemented and unit-tested; on VMs, everything but running containers inside a `nested` service works. Nested `podman run` **fails** on Ubuntu 24.04 and Debian 12 with the default settings (Podman's AppArmor profile and seccomp block it). To build and push images inside a container use the `builder` profile, which needs none of that ([§12.5](#125-confinement-profiles-nested-containers-and-setuid)). |
+| Disk quotas | Volume quotas are XFS project quotas on each volume's directory: `volumes.<name>.quota_bytes` gives a volume its own limit (resizable with `PATCH`), `resources.disk_quota_bytes` is one limit shared by the stack's other named volumes, and `quota.exceeded` fires when a limit is reached. Per-service writable-layer quotas (`layer_quota_bytes`) are accepted but **not enforced**. |
+| `builder` profile, `allow_setuid`, `shm_size`, backup hooks (v0.2) | Work on Ubuntu 24.04 VMs. Use the `builder` profile to build and push images inside a container ([§12.5](#125-confinement-profiles-nested-containers-and-setuid)). |
+| `nested` profile (v0.2) | **Not recommended, not supported.** It is accepted, but `podman run` inside such a service **fails** on Ubuntu 24.04 with the default settings: Podman's AppArmor profile and seccomp block it. |
 | Backup `retain` | A **count** only (no age-based retention); applied after scheduled backups. |
 | Incremental backups | Not available (planned). |
-| Verification | The full VM test matrix (Ubuntu 24.04 + Debian 12, data disk + loopback) and an install from a tagged GitHub release on a real cloud VM are still to be run for the `v0.1.0` tag. |
+| Verification | The end-to-end suite runs on Ubuntu 24.04 VMs (amd64, attached data disk, installed from a release built the same way). Built but not run there: arm64. Not run yet: real cloud providers. |
 
 ## Building and testing
 
@@ -143,7 +144,7 @@ Requires Go 1.25+ and `make`.
 ```bash
 make build    # build cmd/* (scagent, scactl, scagent-wg, fakecp) into dist/
 make test     # unit tests
-make check    # fmt-check, vet, lint (if golangci-lint is installed), race tests, shell syntax
+make check    # fmt-check, vet, lint (if golangci-lint is installed), race tests, shell syntax, installer tests
 ```
 
 `scagent` subcommands: `run` (the daemon, started by systemd), `register`, `doctor`, `config check`, `admin-key`, `update`, `version`. The VM harness (`dev/vm-test.sh`, libvirt/QEMU + cloud-init) runs integration and end-to-end tests: `make vm-up`, `make vm-test`, `make vm-integration`, `make vm-e2e`, `make vm-down` (see [`docs/guides/development.md`](docs/guides/development.md)).
@@ -436,7 +437,7 @@ runcmd:
 - `SCA_ADMIN_SSH_CIDRS` keeps SSH reachable from those CIDRs once the default-deny firewall is applied; empty means SSH is closed.
 - `--enable-features allow_setuid,image_builds` (or `SCA_FEATURES=allow_setuid,image_builds`) turns on local features while the installer writes `config.yaml`. Names: `exec`, `allow_setuid`, `nested_containers`, `image_builds`, `host_restarts` (already on); an unknown name stops the installer before it changes anything. An existing `config.yaml` is never changed: the installer says so and you edit `features:` by hand. This opens only the operator's gate. Your fleet config must still set the matching `feature_flags` ([§12.5](#125-confinement-profiles-nested-containers-and-setuid)), and `GET /v1/agent/info` then reports the capability as `true`.
 
-Recommended VM shape: Ubuntu 24.04 LTS or Debian 12 (amd64 or arm64; Podman ≥ 4.9), with an **attached, empty data disk** (the installer formats it XFS with project quotas and mounts it at `/var/lib/scagent`; without one it falls back to a loopback XFS image, and if quotas cannot be provided the agent starts with `disk_quota=false` and *rejects* deployments that request disk limits rather than ignoring them).
+Recommended VM shape: Ubuntu 24.04 LTS (amd64 or arm64; Podman ≥ 4.9), with an **attached, empty data disk** (the installer formats it XFS with project quotas and mounts it at `/var/lib/scagent`; without one it falls back to a loopback XFS image, and if quotas cannot be provided the agent starts with `disk_quota=false` and *rejects* deployments that request disk limits rather than ignoring them).
 
 The installer installs Podman, nftables, WireGuard tools and the agent, configures the host, registers the agent with your CP, starts it, and runs `scagent doctor`.
 
