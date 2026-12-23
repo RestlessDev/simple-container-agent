@@ -98,8 +98,11 @@ func TestWorkflowYAMLValid(t *testing.T) {
 		case "release.yml":
 			assertWorkflowRunStep(t, e.Name(), wf, "release", "./hack/relwrap")
 			assertWorkflowStepMentioning(t, e.Name(), wf, "release", "buildx")
+			assertWorkflowRunStep(t, e.Name(), wf, "release", "./hack/verify-release.sh --signed")
+			assertWorkflowRunStep(t, e.Name(), wf, "release", "./hack/release-notes")
 		case "release-test.yml":
 			assertWorkflowRunStep(t, e.Name(), wf, "release-test", "./hack/relwrap")
+			assertWorkflowRunStep(t, e.Name(), wf, "release-test", "./hack/verify-release.sh --signed")
 		}
 	}
 }

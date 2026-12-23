@@ -327,22 +327,14 @@ func TestUpdate_ArchMapping(t *testing.T) {
 	}
 }
 
+// A binary with the all-zero placeholder key would refuse every upgrade.
 func TestUpdate_ReleaseKeyEmbedded(t *testing.T) {
-	// The checked-in placeholder key is all-zero and must not validate a
-	// signature; a real release build replaces it.
 	pub := ReleasePublicKey()
 	if len(pub) != ed25519.PublicKeySize {
 		t.Fatalf("embedded pub key wrong size: %d", len(pub))
 	}
-	allZero := true
-	for _, b := range pub {
-		if b != 0 {
-			allZero = false
-			break
-		}
-	}
-	if !allZero {
-		t.Fatal("expected placeholder (all-zero) embedded key in a dev build")
+	if pub.Equal(make(ed25519.PublicKey, ed25519.PublicKeySize)) {
+		t.Fatal("release-key.pub is the placeholder; run go run ./hack/sign-release keygen")
 	}
 }
 
