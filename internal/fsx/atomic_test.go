@@ -4,7 +4,9 @@ package fsx
 
 import (
 	"os"
+	"os/signal"
 	"path/filepath"
+	"syscall"
 	"testing"
 )
 
@@ -73,5 +75,59 @@ func TestWriteFileAtomic_SetsPerm(t *testing.T) {
 	}
 	if perm := info.Mode().Perm(); perm != 0o600 {
 		t.Fatalf("perm: got %o, want 600", perm)
+	}
+}
+
+func TestWriteFileAtomic_TargetIsADirectory(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "state.json")
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteFileAtomic(path, []byte("x"), 0o600); err == nil {
+		t.Fatal("replaced a directory")
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("left behind: %v", entries)
+	}
+}
+
+func TestWriteFileAtomic_MissingDirectory(t *testing.T) {
+	if err := WriteFileAtomic(filepath.Join(t.TempDir(), "no", "x"), nil, 0o600); err == nil {
+		t.Fatal("wrote into a missing directory")
+	}
+}
+
+// A full disk must leave the old file and no temp file.
+func TestWriteFileAtomic_WriteFails(t *testing.T) {
+	var old syscall.Rlimit
+	if err := syscall.Getrlimit(syscall.RLIMIT_FSIZE, &old); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "state.json")
+	if err := WriteFileAtomic(path, []byte("first"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	signal.Ignore(syscall.SIGXFSZ)
+	defer signal.Reset(syscall.SIGXFSZ)
+	if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &syscall.Rlimit{Cur: 16, Max: old.Max}); err != nil {
+		t.Fatal(err)
+	}
+	err := WriteFileAtomic(path, make([]byte, 64), 0o600)
+	if rerr := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &old); rerr != nil {
+		t.Fatal(rerr)
+	}
+	if err == nil {
+		t.Fatal("a short write was reported as success")
+	}
+	b, rerr := os.ReadFile(path)
+	entries, derr := os.ReadDir(dir)
+	if rerr != nil || derr != nil || string(b) != "first" || len(entries) != 1 {
+		t.Fatalf("file = %q, %d entries (%v, %v)", b, len(entries), rerr, derr)
 	}
 }
