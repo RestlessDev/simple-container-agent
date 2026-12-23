@@ -636,6 +636,16 @@ func TestSender_PayloadNeverContainsSecretsOrLogText(t *testing.T) {
 	}
 }
 
+// guide §15.3: container events tell which container they are about.
+func TestSender_ContainerEventsCarryContainerID(t *testing.T) {
+	for _, typ := range []string{"service.started", "service.died", "service.oom", "service.unhealthy"} {
+		got := string(sanitizeData(typ, []byte(`{"container_id":"c1","log":"secret"}`)))
+		if got != `{"container_id":"c1"}` {
+			t.Errorf("%s: data = %s", typ, got)
+		}
+	}
+}
+
 func TestConfig_Allows(t *testing.T) {
 	all := Config{URL: "https://x", Events: []string{"*"}}
 	if !all.Allows("anything") {
@@ -661,5 +671,8 @@ func TestAllowlistFromTagsMatches(t *testing.T) {
 		if len(keys) != len(want) {
 			t.Fatalf("type %q: %d keys in map, %d in tags", typ, len(keys), len(want))
 		}
+	}
+	if len(got) != len(eventDataFields) {
+		t.Fatalf("%d types in tags, %d in map", len(got), len(eventDataFields))
 	}
 }
