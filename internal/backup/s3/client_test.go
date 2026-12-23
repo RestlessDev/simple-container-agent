@@ -97,10 +97,13 @@ func (f *fakeS3) handle(w http.ResponseWriter, r *http.Request) {
 	case http.MethodPut:
 		body, _ := io.ReadAll(r.Body)
 		f.objects[key] = body
-		// Single-part S3 ETag is the base64 md5 of the body, which the
-		// client verifies on single-part uploads.
 		h := md5.Sum(body)
-		w.Header().Set("ETag", `"`+base64.StdEncoding.EncodeToString(h[:])+`"`)
+		if r.Header.Get("Content-MD5") != base64.StdEncoding.EncodeToString(h[:]) {
+			w.WriteHeader(400)
+			return
+		}
+		// Like S3: the hex md5, not the base64 of Content-MD5.
+		w.Header().Set("ETag", `"`+hex.EncodeToString(h[:])+`"`)
 		w.WriteHeader(200)
 	case http.MethodGet:
 		if q.Get("list-type") == "2" {

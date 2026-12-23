@@ -116,7 +116,7 @@ func New(o Options) (*Client, error) {
 		if o.PathStyle {
 			return o.Endpoint + "/" + pathEscape(bucket) + path
 		}
-		vhost := "https://" + bucket + "." + endpointHost
+		vhost := u.Scheme + "://" + bucket + "." + endpointHost
 		return vhost + path
 	}
 	return c, nil
@@ -140,22 +140,6 @@ func redactURL(u string) string {
 	return p.String()
 }
 
-// Key joins the target prefix, deployment and backup into an object key.
-func (c *Client) key(parts ...string) string {
-	const sep = "/"
-	var b strings.Builder
-	for i, p := range parts {
-		if p == "" {
-			continue
-		}
-		if i > 0 && !strings.HasSuffix(b.String(), sep) {
-			b.WriteString(sep)
-		}
-		b.WriteString(p)
-	}
-	return b.String()
-}
-
 // sign signs a request for object storage.
 func (c *Client) sign(req *http.Request, payload string) error {
 	s := &sigV4Signer{accessKey: c.opts.AccessKey, secretKey: *c.opts.SecretKey, region: c.opts.Region, now: c.opts.clock()}
@@ -163,8 +147,8 @@ func (c *Client) sign(req *http.Request, payload string) error {
 }
 
 // do performs one request with retries on transient 5xx/network errors,
-// honoring ctx cancellation. For retries the body must be re-readable; a
-// *bytes.Reader or *bytes.Buffer-backed reader is seeked back to the start.
+// honoring ctx cancellation. A retry sends the body again from GetBody
+// (http.NewRequest sets it for a *bytes.Reader).
 func (c *Client) do(ctx context.Context, req *http.Request, payload string) (*http.Response, error) {
 	const maxAttempts = 3
 	var lastErr error
@@ -173,15 +157,12 @@ func (c *Client) do(ctx context.Context, req *http.Request, payload string) (*ht
 		if err := c.sign(req, payload); err != nil {
 			return nil, err
 		}
-		// Rewind a seekable body for the retry (PutObject passes a
-		// *bytes.Reader). Streamed multipart uploads retry individual parts
-		// inside the multipart code and never hit this path.
-		if attempt > 1 && req.Body != nil {
-			if seek, ok := req.Body.(io.Seeker); ok {
-				if _, err := seek.Seek(0, io.SeekStart); err != nil {
-					return nil, err
-				}
+		if attempt > 1 && req.GetBody != nil {
+			body, err := req.GetBody()
+			if err != nil {
+				return nil, err
 			}
+			req.Body = body
 		}
 		resp, err := c.rt.RoundTrip(req)
 		if err != nil {
@@ -197,7 +178,7 @@ func (c *Client) do(ctx context.Context, req *http.Request, payload string) (*ht
 			return nil, lastErr
 		}
 		if resp.StatusCode >= 500 && resp.StatusCode <= 599 {
-			defer resp.Body.Close()
+			drainClose(resp)
 			lastErr = &HTTPError{StatusCode: resp.StatusCode, Message: "transient server error"}
 			if attempt < maxAttempts {
 				select {
@@ -237,14 +218,16 @@ func Is404(err error) bool {
 	return errors.As(err, &he) && he.StatusCode == 404
 }
 
-// PutObject uploads a small object. For payloads under partSize it runs a
-// single PutObject (ETag = md5 base64) after content-length is known.
+// PutObject uploads a small object in one request. The store checks the
+// body against Content-MD5. The ETag is not checked: it is the hex MD5 of
+// the body only on some stores and encryption settings.
 func (c *Client) PutObject(ctx context.Context, key string, body []byte) error {
 	sha := hexSHA256(body)
 	req, err := c.newRequest(ctx, http.MethodPut, key, bytes.NewReader(body), int64(len(body)))
 	if err != nil {
 		return err
 	}
+	req.Header.Set("Content-MD5", contentMD5(body))
 	resp, err := c.do(ctx, req, sha)
 	if err != nil {
 		return err
@@ -253,13 +236,13 @@ func (c *Client) PutObject(ctx context.Context, key string, body []byte) error {
 	if resp.StatusCode != 200 && resp.StatusCode != 201 {
 		return &HTTPError{StatusCode: resp.StatusCode, Message: httpStatusText(resp)}
 	}
-	// Single-part ETag should equal the md5 (base64); catch tampering.
-	etag := strings.Trim(resp.Header.Get("ETag"), `"`)
-	md5sum := md5.Sum(body)
-	if etag != "" && !strings.EqualFold(strings.TrimPrefix(etag, "W/"), base64.StdEncoding.EncodeToString(md5sum[:])) {
-		return &HTTPError{StatusCode: resp.StatusCode, Message: "etag mismatch on single-part upload"}
-	}
 	return nil
+}
+
+// contentMD5 returns the Content-MD5 header value of body.
+func contentMD5(body []byte) string {
+	sum := md5.Sum(body)
+	return base64.StdEncoding.EncodeToString(sum[:])
 }
 
 // GetObject downloads the object or a Range of it into w Streaming.

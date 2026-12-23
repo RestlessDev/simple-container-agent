@@ -102,7 +102,12 @@ func canonicalHeadersFor(req *http.Request, amzDate, payloadSHA256 string) (stri
 		"x-amz-content-sha256": {payloadSHA256},
 	}
 	for k, v := range req.Header {
-		vals[strings.ToLower(k)] = v
+		// A retried request still carries the headers of its first attempt.
+		switch n := strings.ToLower(k); n {
+		case "authorization", "x-amz-date", "x-amz-content-sha256":
+		default:
+			vals[n] = v
+		}
 	}
 	names := make([]string, 0, len(vals))
 	for n := range vals {

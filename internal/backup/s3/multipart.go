@@ -5,8 +5,6 @@ package s3
 import (
 	"bytes"
 	"context"
-	"crypto/md5"
-	"encoding/base64"
 	"encoding/xml"
 	"fmt"
 	"io"
@@ -73,10 +71,8 @@ func (u *uploader) UploadPart(ctx context.Context, partNumber int, r io.Reader) 
 	if err != nil {
 		return err
 	}
-	req.Body = io.NopCloser(bytes.NewReader(buf.Bytes()))
-	req.ContentLength = int64(buf.Len())
-	sum := md5.Sum(buf.Bytes())
-	req.Header.Set("Content-MD5", base64.StdEncoding.EncodeToString(sum[:]))
+	setBody(req, buf.Bytes())
+	req.Header.Set("Content-MD5", contentMD5(buf.Bytes()))
 
 	resp, err := u.c.do(ctx, req, hexSHA256(buf.Bytes()))
 	if err != nil {
@@ -110,8 +106,7 @@ func (u *uploader) Complete(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	req.Body = io.NopCloser(bytes.NewReader(bodyXML))
-	req.ContentLength = int64(len(bodyXML))
+	setBody(req, bodyXML)
 
 	resp, err := u.c.do(ctx, req, hexSHA256(bodyXML))
 	if err != nil {
@@ -122,11 +117,25 @@ func (u *uploader) Complete(ctx context.Context) (string, error) {
 	if resp.StatusCode != 200 {
 		return "", &HTTPError{StatusCode: resp.StatusCode, Message: strings.TrimSpace(string(body))}
 	}
+	// S3 can report a failure here with status 200 and an <Error> body.
 	var comp struct {
-		ETag string `xml:"ETag"`
+		XMLName xml.Name
+		ETag    string `xml:"ETag"`
 	}
-	_ = xml.Unmarshal(body, &comp)
+	if err := xml.Unmarshal(body, &comp); err != nil {
+		return "", fmt.Errorf("s3: parse CompleteMultipartUpload: %w", err)
+	}
+	if comp.XMLName.Local != "CompleteMultipartUploadResult" {
+		return "", fmt.Errorf("s3: complete multipart upload: %s", strings.TrimSpace(string(body)))
+	}
 	return strings.Trim(comp.ETag, `"`), nil
+}
+
+// setBody sets a request body that can be sent again on a retry.
+func setBody(req *http.Request, body []byte) {
+	req.ContentLength = int64(len(body))
+	req.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(body)), nil }
+	req.Body, _ = req.GetBody()
 }
 
 // Abort cancels an in-progress multipart upload.
