@@ -51,34 +51,24 @@ named by $SCA_RELEASE_KEY_FILE. keygen prints these so you can store the
 secret out of band.
 `
 
-func main() {
-	if len(os.Args) < 2 {
-		fmt.Fprint(os.Stderr, usage)
-		os.Exit(2)
+func main() { os.Exit(run(os.Args[1:])) }
+
+// run executes one subcommand and returns the exit code.
+func run(args []string) int {
+	switch {
+	case len(args) >= 1 && args[0] == "keygen":
+		return runKeygen()
+	case len(args) >= 3 && args[0] == "sign":
+		return runSign(args[1], args[2])
+	case len(args) >= 3 && args[0] == "verify":
+		sigFile := args[2] + ".sig"
+		if len(args) >= 4 {
+			sigFile = args[3]
+		}
+		return runVerify(args[1], args[2], sigFile)
 	}
-	switch os.Args[1] {
-	case "keygen":
-		os.Exit(runKeygen())
-	case "sign":
-		if len(os.Args) < 4 {
-			fmt.Fprint(os.Stderr, usage)
-			os.Exit(2)
-		}
-		os.Exit(runSign(os.Args[2], os.Args[3]))
-	case "verify":
-		if len(os.Args) < 4 {
-			fmt.Fprint(os.Stderr, usage)
-			os.Exit(2)
-		}
-		sigFile := os.Args[2] + ".sig"
-		if len(os.Args) >= 5 {
-			sigFile = os.Args[4]
-		}
-		os.Exit(runVerify(os.Args[2], os.Args[3], sigFile))
-	default:
-		fmt.Fprint(os.Stderr, usage)
-		os.Exit(2)
-	}
+	fmt.Fprint(os.Stderr, usage)
+	return 2
 }
 
 func runKeygen() int {
@@ -222,5 +212,3 @@ func loadPrivateKey() (ed25519.PrivateKey, error) {
 	}
 	return priv, nil
 }
-
-var _ = filepath.Join

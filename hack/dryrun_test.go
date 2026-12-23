@@ -30,7 +30,9 @@ func script(t *testing.T, root string, env []string, args ...string) (string, er
 	t.Helper()
 	cmd := exec.Command(args[0], args[1:]...)
 	cmd.Dir = root
-	cmd.Env = append(os.Environ(), "SCA_RELEASE_KEY=", "SCA_RELEASE_KEY_FILE=")
+	// The copy is no git checkout, but a .git above the temp dir would make
+	// go build look for a commit to stamp, and fail.
+	cmd.Env = append(os.Environ(), "SCA_RELEASE_KEY=", "SCA_RELEASE_KEY_FILE=", "GOFLAGS=-buildvcs=false")
 	cmd.Env = append(cmd.Env, env...)
 	out, err := cmd.CombinedOutput()
 	return string(out), err
