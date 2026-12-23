@@ -4,6 +4,28 @@ All notable changes to the simple-container-agent are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Fixed
+- `WithPurgeVolumes(false)` of the Go client deleted the volumes it was
+  told to keep.
+- Backups to S3 stores that return the usual hex ETag failed on every
+  single-part upload, the manifest included. Retried uploads were sent
+  empty and wrongly signed, and a failed completion passed as a success.
+- A webhook event filter that dropped a whole batch crashed the agent, and
+  again after every restart.
+- After a TLS key rotation the agent kept serving the old certificate.
+- `scagent-wg` wrote keys that `wg` refuses and ignored failed commands.
+  Existing key files keep working.
+- A decommission stopped halfway when its request ended.
+- A fleet config that could not be applied left its firewall rules and
+  WireGuard peers in place, and a refused first config was never retried.
+- Host metrics kept one-minute samples for 24 hours instead of 7 days.
+- The deployment list missed entries when filtered by state or when
+  deleted deployments filled a page.
+- A stop-mode backup reported a stack as restarted when it did not start.
+- `scactl` accepts flags after the command.
+
 ## v0.2.0 - 2026-12-23
 
 ### Added
