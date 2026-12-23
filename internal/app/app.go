@@ -9,6 +9,7 @@ package app
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -227,7 +228,7 @@ func New(d Deps) *App {
 		d.Clock = sys.RealClock{}
 	}
 	if d.Rnd == nil {
-		d.Rnd = os.Stdin
+		d.Rnd = rand.Reader
 	}
 	if d.IDSource == nil {
 		d.IDSource = identity.RealIDSource{}

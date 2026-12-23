@@ -5,9 +5,13 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/RestlessDev/simple-container-agent/internal/capacity"
 	"github.com/RestlessDev/simple-container-agent/internal/quota"
@@ -156,3 +160,97 @@ func TestDiskWatcher_StopLargestOnCritical(t *testing.T) {
 		t.Fatalf("stopped without policy: %v", stop.ids)
 	}
 }
+
+type errWatch struct{}
+
+func (errWatch) DiskPressure(context.Context) (capacity.Pressure, error) {
+	return 0, errors.New("statfs failed")
+}
+func (errWatch) PruneImages(context.Context) (int64, error) { return 0, errors.New("prune failed") }
+func (errWatch) Stop(context.Context, string, string, int) (apitypes.Operation, error) {
+	return apitypes.Operation{}, errors.New("stop failed")
+}
+func (errWatch) DeploymentProjects(context.Context, string) ([]quota.ProjectUsage, error) {
+	return nil, errors.New("xfs_quota failed")
+}
+func (errWatch) VolumeMounts(context.Context, string) (map[string]string, error) {
+	return nil, errors.New("no mounts")
+}
+
+// Failures on the way to recovering space are logged; the event still goes
+// out, without the parts that failed.
+func TestDiskWatcher_Failures(t *testing.T) {
+	st, ctx := testutil.TempStore(t), context.Background()
+	addDeployment(t, st, "web")
+	var logged strings.Builder
+	w := &diskWatcher{
+		ledger: errWatch{}, probe: pctProbe{}, pruner: errWatch{}, quotas: errWatch{}, st: st, clk: sys.RealClock{},
+		log: slog.New(slog.NewTextHandler(&logged, nil)), stopLargest: true,
+	}
+	w.check(ctx)
+	if evs := countEvents(t, st, apitypes.EventHostDiskLow); len(evs) != 0 {
+		t.Fatalf("an unreadable disk reported %d events", len(evs))
+	}
+	critical := &stepPressure{p: capacity.PressureCritical}
+	w.ledger = critical
+	size := func(context.Context, string) (int64, error) { return 1, nil }
+	noSize := func(context.Context, string) (int64, error) { return 0, errors.New("no size") }
+	for _, step := range []struct {
+		stopper bool
+		sizer   func(context.Context, string) (int64, error)
+	}{{false, nil}, {true, noSize}, {true, size}} {
+		w.last, w.sizer = capacity.PressureNone, step.sizer
+		if step.stopper {
+			w.stopper = errWatch{}
+		}
+		w.check(ctx)
+	}
+	evs := countEvents(t, st, apitypes.EventHostDiskLow)
+	if len(evs) != 3 {
+		t.Fatalf("events = %d, want 3", len(evs))
+	}
+	for _, e := range evs {
+		if s := string(e.DataJSON); strings.Contains(s, "stopped_deployment_id") || strings.Contains(s, "pruned") {
+			t.Errorf("event claims success: %s", s)
+		}
+	}
+	_ = st.Close()
+	w.last = capacity.PressureNone
+	w.check(ctx)
+	for _, want := range []string{"image prune failed", "stop_largest", "list deployments", "append event"} {
+		if !strings.Contains(logged.String(), want) {
+			t.Errorf("%q is not in the log:\n%s", want, logged.String())
+		}
+	}
+}
+
+func TestDiskWatcher_RunStopsWithItsContext(t *testing.T) {
+	clk := sys.NewFakeClock(time.Unix(0, 0))
+	w := &diskWatcher{ledger: &stepPressure{}, st: testutil.TempStore(t), clk: clk, log: slog.New(slog.DiscardHandler)}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	w.Run(ctx) // must return
+}
+
+func TestDeploymentSizer(t *testing.T) {
+	dir, ctx := t.TempDir(), context.Background()
+	if err := os.WriteFile(filepath.Join(dir, "data"), make([]byte, 1234), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// No quota support on this file system, so the files are counted.
+	x := quota.NewXFS(failRunner{}, testutil.TempStore(t), t.TempDir(), 1)
+	n, err := deploymentSizer(x, mountMap{"data": dir, "gone": filepath.Join(dir, "missing")})(ctx, "web")
+	if err != nil || n != 1234 {
+		t.Errorf("size = %d, %v; want 1234", n, err)
+	}
+	if _, err := deploymentSizer(x, errWatch{})(ctx, "web"); err == nil {
+		t.Error("unknown mounts: no error")
+	}
+	if ps, err := quotaReporter(x).DeploymentProjects(ctx, "web"); err != nil || ps != nil {
+		t.Errorf("projects without quota support = %v, %v", ps, err)
+	}
+}
+
+type mountMap map[string]string
+
+func (m mountMap) VolumeMounts(context.Context, string) (map[string]string, error) { return m, nil }

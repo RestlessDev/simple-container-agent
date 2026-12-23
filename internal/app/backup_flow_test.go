@@ -163,6 +163,8 @@ type flowAgent struct {
 	eng    *engine.Engine
 	pod    *podman.Fake
 	encPub []byte
+	deps   registerDeps
+	backup backupWiring
 }
 
 func newFlowAgent(t *testing.T) *flowAgent {
@@ -212,11 +214,12 @@ func newFlowAgent(t *testing.T) *flowAgent {
 		st:  st, ident: &identity.Identity{EncPriv: encPriv, EncPub: encPub},
 		reg: register.NewIdentityStore(st), pod: pod, eng: eng, cfg: cfg, clk: clk, log: log, ops: opsSvc,
 	}
+	wiring := registerBackup(s, d, backupConfig{allowInsecure: true})
 	deployments.Register(s, deployments.Deps{
 		Engine: eng, Lifecycle: eng,
 		State:     deploymentState{st: st, pod: pod, clk: clk},
 		Ops:       opsSvc,
-		Restore:   registerBackup(s, d, backupConfig{allowInsecure: true}).restore,
+		Restore:   wiring.restore,
 		Hostnames: hostnameIndex{st: st},
 		Features:  featureSource{cfg: cfg},
 		Clock:     clk,
@@ -235,7 +238,7 @@ func newFlowAgent(t *testing.T) *flowAgent {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &flowAgent{c: c, bus: bus, eng: eng, pod: pod, encPub: encPub}
+	return &flowAgent{c: c, bus: bus, eng: eng, pod: pod, encPub: encPub, deps: d, backup: wiring}
 }
 
 func (a *flowAgent) wait(t *testing.T, op *apitypes.Operation) *apitypes.Operation {

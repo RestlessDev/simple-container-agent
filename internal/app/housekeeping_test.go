@@ -4,8 +4,10 @@ package app
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -59,6 +61,52 @@ func TestHousekeeper_DropsOldRowsKeepsOpenOperations(t *testing.T) {
 	for _, e := range evs {
 		if e.Type == "old" {
 			t.Fatal("an 8 day old event was kept")
+		}
+	}
+}
+
+type failingPrune struct{}
+
+func (failingPrune) Prune(context.Context) error { return errors.New("events failed") }
+
+type failingOpsPrune struct{}
+
+func (failingOpsPrune) Prune(context.Context, time.Duration) (int, error) {
+	return 0, errors.New("operations failed")
+}
+
+type failingIdempotency struct{ done chan struct{} }
+
+func (f failingIdempotency) IdempotencyPrune(context.Context, time.Time) (int, error) {
+	f.done <- struct{}{}
+	return 0, errors.New("idempotency failed")
+}
+
+// One table that cannot be pruned does not keep the others from it, and
+// the next hour tries again.
+func TestHousekeeper_RunCarriesOnAfterFailures(t *testing.T) {
+	clk := sys.NewFakeClock(time.Unix(0, 0))
+	var logged strings.Builder
+	done := make(chan struct{})
+	h := &housekeeper{events: failingPrune{}, ops: failingOpsPrune{}, idempotency: failingIdempotency{done}, clk: clk,
+		log: slog.New(slog.NewTextHandler(&logged, nil))}
+	ctx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
+	go func() { h.Run(ctx); close(stopped) }()
+	<-done
+	for swept := false; !swept; {
+		clk.Advance(time.Hour)
+		select {
+		case <-done:
+			swept = true
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	cancel()
+	<-stopped
+	for _, want := range []string{"events failed", "operations failed", "idempotency failed"} {
+		if strings.Count(logged.String(), want) != 2 {
+			t.Errorf("%q is not logged twice:\n%s", want, logged.String())
 		}
 	}
 }
