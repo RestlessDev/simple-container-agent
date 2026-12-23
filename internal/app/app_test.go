@@ -69,12 +69,21 @@ func (c *callLog) order() []string {
 }
 
 func (c *callLog) waitFor(name string, timeout time.Duration) bool {
+	return c.waitForN(name, 1, timeout)
+}
+
+// waitForN waits until name was called at least n times.
+func (c *callLog) waitForN(name string, n int, timeout time.Duration) bool {
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
+		got := 0
 		for _, call := range c.order() {
 			if call == name {
-				return true
+				got++
 			}
+		}
+		if got >= n {
+			return true
 		}
 		select {
 		case <-c.ch:
@@ -192,6 +201,9 @@ type fakeEngine struct {
 	failDel  error
 	deleted  []string
 	delCalls int
+	ops      *ops.Service
+	// onDelete, when set, finishes the delete operation in the background.
+	onDelete func(opID string)
 }
 
 func (f *fakeEngine) Shutdown(ctx context.Context) {
@@ -204,7 +216,15 @@ func (f *fakeEngine) Delete(ctx context.Context, id string, o engine.DeleteOptio
 		return apitypes.Operation{}, f.failDel
 	}
 	f.deleted = append(f.deleted, id)
-	return apitypes.Operation{ID: "op-" + id, State: apitypes.OpSucceeded}, nil
+	op, err := f.ops.Start(ctx, id, apitypes.OpDeploymentDelete)
+	if err != nil {
+		return op, err
+	}
+	if f.onDelete != nil {
+		go f.onDelete(op.ID)
+		return op, nil
+	}
+	return op, f.ops.Succeed(ctx, op.ID, nil)
 }
 
 // fakeReconciler runs the loop.
@@ -390,7 +410,7 @@ func newTestEnv(t *testing.T) *testEnv {
 		fw:     &fakeFirewall{log: order},
 		wg:     &fakeWG{log: order},
 		quota:  &fakeQuota{ok: true},
-		engine: &fakeEngine{log: order},
+		engine: &fakeEngine{log: order, ops: opsSvc},
 		rec:    &fakeReconciler{log: order},
 		hostM:  &fakeMetrics{log: order},
 		contM:  &fakeMetrics{log: order},
@@ -748,12 +768,12 @@ func TestApp_SIGHUPReloadsLogLevelOnly(t *testing.T) {
 	// The background loops start on goroutines; wait until every
 	// startup component has logged so the before/after snapshot is
 	// stable (a stray late-starting loop makes the comparison flaky).
-	for _, comp := range []string{
-		"metrics.run", "metrics.run", "webhooks.run", "heartbeat.run",
-		"configpull.run", "metricspush.run",
+	for comp, n := range map[string]int{
+		"metrics.run": 2, "webhooks.run": 1, "heartbeat.run": 1,
+		"configpull.run": 1, "metricspush.run": 1,
 	} {
-		if !e.order.waitFor(comp, 2*time.Second) {
-			t.Fatalf("startup component %s never started: %v", comp, e.order.order())
+		if !e.order.waitForN(comp, n, 2*time.Second) {
+			t.Fatalf("startup component %s never started %d times: %v", comp, n, e.order.order())
 		}
 	}
 	before := e.order.order()

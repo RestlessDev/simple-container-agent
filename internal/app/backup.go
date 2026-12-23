@@ -204,7 +204,7 @@ func (o backupEngineOps) StopWholeStack(ctx context.Context, depID string) (bool
 	if err != nil {
 		return false, err
 	}
-	if err := o.waitOp(ctx, op.ID); err != nil {
+	if err := waitOp(ctx, o.ops, op.ID); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -224,25 +224,25 @@ func (o backupEngineOps) StartWholeStack(ctx context.Context, depID string) erro
 	if err != nil {
 		return err
 	}
-	return o.waitOp(ctx, op.ID)
+	return waitOp(ctx, o.ops, op.ID)
 }
 
-// waitOp polls the operation until terminal.
-func (o backupEngineOps) waitOp(ctx context.Context, opID string) error {
+// waitOp blocks until the operation finishes, for at most ten minutes.
+func waitOp(ctx context.Context, svc *ops.Service, opID string) error {
 	deadline := time.Now().Add(10 * time.Minute)
 	for {
-		op, done, err := o.ops.Wait(ctx, opID, 15*time.Second)
+		op, done, err := svc.Wait(ctx, opID, 15*time.Second)
 		if err != nil {
 			return err
 		}
 		if done {
 			if op.State == apitypes.OpFailed {
-				return fmt.Errorf("backup lifecycle op %s failed: %s", opID, op.Error)
+				return fmt.Errorf("operation %s failed: %s", opID, op.Error)
 			}
 			return nil
 		}
 		if time.Now().After(deadline) || ctx.Err() != nil {
-			return fmt.Errorf("backup lifecycle op %s did not finish", opID)
+			return fmt.Errorf("operation %s did not finish", opID)
 		}
 	}
 }

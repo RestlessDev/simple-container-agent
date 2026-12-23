@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/RestlessDev/simple-container-agent/internal/engine"
 	"github.com/RestlessDev/simple-container-agent/internal/identity"
@@ -73,23 +72,19 @@ func (d *Decommissioner) Decommission(ctx context.Context) (apitypes.Operation, 
 	if err != nil {
 		return apitypes.Operation{}, err
 	}
-	go d.run(ctx, op.ID)
+	// The request that starts the wipe ends long before the wipe does.
+	go d.run(context.WithoutCancel(ctx), op.ID)
 	return op, nil
 }
 
 func (d *Decommissioner) run(ctx context.Context, opID string) {
-	finish := func(err error) {
-		if err != nil {
-			d.Ops.Fail(ctx, opID, err)
-			return
-		}
-		d.Ops.Succeed(ctx, opID, nil)
-	}
 	if err := d.wipe(ctx); err != nil {
-		finish(err)
+		// The operation only reports an internal error.
+		d.Log.Error("decommission failed", "op", opID, "err", err)
+		_ = d.Ops.Fail(ctx, opID, err)
 		return
 	}
-	finish(nil)
+	_ = d.Ops.Succeed(ctx, opID, nil)
 }
 
 // wipe performs the decommission steps in order; the first error stops
@@ -101,7 +96,13 @@ func (d *Decommissioner) wipe(ctx context.Context) error {
 		return fmt.Errorf("decommission: list deployments: %w", err)
 	}
 	for _, dep := range deps {
-		if _, err := d.Engine.Delete(ctx, dep.ID, engine.DeleteOptions{PurgeVolumes: true}); err != nil {
+		op, err := d.Engine.Delete(ctx, dep.ID, engine.DeleteOptions{PurgeVolumes: true})
+		if err != nil {
+			return fmt.Errorf("decommission: delete %s: %w", dep.ID, err)
+		}
+		// The engine deletes in the background. Its networks and keys must
+		// stay until it is done.
+		if err := waitOp(ctx, d.Ops, op.ID); err != nil {
 			return fmt.Errorf("decommission: delete %s: %w", dep.ID, err)
 		}
 	}
@@ -170,30 +171,4 @@ func (d *Decommissioner) wipeKeys() error {
 		}
 	}
 	return nil
-}
-
-// waitForDecommission polls the operation until it finishes (used by
-// the CLI after POST /agent/decommission).
-func waitForDecommission(ctx context.Context, ops *ops.Service, opID string, max time.Duration) error {
-	deadline := time.Now().Add(max)
-	for {
-		op, err := ops.Get(ctx, opID)
-		if err != nil {
-			return err
-		}
-		switch op.State {
-		case apitypes.OpSucceeded:
-			return nil
-		case apitypes.OpFailed:
-			return fmt.Errorf("decommission failed: %s", op.Error)
-		}
-		if time.Now().After(deadline) {
-			return fmt.Errorf("decommission timed out")
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(500 * time.Millisecond):
-		}
-	}
 }
