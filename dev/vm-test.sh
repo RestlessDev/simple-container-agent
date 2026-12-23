@@ -29,6 +29,7 @@ SCA_SMOKE_LEVEL="${SCA_SMOKE_LEVEL:-2}"  # 0 boot, 1 agent+API, 2 +registration/
 KEEP_VM="${KEEP_VM:-0}"                  # 1 = `test` does not destroy the VM afterwards
 FAKECP_PORT="${FAKECP_PORT:-9443}"
 FAKECP_ADMIN_PORT="${FAKECP_ADMIN_PORT:-9444}"
+RELEASE_PORT="${RELEASE_PORT:-9445}"     # HTTPS server of release-install
 # The operator host CIDR to keep reachable (SSH/API) after the agent's
 # fail-closed firewall comes up on registration. On the libvirt default
 # network the host is always 192.168.122.1.
@@ -277,6 +278,39 @@ cmd_install() { # install the built agent into the VM using the real installer
   ssh_vm "sudo env SCA_LOCAL_BINARY=/tmp/scagent SCA_DATA_DEVICE=/dev/disk/by-id/virtio-scadata SCA_YES=1 SCA_ADMIN_SSH_CIDRS=\"'${HOST_ADMIN_CIDR}'\" ${SCA_ALLOW_DIRECT_ENV:-} ${SCA_INSECURE_CP_ENV:-} SCA_FEATURES='${SCA_FEATURES:-}' sh /tmp/sca-install/install.sh ${extra[*]}"
 }
 
+cmd_release_install() { # install from a dry-run release, as a new VM would: curl | sh over HTTPS
+  local version="${1:-0.0.0-dryrun}" rel tls="$STATE_DIR/release-tls" host base srv rc=0
+  rel="$CODE_DIR/dist/releases/$version"
+  rm -rf "$rel"
+  log "building dry-run release $version"
+  (cd "$CODE_DIR" && ./hack/relwrap "$version" linux amd64 && ./hack/verify-release.sh "$rel") >"$STATE_DIR/relwrap.log" 2>&1 \
+    || die "release build failed, see $STATE_DIR/relwrap.log"
+  host="$(host_ip_for_vm)"
+  mkdir -p "$tls"
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj "/CN=sca dry run" \
+    -addext "subjectAltName=IP:$host" -keyout "$tls/key.pem" -out "$tls/cert.pem" 2>/dev/null
+  scp_vm "$tls/cert.pem" "$VM_USER@$(vm_ip):/tmp/sca-dryrun.crt"
+  ssh_vm "sudo install -m 0644 /tmp/sca-dryrun.crt /usr/local/share/ca-certificates/ && sudo update-ca-certificates >/dev/null 2>&1"
+  python3 - "$host" "$RELEASE_PORT" "$rel" "$tls" <<'PY' &
+import functools, http.server, ssl, sys
+host, port, rel, tls = sys.argv[1:]
+handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=rel)
+srv = http.server.ThreadingHTTPServer((host, int(port)), handler)
+ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+ctx.load_cert_chain(tls + "/cert.pem", tls + "/key.pem")
+srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+srv.serve_forever()
+PY
+  srv=$!
+  trap "kill $srv 2>/dev/null || true" EXIT
+  base="https://$host:$RELEASE_PORT"
+  wait_for 15 "release server" curl -fsS --cacert "$tls/cert.pem" -o /dev/null "$base/SHA256SUMS"
+  ssh_vm "printf %s '${SCA_FEATURES:-}' | sudo tee /etc/sca-test-features >/dev/null"
+  ssh_vm "curl -fsSL $base/install.sh | sudo env SCA_DATA_DEVICE=/dev/disk/by-id/virtio-scadata SCA_ADMIN_SSH_CIDRS='$HOST_ADMIN_CIDR' ${SCA_ALLOW_DIRECT_ENV:-} ${SCA_INSECURE_CP_ENV:-} SCA_FEATURES='${SCA_FEATURES:-}' sh -s -- --release-base $base --yes --no-register" || rc=1
+  ssh_vm "scagent version" | grep -F "$version" || { warn "the VM does not run $version"; rc=1; }
+  return "$rc"
+}
+
 host_ip_for_vm() { # host address on the libvirt network (gateway of the VM)
   ssh_vm "ip -4 route show default | awk '{print \$3; exit}'"
 }
@@ -395,6 +429,8 @@ Usage: $0 <command>
   build         cross-compile binaries into $BIN_DIR
   install       run install/install.sh in the VM (SCA_REGISTER=1 registers using a sca1. setup code from fakecp POST /admin/codes, or SCA_SETUP_CODE;
                 SCA_FEATURES=allow_setuid,image_builds turns on local features)
+  release-install [version]
+                build a dry-run release, serve it over HTTPS and install the VM from it with curl | sh
   unit          go test -race ./... on the host
   integration   run '-tags integration' tests as root inside the VM
   e2e           run '-tags e2e' tests from the host against the VM (starts fakecp);
@@ -415,6 +451,7 @@ main() {
   case "$c" in
     preflight|image|create|wait|snapshot|up|reset|ip|ssh|scp|build|install|unit|integration|e2e|smoke|logs|down|nuke|test|help)
       "cmd_$c" "$@" ;;
+    release-install) cmd_release_install "$@" ;;
     -h|--help) cmd_help ;;
     *) cmd_help; exit 2 ;;
   esac

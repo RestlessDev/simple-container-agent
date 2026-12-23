@@ -67,8 +67,10 @@ echo "[-] sha256:  $sha"
 sig_file=""
 if [ -n "${SCA_RELEASE_KEY:-}" ] || [ -n "${SCA_RELEASE_KEY_FILE:-}" ]; then
 	echo "[-] signing with release key"
-	( cd "$root" && go run ./hack/sign-release sign "$version" "$tarball" ) | tee "$out_dir/sign.out"
-	sig="$(grep '^signature=' "$out_dir/sign.out" | cut -d= -f2)"
+	# not through a pipe: that would hide a failure
+	( cd "$root" && go run ./hack/sign-release sign "$version" "$tarball" ) > "$out_dir/sign.out"
+	cat "$out_dir/sign.out"
+	sig="$(sed -n 's/^signature=//p' "$out_dir/sign.out")"
 	cp "${tarball}.sig" "${out_dir}/${name}.sig" 2>/dev/null || true
 else
 	echo "[-] SCA_RELEASE_KEY not set; skipping signature (sign manually)"

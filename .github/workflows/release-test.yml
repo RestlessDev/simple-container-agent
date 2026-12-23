@@ -10,21 +10,26 @@ on:
     paths:
       - 'hack/**'
       - 'cmd/**'
+      - 'install/**'
+      - 'internal/**'
+      - 'pkg/**'
+      - 'go.*'
       - 'Makefile'
       - '.github/workflows/release*.yml'
   pull_request:
     paths:
       - 'hack/**'
       - 'cmd/**'
+      - 'install/**'
+      - 'internal/**'
+      - 'pkg/**'
+      - 'go.*'
       - 'Makefile'
       - '.github/workflows/release*.yml'
 
 jobs:
   release-test:
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        arch: [amd64, arm64]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -37,33 +42,15 @@ jobs:
           # keygen prints the private key on the last line starting with SCA_RELEASE_KEY=
           secret="$(printf '%s\n' "$out" | sed -n 's/^  SCA_RELEASE_KEY=//p')"
           [ -n "$secret" ] || { echo "missing key output"; exit 1; }
-          # restore the placeholder pub so a dev repo is unchanged
+          # The public half stays in the checkout, so the build embeds it.
+          echo "::add-mask::$secret"
           echo "secret=$secret" >> "$GITHUB_OUTPUT"
-          printf 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n' > internal/selfupdate/release-key.pub
-      - name: Run release build (test version)
+      - name: Build, sign and verify a test release as release.yml does
         run: |
           set -eux
-          ./hack/relwrap 9.9.9-test linux "$ARCH"
-        env:
-          ARCH: ${{ matrix.arch }}
-          SCA_RELEASE_KEY: ${{ steps.key.outputs.secret }}
-      - name: Verify the signed artifact set is present
-        run: |
-          set -eux
-          # The relwrap path produced a tarball plus a signature; confirm
-          # both exist and that the sha256 line in sign.out matches.
-          ls -la dist/releases/*/
-          find dist/releases -name '*.tar.gz.sig' | grep -q . || exit 1
-      - name: Run the release verifier on the full artifact set
-        run: |
-          set -eux
-          # release.yml builds both arches in one job then writes
-          # SHA256SUMS; replicate that here, then run verify-release.sh as
-          # the release-test gate (checksum format + signature checks).
-          for a in amd64 arm64; do
-            ./hack/relwrap 9.9.9-test linux "$a"
+          for arch in amd64 arm64; do
+            ./hack/relwrap 9.9.9-test linux "$arch"
           done
-          ( cd dist/releases/9.9.9-test && sha256sum scagent_linux_*.tar.gz > SHA256SUMS )
-          ./hack/verify-release.sh dist/releases/9.9.9-test
+          ./hack/verify-release.sh --signed dist/releases/9.9.9-test
         env:
           SCA_RELEASE_KEY: ${{ steps.key.outputs.secret }}

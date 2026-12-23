@@ -5,18 +5,21 @@
 # the artifact set that release.yml uploads to a GitHub Release.
 #
 # usage:
-#   verify-release <release-dir>          # dist/releases/<version>
+#   verify-release [--signed] <release-dir>     # dist/releases/<version>
 #
 # Checks:
 #   1. every scagent_linux_<arch>.tar.gz has a SHA256SUMS line that
 #      `sha256sum -c` accepts (exact "<hex>  <name>" two-space format);
 #   2. every <versioned>.tar.gz.sig present verifies against the embedded
 #      release public key for that exact version+tarball (go run
-#      sign-release verify).
+#      sign-release verify). With --signed every versioned tarball must
+#      have one; releases to publish need this.
 # Exits non-zero on the first failure so CI can gate on it.
 set -eu
 
-dir="${1:?usage: verify-release <release-dir>}"
+signed=0
+if [ "${1:-}" = --signed ]; then signed=1; shift; fi
+dir="${1:?usage: verify-release [--signed] <release-dir>}"
 [ -d "$dir" ] || { echo "verify-release: no such dir: $dir" >&2; exit 1; }
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -37,6 +40,13 @@ for t in $tarballs; do
 done
 
 # 2. Verify every versioned tarball's signature with the embedded key.
+if [ "$signed" = 1 ]; then
+	for t in $tarballs; do
+		arch="${t##*/scagent_linux_}"
+		sig="$dir/scagent-${version}-linux-${arch}.sig"
+		[ -f "$sig" ] || { echo "verify-release: not signed: missing $sig" >&2; exit 1; }
+	done
+fi
 for sig in "$dir"/scagent-*.tar.gz.sig; do
 	[ -f "$sig" ] || continue
 	tarball="${sig%.sig}"

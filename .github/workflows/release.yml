@@ -34,6 +34,8 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - name: Extract CHANGELOG section for release notes
+        run: ./hack/release-notes "${GITHUB_REF_NAME#v}" > "$RUNNER_TEMP/notes.md"
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
       - name: Log in to GHCR
@@ -49,9 +51,9 @@ jobs:
           for arch in amd64 arm64; do
             ./hack/relwrap "${VERSION}" linux "${arch}"
           done
-          # One authoritative checksums file over every arch's
-          # installer-named asset: "<hex>  <name>" (sha256sum -c format).
-          ( cd "dist/releases/${VERSION}" && sha256sum scagent_linux_*.tar.gz scagent-installer.tar.gz > SHA256SUMS )
+          # Nothing is published unless every tarball is signed with the key
+          # that is compiled into the agent.
+          ./hack/verify-release.sh --signed "dist/releases/${VERSION}"
         env:
           SCA_RELEASE_KEY: ${{ secrets.SCA_RELEASE_KEY }}
       - name: Push the scagent-wg sidecar image
@@ -63,23 +65,12 @@ jobs:
             -t "ghcr.io/restlessdev/scagent-wg:${VERSION}" \
             -t "ghcr.io/restlessdev/scagent-wg:latest" \
             --push ./images/scagent-wg
-      - name: Extract CHANGELOG section for release notes
-        id: notes
-        run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          section="$(awk -v v="## ${VERSION}" 'BEGIN{s=0} /^## / {if (s && $0 != v) exit; if ($0 == v) s=1} s{print}' CHANGELOG.md)"
-          if [ -z "$section" ]; then
-            section="No CHANGELOG entry for v${VERSION} yet."
-          fi
-          echo "body<<EOF_BODY" >> "$GITHUB_OUTPUT"
-          printf '%s\n' "$section" >> "$GITHUB_OUTPUT"
-          echo "EOF_BODY" >> "$GITHUB_OUTPUT"
       - name: Create the GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
           name: ${{ github.ref_name }}
-          body: ${{ steps.notes.outputs.body }}
+          body_path: ${{ runner.temp }}/notes.md
           files: |
             dist/releases/*/*.tar.gz
             dist/releases/*/*.sig

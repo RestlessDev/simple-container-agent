@@ -1,0 +1,17 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+#
+# release-notes: print the CHANGELOG.md section of a version, headed
+# "## v<version>" with an optional " - <date>". Fails when there is none.
+#
+# usage: release-notes <version>
+set -eu
+
+version="${1:?usage: release-notes <version>}"
+root="$(cd "$(dirname "$0")/.." && pwd)"
+
+awk -v want="v${version}" '
+	/^## / { found = ($2 == want); if (found) seen = 1; next }
+	found  { print }
+	END    { exit !seen }
+' "$root/CHANGELOG.md" || { echo "release-notes: CHANGELOG.md has no section \"## v${version}\"" >&2; exit 1; }

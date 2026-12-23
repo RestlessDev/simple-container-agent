@@ -25,10 +25,9 @@ An agent self-update downloads a `.tar.gz` and must verify both:
    signature.
 
 The public half of the release key is compiled into the agent via
-`//go:embed internal/selfupdate/release-key.pub`. A `release` build must
-carry the **real** key; the dev repo carries an all-zero placeholder and
-`TestUpdate_ReleaseKeyEmbedded` fails unless it is replaced (so a release
-can't be cut from a placeholder build).
+`//go:embed internal/selfupdate/release-key.pub`. A fork makes its own key
+and commits its public half there. `TestUpdate_ReleaseKeyEmbedded` fails on
+an all-zero placeholder.
 
 ## Key generation
 
@@ -95,18 +94,23 @@ location. Self-updates additionally require the release signature below.
 ## Verifying a staged release
 
 ```sh
-./hack/verify-release.sh dist/releases/<version>
+./hack/verify-release.sh --signed dist/releases/<version>
 ```
 
 Checks that `SHA256SUMS` is present and `sha256sum -c` accepts it for every
 installer-named tarball, and that every versioned tarball's `.sig` verifies
 against the embedded release public key for exactly that version.
+`--signed` also fails when a tarball has no signature; leave it out only for
+a build that is not published.
 
 ## GitHub Actions
 
 - `.github/workflows/release.yml` — on any `v*` tag, builds `linux/amd64`
   and `linux/arm64` tarballs, signs them with the `SCA_RELEASE_KEY`
-  secret, and uploads them as a GitHub Release.
+  secret, checks them with `verify-release.sh --signed`, and uploads them as
+  a GitHub Release with the version's section of `CHANGELOG.md` as notes. It
+  stops before publishing anything when the secret is missing, does not
+  match the committed public key, or the changelog has no such section.
 - `.github/workflows/release-test.yml` — on every push/PR touching the
   build path, runs the full release build with a throwaway key to prove
   the pipeline still works without publishing.
@@ -114,15 +118,16 @@ against the embedded release public key for exactly that version.
 ## Full release checklist
 
 0. Once per project: `go run ./hack/sign-release keygen`, commit the
-   public key to `internal/selfupdate/release-key.pub` (the repository
-   carries an all-zero placeholder, which makes every self-update fail
-   signature verification), and store the private key as the
-   `SCA_RELEASE_KEY` Actions secret.
-1. Bump `VERSION` where appropriate and finalize changelog.
+   public key in `internal/selfupdate/release-key.pub`, and store the
+   private key as the `SCA_RELEASE_KEY` Actions secret (repository
+   Settings, Secrets and variables, Actions, New repository secret: the
+   name is `SCA_RELEASE_KEY`, the value is what follows `SCA_RELEASE_KEY=`
+   in the output). Keep a copy elsewhere: GitHub does not show it again.
+1. Head the changelog section `## v<version> - <date>`; check it with
+   `./hack/release-notes <version>`.
 2. `git tag v0.2.0 && git push origin v0.2.0`.
-3. Nightmare-case check: confirm `SCA_RELEASE_KEY` is a secret the workflow
-   can see; if it's missing the workflow fails loudly rather than shipping
-   an unsigned release.
+3. Watch the workflow: a missing or wrong `SCA_RELEASE_KEY` fails it before
+   anything is published.
 4. The agent's upgrade request is issued by the control plane
    (`scactl upgrade`) or by posting to `/v1/agent/upgrade`; the agent
    verifies the signature, checksum, direction, and pinned host before it
