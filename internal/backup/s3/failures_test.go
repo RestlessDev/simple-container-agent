@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -56,14 +57,18 @@ func TestClient_RetrySendsTheSameAgain(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, _ := newFakeS3()
+			var mu sync.Mutex
 			attempts := map[string]int{}
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				id := r.Method + r.URL.String()
+				mu.Lock()
 				attempts[id]++
+				n := attempts[id]
+				mu.Unlock()
 				if !signedAsReceived(t, r) {
-					t.Errorf("%s, attempt %d: bad signature", id, attempts[id])
+					t.Errorf("%s, attempt %d: bad signature", id, n)
 				}
-				if attempts[id] == 1 {
+				if n == 1 {
 					fail(w)
 					return
 				}
@@ -85,6 +90,8 @@ func TestClient_RetrySendsTheSameAgain(t *testing.T) {
 					t.Errorf("%s = %q, %v; want %q", key, got, err, want)
 				}
 			}
+			mu.Lock()
+			defer mu.Unlock()
 			for id, n := range attempts {
 				if n != 2 {
 					t.Errorf("%s took %d attempts", id, n)
