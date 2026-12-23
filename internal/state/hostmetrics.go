@@ -136,7 +136,7 @@ func (s *Store) DeleteHostMetricsOlderThan(ctx context.Context, res int, olderTh
 // with ts_unix < olderThan, returning how many were deleted.
 func (tx *Tx) DeleteHostMetricsOlderThan(ctx context.Context, res int, olderThan int64, limit int) (int64, error) {
 	res2, err := tx.tx.ExecContext(ctx, `DELETE FROM host_metrics
-		WHERE ts_unix IN (SELECT ts_unix FROM host_metrics
+		WHERE (resolution, ts_unix) IN (SELECT resolution, ts_unix FROM host_metrics
 			WHERE resolution = ? AND ts_unix < ? LIMIT ?)`,
 		res, olderThan, limit)
 	if err != nil {
