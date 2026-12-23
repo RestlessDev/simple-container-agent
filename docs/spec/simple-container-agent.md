@@ -303,7 +303,7 @@ Applied to every service; compose files cannot weaken them:
 
 ### 3.7 Host hardening
 
-- systemd unit hardening: `ProtectHome`, `PrivateTmp`, `ProtectKernelModules`, `CapabilityBoundingSet` limited to the capabilities needed (`CAP_NET_ADMIN`, `CAP_SYS_ADMIN`, `CAP_SYS_RESOURCE`, `CAP_DAC_OVERRIDE`, `CAP_CHOWN`, `CAP_FOWNER`, `CAP_SETUID`, `CAP_SETGID`).
+- systemd unit hardening: `ProtectHome`, `PrivateTmp`, `ProtectKernelModules`, `CapabilityBoundingSet` limited to the capabilities needed (`CAP_NET_ADMIN`, `CAP_SYS_ADMIN`, `CAP_SYS_RESOURCE`, `CAP_DAC_OVERRIDE`, `CAP_CHOWN`, `CAP_FOWNER`, `CAP_SETUID`, `CAP_SETGID`, `CAP_SYSLOG` to see OOM kills in the kernel log).
 - Unattended security upgrades; SSH key-only; API only on the configured listener.
 - Per-source rate limiting, request size caps (1 MiB; compose documents inside), per-request timeouts.
 - Audit log of every state-changing request (ID, time, CP key ID, deployment, result) in journald and an append-only local file.

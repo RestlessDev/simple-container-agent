@@ -45,6 +45,7 @@ import (
 	"github.com/RestlessDev/simple-container-agent/internal/metrics/container"
 	"github.com/RestlessDev/simple-container-agent/internal/metrics/host"
 	"github.com/RestlessDev/simple-container-agent/internal/metrics/push"
+	"github.com/RestlessDev/simple-container-agent/internal/oomlog"
 	"github.com/RestlessDev/simple-container-agent/internal/ops"
 	"github.com/RestlessDev/simple-container-agent/internal/podman"
 	podmanhttp "github.com/RestlessDev/simple-container-agent/internal/podman/http"
@@ -185,10 +186,17 @@ func NewProduction(cfg config.Config, log *slog.Logger) (*App, error) {
 
 	// Reconciler.
 	machine := hostrestart.Linux{Run: &sys.ExecRunner{}}
+	var oomKilled func(string) bool
+	if kernelLog, err := oomlog.Open("/dev/kmsg"); err == nil {
+		oomKilled = kernelLog.Killed
+	} else {
+		log.Warn("kernel log unavailable: service.oom depends on podman noticing the kill", "err", err)
+	}
 	rec := reconcile.New(reconcile.Deps{
 		Store: st, Podman: pod, Engine: eng, Quota: quotaMgr,
 		Firewall: fw, Clock: clk, Cfg: cfg, Log: log,
 		BootTime: machine.BootTime(), HostStopping: machine.Stopping,
+		OOMKilled: oomKilled,
 	})
 
 	// Upgrader (task 46). Test/mirror affordances come from the

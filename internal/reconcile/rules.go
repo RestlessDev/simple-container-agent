@@ -50,7 +50,6 @@ type ObservedContainer struct {
 	Name      string
 	State     string // created|running|paused|exited|stopped|dead
 	ExitCode  int
-	OOMKilled bool
 	StartedAt time.Time
 	Labels    map[string]string
 }
@@ -68,7 +67,6 @@ type History struct {
 	Restarts     map[string][]time.Time // service key -> restart times
 	Crashlooping map[string]bool        // deployment id -> marked
 	Orphans      map[string]time.Time   // resource name -> first seen
-	OOMEmitted   map[string]bool        // container id -> event emitted
 	Resume       map[string]bool        // service key -> was running when the host went down
 }
 
@@ -78,7 +76,7 @@ type Action struct {
 	Service      string
 	Kind         string
 	Reason       string
-	Resource     string // container id or resource name (orphans, OOM)
+	Resource     string // container id or resource name (orphans)
 	ResourceType string // container|network|volume|secret
 }
 
@@ -90,7 +88,6 @@ const (
 	ActionFinishDelete     = "finish-delete"
 	ActionMarkFailed       = "mark-failed"
 	ActionRemoveOrphan     = "remove-orphan"
-	ActionEmitOOM          = "emit-oom"
 	ActionMarkCrashlooping = "mark-crashlooping"
 	ActionResetBackoff     = "reset-backoff"
 )
@@ -139,11 +136,6 @@ func decide(desired DesiredState, observed Observed, now time.Time, hist *Histor
 		}
 		key := serviceKey(depID, svcName)
 		svc := findService(d, svcName)
-
-		// OOM event (once per container).
-		if c.OOMKilled && !hist.OOMEmitted[c.ID] {
-			actions = append(actions, Action{Deployment: depID, Service: svcName, Kind: ActionEmitOOM, Reason: "OOMKilled", Resource: c.ID})
-		}
 
 		// Backoff reset: running healthy for 10 min.
 		if c.State == "running" && !c.StartedAt.IsZero() && now.Sub(c.StartedAt) >= healthyWindow && len(hist.Restarts[key]) > 0 {

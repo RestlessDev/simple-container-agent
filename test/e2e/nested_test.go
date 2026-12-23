@@ -7,6 +7,7 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -55,8 +56,9 @@ func pushFleetConfig(t *testing.T, c *client.Client, gen int64, edit func(*apity
 // and restarts the agent; the original value is restored on cleanup.
 func setLocalFeature(t *testing.T, name string, on bool) {
 	t.Helper()
-	out, _ := sshAllowFail(t, "sudo grep -c '^  "+name+": ' /etc/scagent/config.yaml")
-	if strings.TrimSpace(out) != "1" {
+	out, _ := sshAllowFail(t, "sudo sed -n 's/^  "+name+": *//p' /etc/scagent/config.yaml")
+	was := strings.TrimSpace(out)
+	if was != "true" && was != "false" {
 		t.Skipf("config.yaml has no features.%s line (installed with an older template)", name)
 	}
 	set := func(v bool) {
@@ -71,7 +73,7 @@ func setLocalFeature(t *testing.T, name string, on bool) {
 		resetForward()
 	}
 	set(on)
-	t.Cleanup(func() { set(false) })
+	t.Cleanup(func() { set(was == "true") })
 }
 
 const nestedCompose = `services:
@@ -80,6 +82,16 @@ const nestedCompose = `services:
     user: root
     command: ["sh", "-c", "echo podman:$${SCA_NESTED_SUBID_START}:$${SCA_NESTED_SUBID_COUNT} > /etc/subuid && cp /etc/subuid /etc/subgid && exec sleep infinity"]
 `
+
+// requireNested skips tests that run containers inside a nested service:
+// that is not supported (README §12.5). SCA_E2E_NESTED=1 runs them, for
+// work on the profile.
+func requireNested(t *testing.T) {
+	t.Helper()
+	if os.Getenv("SCA_E2E_NESTED") != "1" {
+		t.Skip("running containers inside a nested service is not supported; set SCA_E2E_NESTED=1 to try")
+	}
+}
 
 func nestedRequest(id string) apitypes.DeploymentRequest {
 	mem := int64(2 << 30)
@@ -119,6 +131,7 @@ func TestE2E_NestedRefusedWithoutLocalOptIn(t *testing.T) {
 // service runs containers; escape checks hold.
 func TestE2E_NestedPodmanInside(t *testing.T) {
 	requireVM(t)
+	requireNested(t)
 	registerAgent(t)
 	setLocalFeature(t, "nested_containers", true)
 	c := newClient(t, env.AgentURL())

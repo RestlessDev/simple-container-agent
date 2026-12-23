@@ -15,7 +15,8 @@ Restart=always
 RestartSec=5
 # The agent runs as root by design (rootful Podman). Harden it, but keep
 # the capabilities the tests show are needed (CAP_NET_ADMIN for the
-# WireGuard interface, CAP_SYS_ADMIN for mount/overlay operations).
+# WireGuard interface, CAP_SYS_ADMIN for mount/overlay operations,
+# CAP_SYSLOG to read OOM kills from the kernel log).
 ProtectHome=yes
 NoNewPrivileges=yes
 PrivateTmp=yes
@@ -31,7 +32,7 @@ RuntimeDirectoryMode=0700
 RuntimeDirectoryPreserve=yes
 # /usr/local/bin: a self-update replaces the agent binary there.
 ReadWritePaths=/var/lib/scagent /var/log/scagent /etc/scagent /run/podman /var/lib/containers/storage/volumes /usr/local/bin
-CapabilityBoundingSet=CAP_NET_ADMIN CAP_SYS_ADMIN CAP_NET_RAW CAP_DAC_OVERRIDE CAP_CHOWN CAP_FOWNER CAP_SETGID CAP_SETUID CAP_MKNOD CAP_SYS_CHROOT CAP_SYS_PTRACE
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_SYS_ADMIN CAP_NET_RAW CAP_DAC_OVERRIDE CAP_CHOWN CAP_FOWNER CAP_SETGID CAP_SETUID CAP_MKNOD CAP_SYS_CHROOT CAP_SYS_PTRACE CAP_SYSLOG
 AmbientCapabilities=CAP_NET_ADMIN CAP_SYS_ADMIN CAP_NET_RAW
 
 [Install]

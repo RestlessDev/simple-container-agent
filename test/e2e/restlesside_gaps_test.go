@@ -254,6 +254,7 @@ func openNested(t *testing.T) *client.Client {
 // guide §12.5: nested containers share the outer container's memory limit.
 func TestE2E_NestedMemoryLimit(t *testing.T) {
 	requireVM(t)
+	requireNested(t)
 	registerAgent(t)
 	c := openNested(t)
 
@@ -376,6 +377,7 @@ volumes:
 // backup (consistency: stop) and a restore as a new deployment.
 func TestE2E_NestedBackupRestore(t *testing.T) {
 	requireVM(t)
+	requireNested(t)
 	if env.HostIP == "" {
 		t.Skip("no host IP for the VM to reach (SCA_E2E_HOST_IP unset)")
 	}

@@ -14,6 +14,8 @@
 //	SCA_E2E_HOST_IP        the host IP the VM reaches us at (libvirt gateway)
 //	SCA_E2E_FAKECP_PORT    the agent-facing fake CP port
 //	SCA_E2E_LEVEL          the smoke level; scenarios gate on it
+//	SCA_E2E_FEATURES       the SCA_FEATURES the agent was installed with
+//	SCA_E2E_NESTED         1 also runs the tests of the unsupported nested profile
 package e2e
 
 import (

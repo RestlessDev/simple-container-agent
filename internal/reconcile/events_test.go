@@ -85,7 +85,10 @@ func TestEmitServiceEvent_OOM(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			env := newTestEnv(t)
 			ctx := context.Background()
-			id, err := env.fake.CreateContainer(ctx, podman.ContainerSpec{Name: "c1", Labels: labels})
+			if _, err := env.fake.PullImage(ctx, "busybox", nil); err != nil {
+				t.Fatal(err)
+			}
+			id, err := env.fake.CreateContainer(ctx, podman.ContainerSpec{Name: "c1", Image: "busybox", Labels: labels})
 			if err != nil {
 				t.Fatal(err)
 			}

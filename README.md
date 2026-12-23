@@ -1733,7 +1733,7 @@ Notes: `cpu_percent` is relative to one core (a service using two cores fully sh
 | `deployment.created`, `deployment.state_changed`, `deployment.deleted` | Lifecycle. |
 | `deployment.ports_changed` | Host ports changed (new or removed mappings). Rebuild proxy routes. |
 | `operation.finished` | An operation reached `succeeded`/`failed` (`data.operation_id`, `data.state`). |
-| `service.started`, `service.died`, `service.oom`, `service.unhealthy`, `service.crashloop` | Container-level events, with `service` set. `service.died` carries `data.exit_code` and `data.oom_killed`; every event carries `data.container_id` where known. They are reported for managed containers whether the stop was intended (stop, update) or not. `crashloop`: restarts are backing off exponentially (1 s → 5 min); after repeated failures the deployment is marked crashlooping until you act. |
+| `service.started`, `service.died`, `service.oom`, `service.unhealthy`, `service.crashloop` | Container-level events, with `service` set. `service.died` carries `data.exit_code` and `data.oom_killed`. When the kernel killed a process of the container for memory during that run, `service.oom` follows it. All but `crashloop` carry `data.container_id`. They are reported for managed containers whether the stop was intended (stop, update) or not. `crashloop`: restarts are backing off exponentially (1 s → 5 min); after repeated failures the deployment is marked crashlooping until you act. |
 | `quota.exceeded` | A volume hit its disk quota (usage ≥ 99 % of the limit; once per episode, re-armed below 90 %). `data`: `scope` (`volume` for a volume's own `quota_bytes`, `stack` for the shared `disk_quota_bytes`), `volume` (scope `volume` only), `used_bytes`, `quota_bytes`. Writable-layer quotas are not enforced, so they never fire. |
 | `host.disk_low` | Free disk crossed the threshold. |
 | `backup.completed`, `backup.failed` | Scheduled or requested backups (`data.backup_id`, `data.target`; completed adds `bytes`, `volumes`, `duration_s`, `restarted`). |
@@ -1750,7 +1750,7 @@ Register a URL with `PUT /agent/webhooks` (or `webhook_url` in fleet config) to 
 
 <!-- fixture-skip: abbreviated values (...) -->
 ```json
-{ "agent_id": "agt_01HZXK3M9P", "events": [ { "seq": 10412, "type": "service.oom", "time": "…", "deployment_id": "app-7f3a9c", "service": "web", "data": {} } ] }
+{ "agent_id": "agt_01HZXK3M9P", "events": [ { "seq": 10412, "type": "service.oom", "time": "…", "deployment_id": "app-7f3a9c", "service": "web", "data": { "container_id": "4f1c…" } } ] }
 ```
 
 Headers: the same four `X-SCA-*` headers as [§7.2](#72-request-signing), signed with the **agent's** identity key (`X-SCA-Key-Id` = `agent_id`), so you can authenticate the sender. Rules:

@@ -333,7 +333,7 @@ func serveCmd(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	s := newServer(store, keys, codes, *overlayCIDR)
-	s.webhookURL = "https://" + hostPort(*listen) + "/api/agents/webhook"
+	s.webhookURL = webhookURL(*publicURL, *listen)
 	s.publicURL = *publicURL
 	s.dataPath = *dataPath
 	s.apiSources = *apiSources
@@ -419,6 +419,15 @@ func (s *server) latestGeneration(_ context.Context, agentID string) int64 {
 		return 0
 	}
 	return b.Generation
+}
+
+// webhookURL is where agents send events: the public URL when there is
+// one, since a listen address is often not reachable from the agent.
+func webhookURL(public, listen string) string {
+	if public == "" {
+		public = "https://" + hostPort(listen)
+	}
+	return strings.TrimRight(public, "/") + "/api/agents/webhook"
 }
 
 // hostPort returns the host:port of a listen address, defaulting the host

@@ -272,7 +272,9 @@ cmd_install() { # install the built agent into the VM using the real installer
     fi
     extra=(--setup-code "'$SCA_SETUP_CODE'" --allow-insecure-cp)
   fi
-  ssh_vm "sudo env SCA_LOCAL_BINARY=/tmp/scagent SCA_DATA_DEVICE=/dev/disk/by-id/virtio-scadata SCA_YES=1 SCA_ADMIN_SSH_CIDRS=\"'${HOST_ADMIN_CIDR}'\" ${SCA_ALLOW_DIRECT_ENV:-} ${SCA_INSECURE_CP_ENV:-} sh /tmp/sca-install/install.sh ${extra[*]}"
+  # recorded in the VM, so that e2e knows how it was installed
+  ssh_vm "printf %s '${SCA_FEATURES:-}' | sudo tee /etc/sca-test-features >/dev/null"
+  ssh_vm "sudo env SCA_LOCAL_BINARY=/tmp/scagent SCA_DATA_DEVICE=/dev/disk/by-id/virtio-scadata SCA_YES=1 SCA_ADMIN_SSH_CIDRS=\"'${HOST_ADMIN_CIDR}'\" ${SCA_ALLOW_DIRECT_ENV:-} ${SCA_INSECURE_CP_ENV:-} SCA_FEATURES='${SCA_FEATURES:-}' sh /tmp/sca-install/install.sh ${extra[*]}"
 }
 
 host_ip_for_vm() { # host address on the libvirt network (gateway of the VM)
@@ -343,8 +345,9 @@ cmd_e2e() {
   start_fakecp
   export SCA_E2E_VM_IP="$(vm_ip)" SCA_E2E_FAKECP_ADMIN="http://127.0.0.1:$FAKECP_ADMIN_PORT" \
          SCA_E2E_KEYDIR="$FAKECP_DIR" SCA_E2E_LEVEL="$SCA_SMOKE_LEVEL" SCA_E2E_SSH_KEY="$SSH_KEY" \
-         SCA_E2E_SSH_USER="$VM_USER" SCA_E2E_HOST_IP="$(host_ip_for_vm)" SCA_E2E_FAKECP_PORT="$FAKECP_PORT"
-  (cd "$CODE_DIR" && go test -tags e2e -count=1 -timeout 30m -v ./test/e2e/...) || { stop_fakecp; return 1; }
+         SCA_E2E_SSH_USER="$VM_USER" SCA_E2E_HOST_IP="$(host_ip_for_vm)" SCA_E2E_FAKECP_PORT="$FAKECP_PORT" \
+         SCA_E2E_FEATURES="$(ssh_vm 'cat /etc/sca-test-features 2>/dev/null' || true)"
+  (cd "$CODE_DIR" && go test -tags e2e -count=1 -timeout 60m -run "${E2E_RUN:-.}" -v ./test/e2e/...) || { stop_fakecp; return 1; }
   stop_fakecp
 }
 
@@ -390,10 +393,12 @@ Usage: $0 <command>
   wait          wait for IP/ssh/cloud-init
   ip | ssh [cmd] | scp SRC VM:DEST
   build         cross-compile binaries into $BIN_DIR
-  install       run install/install.sh in the VM (SCA_REGISTER=1 registers using a sca1. setup code from fakecp POST /admin/codes, or SCA_SETUP_CODE)
+  install       run install/install.sh in the VM (SCA_REGISTER=1 registers using a sca1. setup code from fakecp POST /admin/codes, or SCA_SETUP_CODE;
+                SCA_FEATURES=allow_setuid,image_builds turns on local features)
   unit          go test -race ./... on the host
   integration   run '-tags integration' tests as root inside the VM
-  e2e           run '-tags e2e' tests from the host against the VM (starts fakecp)
+  e2e           run '-tags e2e' tests from the host against the VM (starts fakecp);
+                E2E_RUN=<regexp> selects tests, SCA_E2E_NESTED=1 adds the unsupported nested ones
   smoke         scripted checks of the installed agent (SCA_SMOKE_LEVEL=0..3)
   test          preflight+unit+build+up+reset+integration+install+smoke+e2e
   logs          agent journal from the VM

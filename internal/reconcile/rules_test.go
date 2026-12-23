@@ -43,7 +43,6 @@ func newHist() *History {
 		Restarts:     map[string][]time.Time{},
 		Crashlooping: map[string]bool{},
 		Orphans:      map[string]time.Time{},
-		OOMEmitted:   map[string]bool{},
 	}
 }
 
@@ -206,23 +205,6 @@ func TestDecide_UserStoppedNeverRestarted(t *testing.T) {
 	actions := decide(desired, Observed{Containers: []ObservedContainer{c}}, now, newHist())
 	if hasKind(actions, ActionStart) {
 		t.Fatalf("restarted a user-stopped deployment: %v", kinds(actions))
-	}
-}
-
-func TestDecide_OOMEmitsEvent(t *testing.T) {
-	desired := DesiredState{Deployments: []DesiredDeployment{runningDep()}}
-	c := runningContainer()
-	c.OOMKilled = true
-	hist := newHist()
-	actions := decide(desired, Observed{Containers: []ObservedContainer{c}}, now, hist)
-	if !hasKind(actions, ActionEmitOOM) {
-		t.Fatalf("OOM event not emitted: %v", kinds(actions))
-	}
-	// Once emitted, not again.
-	hist.OOMEmitted[c.ID] = true
-	actions = decide(desired, Observed{Containers: []ObservedContainer{c}}, now, hist)
-	if hasKind(actions, ActionEmitOOM) {
-		t.Fatalf("OOM event emitted twice: %v", kinds(actions))
 	}
 }
 

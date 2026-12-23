@@ -47,7 +47,10 @@ func (c Config) Allows(typ string) bool {
 var eventDataFields = map[string][]string{
 	"operation.finished": {"operation_id", "state"},
 	"config.applied":     {"generation"},
-	"service.died":       {"exit_code", "oom_killed"},
+	"service.started":    {"container_id"},
+	"service.died":       {"container_id", "exit_code", "oom_killed"},
+	"service.oom":        {"container_id"},
+	"service.unhealthy":  {"container_id"},
 	"events_dropped":     {"count"},
 }
 
@@ -57,6 +60,7 @@ type dataFields struct {
 	OperationID string `json:"operation_id" events:"operation.finished"`
 	State       string `json:"state" events:"operation.finished"`
 	Generation  int64  `json:"generation" events:"config.applied"`
+	ContainerID string `json:"container_id" events:"service.started,service.died,service.oom,service.unhealthy"`
 	ExitCode    int    `json:"exit_code" events:"service.died"`
 	OOMKilled   bool   `json:"oom_killed" events:"service.died"`
 	Count       int64  `json:"count" events:"events_dropped"`
@@ -94,8 +98,9 @@ func allowlistFromTags() map[string][]string {
 	for i := 0; i < typ.NumField(); i++ {
 		f := typ.Field(i)
 		key := strings.Split(f.Tag.Get("json"), ",")[0]
-		evt := f.Tag.Get("events")
-		out[evt] = append(out[evt], key)
+		for _, evt := range strings.Split(f.Tag.Get("events"), ",") {
+			out[evt] = append(out[evt], key)
+		}
 	}
 	return out
 }

@@ -367,3 +367,12 @@ func signRequest(r *http.Request, body []byte, agentID string, priv ed25519.Priv
 	r.Header.Set("X-SCA-Nonce", nonce)
 	r.Header.Set("X-SCA-Signature", base64.RawURLEncoding.EncodeToString(sig))
 }
+
+func TestWebhookURL(t *testing.T) {
+	if got := webhookURL("https://10.0.2.2:9443/", "0.0.0.0:9443"); got != "https://10.0.2.2:9443/api/agents/webhook" {
+		t.Errorf("with a public URL: %s", got)
+	}
+	if got := webhookURL("", "0.0.0.0:9443"); got != "https://127.0.0.1:9443/api/agents/webhook" {
+		t.Errorf("without a public URL: %s", got)
+	}
+}

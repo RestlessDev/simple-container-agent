@@ -37,6 +37,10 @@ type Deps struct {
 	BootTime time.Time
 	// HostStopping reports that the host is shutting down; nil means never.
 	HostStopping func(ctx context.Context) bool
+	// OOMKilled reports, once per kill, that the kernel killed a process
+	// of the container for memory. It backs up Podman's flag, which can be
+	// false for such a container; nil means only that flag counts.
+	OOMKilled func(containerID string) bool
 }
 
 // FirewallSync is the subset of the firewall applier the reconciler
@@ -70,7 +74,6 @@ func New(d Deps) *Reconciler {
 			Restarts:     map[string][]time.Time{},
 			Crashlooping: map[string]bool{},
 			Orphans:      map[string]time.Time{},
-			OOMEmitted:   map[string]bool{},
 			Resume:       map[string]bool{},
 		},
 	}
@@ -169,36 +172,41 @@ func (r *Reconciler) watchEvents(ctx context.Context, events <-chan podman.Event
 
 // emitServiceEvent records the container-level lifecycle events of guide
 // §15.3 from Podman's event stream: service.started (start),
-// service.died (died/die, with exit_code and oom_killed) and
-// service.unhealthy (a health_status event reporting unhealthy).
-// service.oom and service.crashloop come from the pass itself.
+// service.died (died/die, with exit_code and oom_killed), service.oom
+// after it when the container was OOM-killed, and service.unhealthy (a
+// health_status event reporting unhealthy). service.crashloop comes from
+// the pass itself.
 func (r *Reconciler) emitServiceEvent(ctx context.Context, ev podman.Event) {
 	depID := ev.Labels[engineDeploymentLabel]
 	svc := ev.Labels[engineServiceLabel]
 	if depID == "" || svc == "" {
 		return
 	}
-	var typ string
+	var types []string
 	data := map[string]any{"container_id": ev.ID}
 	switch ev.Action {
 	case "start":
-		typ = apitypes.EventServiceStarted
+		types = []string{apitypes.EventServiceStarted}
 	case "died", "die":
-		typ = apitypes.EventServiceDied
+		types = []string{apitypes.EventServiceDied}
 		data["exit_code"] = ev.ExitCode
-		oom := false
+		// Always ask, so that a kill is not left for a later death.
+		oom := r.deps.OOMKilled != nil && r.deps.OOMKilled(ev.ID)
 		if info, err := r.deps.Podman.InspectContainer(ctx, ev.ID); err == nil {
-			oom = info.OOMKilled
+			oom = oom || info.OOMKilled
 			if ev.ExitCode == 0 && info.ExitCode != 0 {
 				data["exit_code"] = info.ExitCode
 			}
 		}
 		data["oom_killed"] = oom
+		if oom {
+			types = append(types, apitypes.EventServiceOOM)
+		}
 	case "health_status":
 		if ev.Health != "unhealthy" {
 			return
 		}
-		typ = apitypes.EventServiceUnhealthy
+		types = []string{apitypes.EventServiceUnhealthy}
 	default:
 		return
 	}
@@ -206,10 +214,16 @@ func (r *Reconciler) emitServiceEvent(ctx context.Context, ev podman.Event) {
 	if ts.IsZero() {
 		ts = r.deps.Clock.Now()
 	}
-	if _, err := r.deps.Store.AppendEvent(ctx, state.Event{
-		TS: ts.UTC(), Type: typ, DeploymentID: depID, Service: svc, DataJSON: mustJSON(data),
-	}); err != nil {
-		r.deps.Log.Warn("reconcile: append service event", "type", typ, "deployment", depID, "err", err)
+	for _, typ := range types {
+		d := data
+		if typ == apitypes.EventServiceOOM {
+			d = map[string]any{"container_id": ev.ID}
+		}
+		if _, err := r.deps.Store.AppendEvent(ctx, state.Event{
+			TS: ts.UTC(), Type: typ, DeploymentID: depID, Service: svc, DataJSON: mustJSON(d),
+		}); err != nil {
+			r.deps.Log.Warn("reconcile: append service event", "type", typ, "deployment", depID, "err", err)
+		}
 	}
 }
 
@@ -382,19 +396,6 @@ func (r *Reconciler) execute(ctx context.Context, desired DesiredState, observed
 				continue
 			}
 			delete(hist.Orphans, a.Resource)
-			report.Actions = append(report.Actions, a)
-		case ActionEmitOOM:
-			if _, err := r.deps.Store.AppendEvent(ctx, state.Event{
-				TS:           now,
-				Type:         apitypes.EventServiceOOM,
-				DeploymentID: a.Deployment,
-				Service:      a.Service,
-				DataJSON:     mustJSON(map[string]string{"container_id": a.Resource}),
-			}); err != nil {
-				report.Errors = append(report.Errors, err)
-				continue
-			}
-			hist.OOMEmitted[a.Resource] = true
 			report.Actions = append(report.Actions, a)
 		case ActionMarkCrashlooping:
 			if err := r.deps.Store.MarkCrashlooping(ctx, a.Deployment, now); err != nil {

@@ -5,6 +5,7 @@ package e2e
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"net/http"
 	"testing"
 	"time"
@@ -55,6 +56,11 @@ func TestE2E_OOMReported(t *testing.T) {
 	info, err := c.AgentInfo(ctx)
 	if err != nil {
 		t.Fatal(err)
+	}
+
+	hookURL := "https://" + net.JoinHostPort(env.HostIP, env.FakeCPPort) + "/api/agents/webhook"
+	if err := c.PutWebhooks(ctx, apitypes.WebhooksRequest{URL: hookURL, Events: []string{"*"}}); err != nil {
+		t.Fatalf("register webhook: %v", err)
 	}
 
 	for _, restart := range []string{"no", "always"} {

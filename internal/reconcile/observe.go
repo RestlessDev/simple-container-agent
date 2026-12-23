@@ -102,7 +102,6 @@ func (r *Reconciler) observeReality(ctx context.Context) (Observed, error) {
 			Name:      c.Name,
 			State:     c.State,
 			ExitCode:  c.ExitCode,
-			OOMKilled: c.OOMKilled,
 			StartedAt: c.StartedAt,
 			Labels:    c.Labels,
 		})
