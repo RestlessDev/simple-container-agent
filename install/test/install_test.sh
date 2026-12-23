@@ -101,6 +101,25 @@ EOF
 	chmod +x "$sca_bin/$name"
 }
 
+# sca_stub_mirror makes curl serve files from a directory by URL basename.
+sca_stub_mirror() {
+	mirror=$1
+	cat > "$sca_bin/curl" <<EOF
+#!/bin/sh
+out=; url=
+while [ "\$#" -gt 0 ]; do
+	case "\$1" in
+	-o) out=\$2; shift 2 ;;
+	-*) shift ;;
+	*) url=\$1; shift ;;
+	esac
+done
+printf 'curl <%s>\n' "\$url" >> "$sca_sandbox/stub.log"
+cp "$mirror/\$(basename "\$url")" "\$out"
+EOF
+	chmod +x "$sca_bin/curl"
+}
+
 # sca_stub_log returns the stub log.
 sca_stub_log() {
 	cat "$sca_sandbox/stub.log" 2>/dev/null || true
@@ -600,6 +619,42 @@ test_release_base_used_for_download() {
 	sca_teardown
 }
 
+# The real sha256sum against a release directory as hack/relwrap makes it.
+test_release_binary_is_verified() {
+	sca_begin test_release_binary_is_verified
+	sca_sandbox
+	mirror=$sca_sandbox/mirror
+	mkdir -p "$mirror"
+	printf '#!/bin/sh\necho agent\n' > "$mirror/scagent"
+	for arch in amd64 arm64; do
+		tar -C "$mirror" -czf "$mirror/scagent_linux_$arch.tar.gz" scagent
+	done
+	: > "$mirror/scagent-installer.tar.gz"
+	( cd "$mirror" && sha256sum scagent_linux_*.tar.gz scagent-installer.tar.gz > SHA256SUMS )
+	sca_stub_mirror "$mirror"
+	sca_stub install
+	unset SCA_LOCAL_BINARY
+	sca_source_lib
+	sca_version=
+	sca_release_url=https://mirror.example.com/rel
+	if ! out=$( (sca_install_binary) 2>&1 ); then
+		sca_fail "a valid release was refused: $out"
+	fi
+	sca_assert_contains "$(sca_stub_log)" "</usr/local/bin/scagent>"
+
+	# Altered, or not listed at all: nothing is installed.
+	for sums in "$(sed 's/^..../0000/' "$mirror/SHA256SUMS")" "$(grep installer "$mirror/SHA256SUMS")" ""; do
+		printf '%s\n' "$sums" > "$mirror/SHA256SUMS"
+		: > "$sca_sandbox/stub.log"
+		if (sca_install_binary) >/dev/null 2>&1; then
+			sca_fail "accepted a tarball that does not match: [$sums]"
+		fi
+		sca_assert_not_contains "$(sca_stub_log)" "</usr/local/bin/scagent>"
+	done
+	sca_ok
+	sca_teardown
+}
+
 test_release_base_must_be_https() {
 	sca_begin test_release_base_must_be_https
 	sca_sandbox
@@ -638,21 +693,7 @@ test_piped_install_bootstraps_bundle() {
 	mkdir -p "$mirror"
 	( cd "$repo" && tar -czf "$mirror/scagent-installer.tar.gz" install/install.sh install/lib.sh install/etc install/units )
 	( cd "$mirror" && sha256sum scagent-installer.tar.gz > SHA256SUMS )
-	# curl stub: serve files from the mirror dir by URL basename.
-	cat > "$sca_bin/curl" <<EOF
-#!/bin/sh
-out=; url=
-while [ "\$#" -gt 0 ]; do
-	case "\$1" in
-	-o) out=\$2; shift 2 ;;
-	-*) shift ;;
-	*) url=\$1; shift ;;
-	esac
-done
-printf 'curl <%s>\n' "\$url" >> "$sca_sandbox/stub.log"
-cp "$mirror/\$(basename "\$url")" "\$out"
-EOF
-	chmod +x "$sca_bin/curl"
+	sca_stub_mirror "$mirror"
 	out=$(cd "$sca_sandbox" && sh -s -- --release-base https://mirror.example.com/rel --dry-run < "$repo/install/install.sh" 2>&1) || sca_fail "bootstrap failed: $out"
 	sca_assert_contains "$out" "DRY RUN"
 	sca_assert_contains "$out" "download from: https://mirror.example.com/rel"
@@ -867,6 +908,7 @@ test_rerun_is_idempotent
 test_provision_subid_writes_ranges_and_is_idempotent
 test_upgrade_watchdog_units_installed
 test_release_base_used_for_download
+test_release_binary_is_verified
 test_release_base_must_be_https
 test_piped_install_bootstraps_bundle
 test_release_host_dropin_allows_upgrades
