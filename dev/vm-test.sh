@@ -29,7 +29,12 @@ SCA_SMOKE_LEVEL="${SCA_SMOKE_LEVEL:-2}"  # 0 boot, 1 agent+API, 2 +registration/
 KEEP_VM="${KEEP_VM:-0}"                  # 1 = `test` does not destroy the VM afterwards
 FAKECP_PORT="${FAKECP_PORT:-9443}"
 FAKECP_ADMIN_PORT="${FAKECP_ADMIN_PORT:-9444}"
-REGISTRY_MIRROR="${REGISTRY_MIRROR:-}"      # e.g. mirror.gcr.io: tried before Docker Hub, which limits anonymous pulls
+# Where the VM pulls Docker Hub images from: empty = a cache on this host that
+# keeps every image it has fetched once; "none" = Docker Hub itself; or a host
+# name such as mirror.gcr.io. Docker Hub stays the fallback in every case.
+REGISTRY_MIRROR="${REGISTRY_MIRROR:-}"
+REGISTRY_CACHE_PORT="${REGISTRY_CACHE_PORT:-9446}"
+REGISTRY_CACHE_NAME="sca-test-registry"  # container and volume; shared by all test VMs
 RELEASE_PORT="${RELEASE_PORT:-9445}"     # HTTPS server of release-install
 # The operator host CIDR to keep reachable (SSH/API) after the agent's
 # fail-closed firewall comes up on registration. On the libvirt default
@@ -259,9 +264,34 @@ cmd_build() {
   return 0
 }
 
+start_registry_cache() { # prints the cache's host:port; survives resets and `down`
+  local host addr image
+  command -v podman >/dev/null 2>&1 || return 1
+  host="$(host_ip_for_vm)"; addr="$host:$REGISTRY_CACHE_PORT"
+  if ! curl -fsS -o /dev/null "http://$addr/v2/" 2>/dev/null; then
+    # version 3: older ones drop cached images after 7 days
+    for image in docker.io/library/registry:3 mirror.gcr.io/library/registry:3; do
+      podman run -d --replace --name "$REGISTRY_CACHE_NAME" -p "$addr:5000" -v "$REGISTRY_CACHE_NAME:/var/lib/registry" \
+        -e REGISTRY_PROXY_REMOTEURL=https://registry-1.docker.io -e REGISTRY_PROXY_TTL=0 \
+        -e OTEL_TRACES_EXPORTER=none "$image" >"$STATE_DIR/registry-cache.log" 2>&1 && break
+    done
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+      curl -fsS -o /dev/null "http://$addr/v2/" 2>/dev/null && break
+      sleep 1
+    done
+    curl -fsS -o /dev/null "http://$addr/v2/" 2>/dev/null || return 1
+  fi
+  echo "$addr"
+}
 set_registry_mirror() {
-  [ -n "$REGISTRY_MIRROR" ] || return 0
-  printf '[[registry]]\nlocation = "docker.io"\n[[registry.mirror]]\nlocation = "%s"\n' "$REGISTRY_MIRROR" |
+  local mirror="$REGISTRY_MIRROR" insecure=false
+  [ "$mirror" != none ] || return 0
+  if [ -z "$mirror" ]; then
+    mirror="$(start_registry_cache)" || { warn "no image cache on this host, the VM pulls from Docker Hub"; return 0; }
+    insecure=true
+  fi
+  log "the VM pulls Docker Hub images through $mirror"
+  printf '[[registry]]\nlocation = "docker.io"\n[[registry.mirror]]\nlocation = "%s"\ninsecure = %s\n' "$mirror" "$insecure" |
     ssh_vm 'sudo mkdir -p /etc/containers/registries.conf.d && sudo tee /etc/containers/registries.conf.d/50-sca-test-mirror.conf >/dev/null'
 }
 cmd_install() { # install the built agent into the VM using the real installer
