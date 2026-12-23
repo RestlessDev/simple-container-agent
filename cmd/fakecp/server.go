@@ -326,7 +326,11 @@ func serveCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "serve: keys: %v\n", err)
 		return 1
 	}
-	store := newMemStore()
+	store, err := openStore(filepath.Join(*dataDir, "agents.json"))
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "serve: agents: %v\n", err)
+		return 1
+	}
 	codes, err := newFileSetupCodes(filepath.Join(*dataDir, "codes.json"), time.Now)
 	if err != nil {
 		fmt.Fprintf(stderr, "serve: codes: %v\n", err)

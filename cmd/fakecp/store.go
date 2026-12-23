@@ -4,14 +4,19 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"os"
 	"sync"
 
 	"github.com/RestlessDev/simple-container-agent/pkg/apitypes"
 	"github.com/RestlessDev/simple-container-agent/pkg/cpkit"
 )
 
-// memStore is an in-memory AgentStore + ConfigProvider.
+// memStore is an AgentStore + ConfigProvider. With a path it keeps the
+// agent records in that file across restarts.
 type memStore struct {
+	path    string
 	mu      sync.Mutex
 	agents  map[string]cpkit.AgentRecord
 	byMach  map[string]string // machine_id -> agent_id
@@ -24,6 +29,38 @@ func newMemStore() *memStore {
 		byMach:  make(map[string]string),
 		configs: make(map[string]apitypes.SignedBundle),
 	}
+}
+
+// openStore returns the store kept at path.
+func openStore(path string) (*memStore, error) {
+	s := newMemStore()
+	s.path = path
+	b, err := os.ReadFile(path) // #nosec G304 -- the operator's --data-dir
+	if errors.Is(err, os.ErrNotExist) {
+		return s, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(b, &s.agents); err != nil {
+		return nil, err
+	}
+	for id, rec := range s.agents {
+		s.byMach[rec.MachineID] = id
+	}
+	return s, nil
+}
+
+// save writes the agent records; the caller holds mu.
+func (s *memStore) save() error {
+	if s.path == "" {
+		return nil
+	}
+	b, err := json.Marshal(s.agents)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(s.path, b, 0o600)
 }
 
 // Get implements cpkit.AgentStore.
@@ -52,7 +89,7 @@ func (s *memStore) Put(_ context.Context, rec cpkit.AgentRecord) error {
 	defer s.mu.Unlock()
 	s.agents[rec.AgentID] = rec
 	s.byMach[rec.MachineID] = rec.AgentID
-	return nil
+	return s.save()
 }
 
 // RecordHeartbeat implements cpkit.AgentStore.
@@ -103,6 +140,7 @@ func (s *memStore) delete(agentID string) {
 	}
 	delete(s.agents, agentID)
 	delete(s.configs, agentID)
+	_ = s.save()
 }
 
 // allocStore is an in-memory cpkit.AllocStore.

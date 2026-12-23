@@ -355,5 +355,5 @@ func adminAgentsHasRegistered(t *testing.T) bool {
 	}
 	b := make([]byte, 4096)
 	n, _ := resp.Body.Read(b)
-	return strings.Contains(string(b[:n]), `"items":[`)
+	return strings.Contains(string(b[:n]), `"agent_id"`)
 }

@@ -218,6 +218,8 @@ cmd_up() {
 cmd_reset() { # back to the pristine snapshot: repeatable starting point
   vm_exists || die "no VM; run: $0 up"
   virsh_ snapshot-info "$VM_NAME" "$SNAPSHOT" >/dev/null 2>&1 || die "no '$SNAPSHOT' snapshot; run: $0 up"
+  # the VM comes back unregistered with the same machine id
+  stop_fakecp; rm -f "$FAKECP_DIR/agents.json"
   log "reverting to '$SNAPSHOT'"
   virsh_ destroy "$VM_NAME" >/dev/null 2>&1 || true
   virsh_ snapshot-revert "$VM_NAME" "$SNAPSHOT" >/dev/null

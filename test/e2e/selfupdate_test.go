@@ -121,7 +121,7 @@ func tarRelease(t *testing.T, binaryPath string) []byte {
 // watchdog rollback so the OnFailure unit can restore scagent.prev.
 const brokenAgentScript = `#!/bin/sh
 case "$1" in
-version) echo "scagent 9.9.9-e2e-broken"; exit 0 ;;
+version) echo "scagent 0.99.0-e2e-broken"; exit 0 ;;
 config) exit 0 ;;
 update)
 	# Watchdog rollback: restore the previous binary and restart. The
@@ -267,8 +267,9 @@ func TestE2E_SelfUpdate(t *testing.T) {
 	agentEnvDropIn(t, pub)
 	c = cFor(t)
 
-	// --- 1. a good release, version 9.9.9-e2e ---------------------------
-	toVer := "9.9.9-e2e"
+	// --- 1. a good release, version 0.99.0-e2e ---------------------------
+	// Below 1.0: a release build refuses to jump to another major version.
+	toVer := "0.99.0-e2e"
 	newBin := buildAgentBinary(t, toVer, "e2e")
 	tgz := tarRelease(t, newBin)
 	sumBytes := sha256.Sum256(tgz)
@@ -324,7 +325,7 @@ func TestE2E_SelfUpdate(t *testing.T) {
 	}
 
 	// --- 2. a broken release → watchdog rollback within 60s ------------
-	brokenVer := "9.9.9-e2e-broken"
+	brokenVer := "0.99.0-e2e-broken"
 	script := filepath.Join(t.TempDir(), "scagent")
 	if err := os.WriteFile(script, []byte(brokenAgentScript), 0o755); err != nil {
 		t.Fatal(err)
@@ -355,7 +356,7 @@ func TestE2E_SelfUpdate(t *testing.T) {
 			t.Fatalf("broken upgrade result = %v, want rolled_back:true", bres)
 		}
 	}
-	// The watchdog restored the previous binary (9.9.9-e2e).
+	// The watchdog restored the previous binary (0.99.0-e2e).
 	if got := agentVersion(t, c); !strings.HasPrefix(got, toVer) {
 		t.Fatalf("agent version after rollback = %q, want back on %q", got, toVer)
 	}
