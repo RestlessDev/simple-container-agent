@@ -3,7 +3,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,12 +15,15 @@ import (
 	"github.com/RestlessDev/simple-container-agent/internal/sys"
 )
 
+// testKey is a private key in the format of `wg genkey`.
+var testKey = base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{1}, 32))
+
 func newLoopTestEnv(t *testing.T) (config, *sys.FakeRunner, *sys.FakeClock) {
 	t.Helper()
 	keyDir := t.TempDir()
 	peersDir := t.TempDir()
 	// Write a private key.
-	if err := os.WriteFile(filepath.Join(keyDir, "private.key"), []byte("privkey"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(keyDir, "private.key"), []byte(testKey), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cfg := config{

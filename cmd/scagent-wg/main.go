@@ -4,13 +4,18 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
+	"maps"
 	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
+	"strings"
 	"syscall"
 	"time"
 
@@ -29,37 +34,46 @@ type config struct {
 }
 
 func main() {
-	cfg := parseFlags()
-	runner := sys.NewExecRunner()
-	clk := sys.RealClock{}
-	if err := run(context.Background(), cfg, runner, clk); err != nil {
+	cfg, err := parseFlags(os.Args[1:])
+	if errors.Is(err, flag.ErrHelp) {
+		return
+	}
+	if err != nil {
+		log.Fatalf("scagent-wg: %v", err)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	if err := run(ctx, cfg, sys.NewExecRunner(), sys.RealClock{}); err != nil {
 		log.Fatalf("scagent-wg: %v", err)
 	}
 }
 
-func parseFlags() config {
+func parseFlags(args []string) (config, error) {
 	var cfg config
-	flag.StringVar(&cfg.Interface, "interface", "wg0", "WireGuard interface inside the sidecar")
-	flag.IntVar(&cfg.ListenPort, "listen-port", 51820, "WireGuard listen port")
-	flag.StringVar(&cfg.KeyDir, "key-dir", "/var/lib/scagent-wg", "directory for private.key / public.key")
-	addrStr := flag.String("address", "", "the core's tunnel IP, e.g. 10.77.1.5/16 (env SCA_WG_ADDRESS)")
-	flag.StringVar(&cfg.PeersDir, "peers-dir", "/etc/scagent-wg/peers.d", "directory of peer files")
-	flag.DurationVar(&cfg.Poll, "poll", 2*time.Second, "peer reconciliation interval")
-	flag.IntVar(&cfg.MTU, "mtu", 1380, "interface MTU")
-	flag.Parse()
+	fs := flag.NewFlagSet("scagent-wg", flag.ContinueOnError)
+	fs.StringVar(&cfg.Interface, "interface", "wg0", "WireGuard interface inside the sidecar")
+	fs.IntVar(&cfg.ListenPort, "listen-port", 51820, "WireGuard listen port")
+	fs.StringVar(&cfg.KeyDir, "key-dir", "/var/lib/scagent-wg", "directory for private.key / public.key")
+	addrStr := fs.String("address", "", "the core's tunnel IP, e.g. 10.77.1.5/16 (env SCA_WG_ADDRESS)")
+	fs.StringVar(&cfg.PeersDir, "peers-dir", "/etc/scagent-wg/peers.d", "directory of peer files")
+	fs.DurationVar(&cfg.Poll, "poll", 2*time.Second, "peer reconciliation interval")
+	fs.IntVar(&cfg.MTU, "mtu", 1380, "interface MTU")
+	if err := fs.Parse(args); err != nil {
+		return config{}, err
+	}
 
 	if *addrStr == "" {
 		*addrStr = os.Getenv("SCA_WG_ADDRESS")
 	}
 	if *addrStr == "" {
-		log.Fatal("scagent-wg: --address (or SCA_WG_ADDRESS) is required")
+		return config{}, errors.New("--address (or SCA_WG_ADDRESS) is required")
 	}
 	prefix, err := netip.ParsePrefix(*addrStr)
 	if err != nil {
-		log.Fatalf("scagent-wg: bad --address %q: %v", *addrStr, err)
+		return config{}, fmt.Errorf("bad --address %q: %w", *addrStr, err)
 	}
 	cfg.Address = prefix
-	return cfg
+	return cfg, nil
 }
 
 // run brings up the interface and runs the reconciliation loop until ctx is
@@ -120,30 +134,47 @@ func bringUpInterface(ctx context.Context, runner sys.Runner, cfg config) error 
 	}
 	if res.ExitCode != 0 {
 		// Create it.
-		if _, err := runner.Run(ctx, sys.Cmd{Name: "ip", Args: []string{"link", "add", cfg.Interface, "type", "wireguard"}}); err != nil {
-			return fmt.Errorf("ip link add: %w", err)
+		if err := mustRun(ctx, runner, "ip", "link", "add", cfg.Interface, "type", "wireguard"); err != nil {
+			return err
 		}
 	}
 	// Configure address, MTU, up.
 	cmds := [][]string{
-		{"address", "add", cfg.Address.String(), "dev", cfg.Interface},
+		{"address", "replace", cfg.Address.String(), "dev", cfg.Interface},
 		{"link", "set", "mtu", fmt.Sprint(cfg.MTU), "dev", cfg.Interface},
 		{"link", "set", "up", "dev", cfg.Interface},
 	}
 	for _, args := range cmds {
-		if _, err := runner.Run(ctx, sys.Cmd{Name: "ip", Args: args}); err != nil {
-			return fmt.Errorf("ip %s: %w", args[0], err)
+		if err := mustRun(ctx, runner, "ip", args...); err != nil {
+			return err
 		}
+	}
+	return nil
+}
+
+// mustRun runs a command and returns an error when it exits non-zero.
+func mustRun(ctx context.Context, runner sys.Runner, name string, args ...string) error {
+	res, err := runner.Run(ctx, sys.Cmd{Name: name, Args: args})
+	if err == nil && res.ExitCode != 0 {
+		err = fmt.Errorf("exit status %d: %s", res.ExitCode, strings.TrimSpace(string(res.Stderr)))
+	}
+	if err != nil {
+		return fmt.Errorf("%s %s: %w", name, strings.Join(args, " "), err)
 	}
 	return nil
 }
 
 // syncLoop polls peers.d and applies changes with `wg syncconf`.
 func syncLoop(ctx context.Context, cfg config, runner sys.Runner, clk sys.Clock) error {
-	privKey, err := os.ReadFile(filepath.Join(cfg.KeyDir, "private.key"))
+	b, err := os.ReadFile(filepath.Join(cfg.KeyDir, "private.key"))
 	if err != nil {
 		return err
 	}
+	raw, err := decodeKey(b)
+	if err != nil {
+		return fmt.Errorf("private.key: %w", err)
+	}
+	privKey := base64.StdEncoding.EncodeToString(raw)
 	lastKey := ""
 	lastTmp := ""
 	// lastPeerByFile keeps the last successfully parsed peer per file so a
@@ -162,11 +193,13 @@ func syncLoop(ctx context.Context, cfg config, runner sys.Runner, clk sys.Clock)
 			// Build the desired set: valid peers plus the last-known peer
 			// of each file that failed to parse (a half-written file must
 			// never drop a working peer). Two peers claiming the same
-			// AllowedIPs /32: the later file is rejected with a warning.
+			// AllowedIPs /32: the later file (by name) is rejected with a
+			// warning.
 			desired := make([]peer, 0, len(peers)+len(bad))
 			seen := map[string]bool{}
 			claimedIPs := map[string]string{} // allowed-ip -> peer key
-			for name, p := range peers {
+			for _, name := range slices.Sorted(maps.Keys(peers)) {
+				p := peers[name]
 				overlap := false
 				for _, ip := range p.AllowedIPs {
 					if owner, ok := claimedIPs[ip.String()]; ok && owner != p.key() {
@@ -200,7 +233,7 @@ func syncLoop(ctx context.Context, cfg config, runner sys.Runner, clk sys.Clock)
 			}
 			key := peerSetKey(desired)
 			if key != lastKey {
-				tmp, err := applySyncConf(ctx, runner, cfg, string(privKey), desired, lastTmp)
+				tmp, err := applySyncConf(ctx, runner, cfg, privKey, desired, lastTmp)
 				if err != nil {
 					log.Printf("scagent-wg: wg syncconf: %v", err)
 				} else {
@@ -241,13 +274,9 @@ func applySyncConf(ctx context.Context, runner sys.Runner, cfg config, privKey s
 	if err := tmp.Close(); err != nil {
 		return "", err
 	}
-	_, err = runner.Run(ctx, sys.Cmd{Name: "wg", Args: []string{"syncconf", cfg.Interface, tmpName}})
-	return tmpName, err
-}
-
-// waitForSignal blocks until SIGINT or SIGTERM.
-func waitForSignal() {
-	ch := make(chan os.Signal, 1)
-	signal.Notify(ch, syscall.SIGINT, syscall.SIGTERM)
-	<-ch
+	if err := mustRun(ctx, runner, "wg", "syncconf", cfg.Interface, tmpName); err != nil {
+		_ = os.Remove(tmpName)
+		return "", err
+	}
+	return tmpName, nil
 }
