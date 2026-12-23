@@ -20,7 +20,7 @@ func metricsCmd(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	var g globalFlags
 	addGlobalFlags(fs, &g)
-	if err := fs.Parse(args); err != nil {
+	if err := parseArgs(fs, args); err != nil {
 		return 2
 	}
 	c, err := newClient(&g)
@@ -50,7 +50,7 @@ func eventsCmd(args []string, stdout, stderr io.Writer) int {
 	var g globalFlags
 	addGlobalFlags(fs, &g)
 	follow := fs.Bool("f", false, "follow the event stream")
-	if err := fs.Parse(args); err != nil {
+	if err := parseArgs(fs, args); err != nil {
 		return 2
 	}
 	c, err := newClient(&g)
@@ -186,7 +186,7 @@ func wgCmd(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	var g globalFlags
 	addGlobalFlags(fs, &g)
-	if err := fs.Parse(args); err != nil {
+	if err := parseArgs(fs, args); err != nil {
 		return 2
 	}
 	if fs.NArg() < 1 || fs.Arg(0) != "proxy-config" {

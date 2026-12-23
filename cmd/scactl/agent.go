@@ -21,7 +21,7 @@ func agentCmd(name string) func(args []string, stdout, stderr io.Writer) int {
 		fs.SetOutput(stderr)
 		var g globalFlags
 		addGlobalFlags(fs, &g)
-		if err := fs.Parse(args); err != nil {
+		if err := parseArgs(fs, args); err != nil {
 			return 2
 		}
 		c, err := newClient(&g)
@@ -59,7 +59,7 @@ func rotateKeyCmd(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	var g globalFlags
 	addGlobalFlags(fs, &g)
-	if err := fs.Parse(args); err != nil {
+	if err := parseArgs(fs, args); err != nil {
 		return 2
 	}
 	c, err := newClient(&g)
@@ -89,7 +89,7 @@ func upgradeCmd(args []string, stdout, stderr io.Writer) int {
 	url := fs.String("url", "", "download URL")
 	sha256 := fs.String("sha256", "", "sha256 of the artifact")
 	signature := fs.String("signature", "", "signature of the artifact")
-	if err := fs.Parse(args); err != nil {
+	if err := parseArgs(fs, args); err != nil {
 		return 2
 	}
 	if *version == "" || *url == "" || *sha256 == "" || *signature == "" {
@@ -121,7 +121,7 @@ func hostRestartCmd(args []string, stdout, stderr io.Writer) int {
 	var g globalFlags
 	addGlobalFlags(fs, &g)
 	at := fs.String("at", "", "move the planned restart to this time (RFC 3339)")
-	if err := fs.Parse(args); err != nil {
+	if err := parseArgs(fs, args); err != nil {
 		return 2
 	}
 	var when time.Time
@@ -163,7 +163,7 @@ func decommissionCmd(args []string, stdout, stderr io.Writer) int {
 	var g globalFlags
 	addGlobalFlags(fs, &g)
 	confirm := fs.String("confirm", "", "the agent id to confirm decommission")
-	if err := fs.Parse(args); err != nil {
+	if err := parseArgs(fs, args); err != nil {
 		return 2
 	}
 	if *confirm == "" {

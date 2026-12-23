@@ -9,7 +9,6 @@ import (
 	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/pem"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -91,7 +90,14 @@ func keygenCmd(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
-	// Print the public parts for the agent's local cp_keys.
+	// Print the public parts for the agent's local cp_keys. They
+	// belong to the key on disk, which may be older than this run.
+	signKey, _, err := loadSignKey(*dir)
+	if err != nil {
+		fmt.Fprintf(stderr, "keygen: %v\n", err)
+		return 1
+	}
+	pub = signKey.Public().(ed25519.PublicKey)
 	fmt.Fprintf(stdout, "key_id: %s\n", base64.RawURLEncoding.EncodeToString(pub))
 	fmt.Fprintf(stdout, "ed25519: %s\n", base64.StdEncoding.EncodeToString(pub))
 	fmt.Fprintf(stdout, "role: admin\n")
@@ -107,7 +113,3 @@ func writeFile0600(path string, data []byte) error {
 	}
 	return os.Rename(tmp, path)
 }
-
-// errNotImplemented is returned by commands whose wiring lands in later
-// tasks (44/45) but whose tree, flags and help exist here.
-var errNotImplemented = errors.New("not implemented yet")

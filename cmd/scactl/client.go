@@ -32,24 +32,37 @@ type globalFlags struct {
 	agentPin string
 }
 
-// addGlobalFlags registers the shared flags on fs bound to a throwaway
-// local so the app-level parse (which writes to the package-level global)
-// is not reset. The commands read the parsed values from the package-level
-// global via newClient. Global flags are expected before the subcommand
-// (scactl --agent URL info).
-func addGlobalFlags(fs *flag.FlagSet, _ *globalFlags) {
-	var local globalFlags
-	fs.StringVar(&local.agent, "agent", "", "agent base URL, e.g. https://10.77.0.7:8443")
-	fs.StringVar(&local.keyDir, "key-dir", "", "directory holding the client cert/key and sign key")
-	fs.StringVar(&local.agentPin, "agent-pin", "", "agent TLS SPKI pin (sha256:<hex>)")
+// addGlobalFlags registers the shared flags on a command's own flag set.
+// They default to the values given before the subcommand, so both
+// `scactl --agent URL info` and `scactl info --agent URL` work.
+func addGlobalFlags(fs *flag.FlagSet, g *globalFlags) {
+	fs.StringVar(&g.agent, "agent", global.agent, "agent base URL, e.g. https://10.77.0.7:8443")
+	fs.StringVar(&g.keyDir, "key-dir", global.keyDir, "directory holding the client cert/key and sign key")
+	fs.StringVar(&g.agentPin, "agent-pin", global.agentPin, "agent TLS SPKI pin (sha256:<hex>)")
+}
+
+// parseArgs parses flags that come before, between or after a command's
+// positional arguments, which fs.Args returns. Everything after "--" is
+// positional.
+func parseArgs(fs *flag.FlagSet, args []string) error {
+	var pos []string
+	for {
+		if err := fs.Parse(args); err != nil {
+			return err
+		}
+		rest := fs.Args()
+		if n := len(args) - len(rest); len(rest) == 0 || n > 0 && args[n-1] == "--" {
+			return fs.Parse(append(append([]string{"--"}, pos...), rest...))
+		}
+		pos, args = append(pos, rest[0]), rest[1:]
+	}
 }
 
 // newClient builds a pkg/client.Client from the global flags. It loads
 // the client cert/key and sign key from keyDir (produced by `scactl
 // keygen`). The agent pin is optional; when absent the system roots are
 // used.
-func newClient(_ *globalFlags) (*client.Client, error) {
-	g := &global
+func newClient(g *globalFlags) (*client.Client, error) {
 	if g.agent == "" {
 		return nil, errors.New("--agent is required")
 	}

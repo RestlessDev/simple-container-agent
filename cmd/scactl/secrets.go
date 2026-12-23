@@ -18,7 +18,7 @@ import (
 // sealSecrets seals the NAME=@file secrets into a single SealedValue
 // using the agent's public encryption key (guide §11.1 env_secret). The
 // plaintext is a JSON object mapping each secret name to its value.
-func sealSecrets(g *globalFlags, secrets []string) (apitypes.SealedValue, error) {
+func sealSecrets(g *globalFlags, deploymentID string, secrets []string) (apitypes.SealedValue, error) {
 	c, err := newClient(g)
 	if err != nil {
 		return apitypes.SealedValue{}, err
@@ -47,5 +47,5 @@ func sealSecrets(g *globalFlags, secrets []string) (apitypes.SealedValue, error)
 	if err != nil {
 		return apitypes.SealedValue{}, err
 	}
-	return seal.Seal(encPub, body, nil, rand.Reader)
+	return seal.Seal(encPub, body, seal.AADEnvSecret(deploymentID), rand.Reader)
 }

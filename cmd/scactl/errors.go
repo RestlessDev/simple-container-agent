@@ -44,19 +44,3 @@ func writeOperation(stdout, stderr io.Writer, op *apitypes.Operation) int {
 	}
 	return exitOK
 }
-
-// exitCode maps a run error to the process exit code.
-func exitCode(err error) int {
-	if err == nil {
-		return exitOK
-	}
-	var ae *client.APIError
-	if errors.As(err, &ae) {
-		return exitAPI
-	}
-	var nerr net.Error
-	if errors.As(err, &nerr) {
-		return exitNetwork
-	}
-	return exitAPI
-}

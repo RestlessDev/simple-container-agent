@@ -58,10 +58,11 @@ func deployCmd(args []string, stdout, stderr io.Writer) int {
 	fs.Var(&envs, "env", "environment variable K=V (repeatable)")
 	fs.Var(&labels, "label", "label K=V (repeatable)")
 	fs.Var(&hostnames, "hostname", "hostname (repeatable)")
+	fs.Var(&secrets, "secret", "secret environment variable NAME=@file (repeatable)")
 	memory := fs.String("memory", "", "memory limit, e.g. 512m")
 	cpus := fs.String("cpus", "", "cpu limit, e.g. 0.5")
 	wait := fs.Bool("wait", false, "wait for the operation to finish")
-	if err := fs.Parse(args); err != nil {
+	if err := parseArgs(fs, args); err != nil {
 		return 2
 	}
 	if *file == "" || *id == "" {
@@ -81,7 +82,7 @@ func deployCmd(args []string, stdout, stderr io.Writer) int {
 		Hostnames:    hostnames,
 	}
 	if len(secrets) > 0 {
-		sealed, err := sealSecrets(&g, secrets)
+		sealed, err := sealSecrets(&g, *id, secrets)
 		if err != nil {
 			fmt.Fprintf(stderr, "deploy: %v\n", err)
 			return 1
@@ -131,7 +132,7 @@ func validateCmd(args []string, stdout, stderr io.Writer) int {
 	var g globalFlags
 	addGlobalFlags(fs, &g)
 	file := fs.String("f", "", "compose file path (or - for stdin)")
-	if err := fs.Parse(args); err != nil {
+	if err := parseArgs(fs, args); err != nil {
 		return 2
 	}
 	if *file == "" {
@@ -164,7 +165,7 @@ func dryRunCmd(args []string, stdout, stderr io.Writer) int {
 	addGlobalFlags(fs, &g)
 	file := fs.String("f", "", "compose file path (or - for stdin)")
 	id := fs.String("id", "", "deployment id")
-	if err := fs.Parse(args); err != nil {
+	if err := parseArgs(fs, args); err != nil {
 		return 2
 	}
 	if *file == "" {
@@ -201,7 +202,7 @@ func lsCmd(args []string, stdout, stderr io.Writer) int {
 	fs.Var(&labels, "label", "filter by label K=V (repeatable)")
 	hostname := fs.String("hostname", "", "filter by hostname")
 	output := fs.String("o", "json", "output mode: json|table")
-	if err := fs.Parse(args); err != nil {
+	if err := parseArgs(fs, args); err != nil {
 		return 2
 	}
 	c, err := newClient(&g)
@@ -246,7 +247,7 @@ func getCmd(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	var g globalFlags
 	addGlobalFlags(fs, &g)
-	if err := fs.Parse(args); err != nil {
+	if err := parseArgs(fs, args); err != nil {
 		return 2
 	}
 	if fs.NArg() != 1 {
@@ -274,7 +275,7 @@ func logsCmd(args []string, stdout, stderr io.Writer) int {
 	addGlobalFlags(fs, &g)
 	follow := fs.Bool("f", false, "follow the log stream")
 	service := fs.String("service", "", "service name")
-	if err := fs.Parse(args); err != nil {
+	if err := parseArgs(fs, args); err != nil {
 		return 2
 	}
 	if fs.NArg() != 1 {
@@ -304,7 +305,7 @@ func lifecycleCmd(verb string) func(args []string, stdout, stderr io.Writer) int
 		var g globalFlags
 		addGlobalFlags(fs, &g)
 		service := fs.String("service", "", "service name")
-		if err := fs.Parse(args); err != nil {
+		if err := parseArgs(fs, args); err != nil {
 			return 2
 		}
 		if fs.NArg() != 1 {
@@ -339,7 +340,7 @@ func redeployCmd(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	var g globalFlags
 	addGlobalFlags(fs, &g)
-	if err := fs.Parse(args); err != nil {
+	if err := parseArgs(fs, args); err != nil {
 		return 2
 	}
 	if fs.NArg() != 1 {
@@ -367,7 +368,7 @@ func deleteCmd(args []string, stdout, stderr io.Writer) int {
 	addGlobalFlags(fs, &g)
 	keepVolumes := fs.Bool("keep-volumes", false, "keep volumes (purge_volumes=false)")
 	wait := fs.Bool("wait", false, "wait for the operation to finish")
-	if err := fs.Parse(args); err != nil {
+	if err := parseArgs(fs, args); err != nil {
 		return 2
 	}
 	if fs.NArg() != 1 {

@@ -39,7 +39,6 @@ func backupCmd(args []string, stdout, stderr io.Writer) int {
 // backupCreate implements `scactl backup create ID --target T
 // [--consistency stop|hooks|live] [--recipient KID=PUBB64 ...] [--note N]`.
 func backupCreate(args []string, stdout, stderr io.Writer) int {
-	id, rest := splitFirstPositional(args)
 	fs := flag.NewFlagSet("backup create", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var g globalFlags
@@ -49,9 +48,10 @@ func backupCreate(args []string, stdout, stderr io.Writer) int {
 	var recipients multiFlag
 	fs.Var(&recipients, "recipient", "recipient KID=PUBB64 (repeatable)")
 	note := fs.String("note", "", "backup note")
-	if err := fs.Parse(rest); err != nil {
+	if err := parseArgs(fs, args); err != nil {
 		return 2
 	}
+	id := fs.Arg(0)
 	if id == "" || *target == "" {
 		fmt.Fprintln(stderr, "backup create: ID and --target are required")
 		return 2
@@ -77,13 +77,17 @@ func backupCreate(args []string, stdout, stderr io.Writer) int {
 	return writeOperation(stdout, stderr, op)
 }
 
-// backupLs implements `scactl backup ls [ID]`: GET /v1/deployments/{id}/backups.
+// backupLs implements `scactl backup ls ID`: GET /v1/deployments/{id}/backups.
 func backupLs(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("backup ls", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var g globalFlags
 	addGlobalFlags(fs, &g)
-	if err := fs.Parse(args); err != nil {
+	if err := parseArgs(fs, args); err != nil {
+		return 2
+	}
+	if fs.NArg() != 1 {
+		fmt.Fprintln(stderr, "backup ls: ID is required")
 		return 2
 	}
 	c, err := newClient(&g)
@@ -91,12 +95,7 @@ func backupLs(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "backup ls: %v\n", err)
 		return 1
 	}
-	var list []apitypes.BackupInfo
-	if fs.NArg() == 1 {
-		list, err = c.ListBackups(context.Background(), fs.Arg(0))
-	} else {
-		list, err = c.ListBackups(context.Background(), "")
-	}
+	list, err := c.ListBackups(context.Background(), fs.Arg(0))
 	if err != nil {
 		return apiError(stderr, "backup ls", err)
 	}
@@ -112,7 +111,7 @@ func backupDiscover(args []string, stdout, stderr io.Writer) int {
 	addGlobalFlags(fs, &g)
 	target := fs.String("target", "", "backup target name")
 	prefix := fs.String("prefix", "", "object key prefix")
-	if err := fs.Parse(args); err != nil {
+	if err := parseArgs(fs, args); err != nil {
 		return 2
 	}
 	if *target == "" {
@@ -134,16 +133,16 @@ func backupDiscover(args []string, stdout, stderr io.Writer) int {
 // backupRm implements `scactl backup rm BACKUP_ID --target T --deployment ID`:
 // DELETE /v1/backups/{id}?target=&deployment_id=.
 func backupRm(args []string, stdout, stderr io.Writer) int {
-	backupID, rest := splitFirstPositional(args)
 	fs := flag.NewFlagSet("backup rm", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var g globalFlags
 	addGlobalFlags(fs, &g)
 	target := fs.String("target", "", "backup target name")
 	deployment := fs.String("deployment", "", "deployment id")
-	if err := fs.Parse(rest); err != nil {
+	if err := parseArgs(fs, args); err != nil {
 		return 2
 	}
+	backupID := fs.Arg(0)
 	if backupID == "" || *target == "" || *deployment == "" {
 		fmt.Fprintln(stderr, "backup rm: BACKUP_ID, --target and --deployment are required")
 		return 2
@@ -163,7 +162,6 @@ func backupRm(args []string, stdout, stderr io.Writer) int {
 // backupVerify implements `scactl backup verify ID --backup-id B --target T
 // --key-file F`: POST /v1/deployments/{id}/backups/verify.
 func backupVerify(args []string, stdout, stderr io.Writer) int {
-	id, rest := splitFirstPositional(args)
 	fs := flag.NewFlagSet("backup verify", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var g globalFlags
@@ -171,9 +169,10 @@ func backupVerify(args []string, stdout, stderr io.Writer) int {
 	backupID := fs.String("backup-id", "", "backup id")
 	target := fs.String("target", "", "backup target name")
 	keyFile := fs.String("key-file", "", "path to the sealed key file")
-	if err := fs.Parse(rest); err != nil {
+	if err := parseArgs(fs, args); err != nil {
 		return 2
 	}
+	id := fs.Arg(0)
 	if id == "" || *backupID == "" || *target == "" || *keyFile == "" {
 		fmt.Fprintln(stderr, "backup verify: ID, --backup-id, --target and --key-file are required")
 		return 2
@@ -217,7 +216,7 @@ func restoreCmd(args []string, stdout, stderr io.Writer) int {
 	var envs multiFlag
 	fs.Var(&envs, "env", "env override K=V (repeatable)")
 	memory := fs.String("memory", "", "memory override, e.g. 512m")
-	if err := fs.Parse(args); err != nil {
+	if err := parseArgs(fs, args); err != nil {
 		return 2
 	}
 	if *deploymentID == "" || *target == "" || *backupID == "" || *source == "" || *keyFile == "" {
