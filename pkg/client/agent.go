@@ -140,7 +140,7 @@ func (c *Client) Decommission(ctx context.Context, confirmAgentID string) (*apit
 // AgentLogs streams the agent's own logs (guide §10.4), addressed as
 // container id "agent". See Logs for the options.
 func (c *Client) AgentLogs(ctx context.Context, o LogOptions) (<-chan apitypes.LogLine, error) {
-	return c.Logs(ctx, "agent", o)
+	return c.streamLogs(ctx, "/v1/agent/logs", o)
 }
 
 // LogOptions controls a log stream (guide §15.1).

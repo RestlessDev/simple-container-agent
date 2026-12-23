@@ -19,8 +19,12 @@ import (
 // to stop. When o.Follow is true the request uses Accept:
 // text/event-stream and the client reconnects from the last timestamp.
 func (c *Client) Logs(ctx context.Context, id string, o LogOptions) (<-chan apitypes.LogLine, error) {
+	return c.streamLogs(ctx, "/v1/deployments/"+id+"/logs", o)
+}
+
+func (c *Client) streamLogs(ctx context.Context, path string, o LogOptions) (<-chan apitypes.LogLine, error) {
 	q := logQuery(o)
-	req, err := http.NewRequestWithContext(ctx, "GET", c.baseURL+"/v1/deployments/"+id+"/logs?"+q.Encode(), nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", c.baseURL+path+"?"+q.Encode(), nil)
 	if err != nil {
 		return nil, err
 	}

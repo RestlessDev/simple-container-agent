@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"net/url"
+	"strconv"
 	"time"
 
 	"github.com/RestlessDev/simple-container-agent/pkg/apitypes"
@@ -178,16 +179,16 @@ func (c *Client) RedeployDeployment(ctx context.Context, id string, pull bool) (
 	return &out, nil
 }
 
-// DeleteDeployment deletes a deployment (guide §11.4). With
-// WithPurgeVolumes(true), volumes are purged.
+// DeleteDeployment deletes a deployment (guide §11.4) and its volumes,
+// unless WithPurgeVolumes(false) keeps them.
 func (c *Client) DeleteDeployment(ctx context.Context, id string, opts ...CallOption) (*apitypes.Operation, error) {
 	co := &callOpts{}
 	for _, o := range opts {
 		o(co)
 	}
 	q := url.Values{}
-	if co.purgeVolumes {
-		q.Set("purge_volumes", "true")
+	if co.purgeVolumes != nil {
+		q.Set("purge_volumes", strconv.FormatBool(*co.purgeVolumes))
 	}
 	var out apitypes.Operation
 	if err := c.do(ctx, "DELETE", "/v1/deployments/"+id, q, nil, &out, opts...); err != nil {

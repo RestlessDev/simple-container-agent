@@ -182,8 +182,8 @@ func TestUpgrade_RequestShape(t *testing.T) {
 	}
 }
 
-// TestAgentLogs_RequestShape verifies GET /agent/logs maps to the agent
-// container id.
+// TestAgentLogs_RequestShape verifies that the agent's own logs come
+// from GET /agent/logs, not from a deployment named "agent".
 func TestAgentLogs_RequestShape(t *testing.T) {
 	var gotPath string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -197,7 +197,7 @@ func TestAgentLogs_RequestShape(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if gotPath != "/v1/deployments/agent/logs" {
+	if gotPath != "/v1/agent/logs" {
 		t.Fatalf("path = %q", gotPath)
 	}
 	ll, ok := <-ch

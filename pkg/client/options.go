@@ -48,7 +48,7 @@ type callOpts struct {
 	idempotencyKey string
 	wait           bool
 	service        string
-	purgeVolumes   bool
+	purgeVolumes   *bool
 }
 
 // WithIdempotencyKey sets the X-SCA-Idempotency-Key header.
@@ -67,7 +67,8 @@ func WithService(s string) CallOption {
 	return func(o *callOpts) { o.service = s }
 }
 
-// WithPurgeVolumes makes DeleteDeployment purge the deployment's volumes.
+// WithPurgeVolumes tells DeleteDeployment whether to purge the
+// deployment's volumes. Without it the agent purges them.
 func WithPurgeVolumes(b bool) CallOption {
-	return func(o *callOpts) { o.purgeVolumes = b }
+	return func(o *callOpts) { o.purgeVolumes = &b }
 }
