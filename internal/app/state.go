@@ -30,7 +30,7 @@ type deploymentState struct {
 
 // List returns the deployment summaries, filtered and paginated.
 func (s deploymentState) List(ctx context.Context, f deployments.ListFilter) ([]apitypes.DeploymentSummary, string, error) {
-	deps, err := s.st.ListDeployments(ctx, state.DeploymentFilter{State: f.State, Desired: f.State})
+	deps, err := s.st.ListDeployments(ctx, state.DeploymentFilter{State: f.State})
 	if err != nil {
 		return nil, "", err
 	}
@@ -49,16 +49,9 @@ func (s deploymentState) List(ctx context.Context, f deployments.ListFilter) ([]
 		}
 		out = append(out, sum)
 	}
-	// Cursor pagination: the cursor is the last deployment_id.
-	start := 0
-	if f.Cursor != "" {
-		for i, sum := range out {
-			if sum.DeploymentID == f.Cursor {
-				start = i + 1
-				break
-			}
-		}
-	}
+	// Cursor pagination: the cursor is the last deployment_id, which may
+	// have been deleted since.
+	start := sort.Search(len(out), func(i int) bool { return out[i].DeploymentID > f.Cursor })
 	if f.Limit > 0 && start+f.Limit < len(out) {
 		next := out[start+f.Limit-1].DeploymentID
 		return out[start : start+f.Limit], next, nil
