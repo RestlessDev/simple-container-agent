@@ -726,6 +726,122 @@ test_auto_updates_on_unless_declined() {
 	sca_teardown
 }
 
+# sca_feature reads one features.<name> value from the rendered config.
+sca_feature() {
+	sed -n "s/^  $1: //p" "$sca_sandbox/etc/scagent/config.yaml"
+}
+
+# sca_feature_run parses args the way install.sh does and renders the config.
+sca_feature_run() {
+	mkdir -p "$sca_sandbox/etc/scagent"
+	sca_parse_flags "$@"
+	sca_apply_env
+	sca_validate_input
+	sca_render_config
+}
+
+test_enable_features_flag() {
+	sca_begin test_enable_features_flag
+	sca_sandbox
+	sca_source_lib
+	sca_feature_run --enable-features allow_setuid,image_builds
+	sca_assert_eq "$(sca_feature allow_setuid)" "true"
+	sca_assert_eq "$(sca_feature image_builds)" "true"
+	sca_assert_eq "$(sca_feature exec)" "false"
+	sca_assert_eq "$(sca_feature nested_containers)" "false"
+	sca_assert_eq "$(sca_feature host_restarts)" "true"
+	sca_ok
+	sca_teardown
+}
+
+test_enable_features_env_and_flag_wins() {
+	sca_begin test_enable_features_env_and_flag_wins
+	sca_sandbox
+	sca_source_lib
+	SCA_FEATURES="allow_setuid, image_builds"
+	sca_feature_run
+	sca_assert_eq "$(sca_feature allow_setuid)" "true"
+	sca_assert_eq "$(sca_feature image_builds)" "true"
+	sca_assert_eq "$(sca_feature exec)" "false"
+	sca_assert_eq "$(sca_feature nested_containers)" "false"
+	rm "$sca_sandbox/etc/scagent/config.yaml"
+	sca_feature_run --enable-features exec
+	unset SCA_FEATURES
+	sca_assert_eq "$(sca_feature exec)" "true"
+	sca_assert_eq "$(sca_feature allow_setuid)" "false"
+	sca_ok
+	sca_teardown
+}
+
+test_features_off_unless_named() {
+	sca_begin test_features_off_unless_named
+	sca_sandbox
+	sca_source_lib
+	sca_feature_run
+	for f in exec allow_setuid nested_containers image_builds; do
+		sca_assert_eq "$f=$(sca_feature "$f")" "$f=false"
+	done
+	sca_ok
+	sca_teardown
+}
+
+test_enable_features_unknown_name_fails() {
+	sca_begin test_enable_features_unknown_name_fails
+	sca_sandbox
+	sca_source_lib
+	for bad in allow_setuid,sudo '*' Exec; do
+		rc=0
+		(sca_feature_run --enable-features "$bad") > "$sca_sandbox/err.log" 2>&1 || rc=$?
+		sca_assert_eq "$bad exit $rc" "$bad exit 1"
+		sca_assert_contains "$(cat "$sca_sandbox/err.log")" "unknown feature '${bad#allow_setuid,}'"
+		sca_assert_contains "$(cat "$sca_sandbox/err.log")" "image_builds"
+		sca_assert_no_file "$sca_sandbox/etc/scagent/config.yaml"
+	done
+	rc=0
+	(sca_parse_flags --enable-features) 2>/dev/null || rc=$?
+	sca_assert_eq "$rc" "2"
+	sca_ok
+	sca_teardown
+}
+
+test_enable_features_leaves_existing_config() {
+	sca_begin test_enable_features_leaves_existing_config
+	sca_sandbox
+	sca_source_lib
+	mkdir -p "$sca_sandbox/etc/scagent"
+	printf 'features:\n  allow_setuid: false\n' > "$sca_sandbox/etc/scagent/config.yaml"
+	before=$(cat "$sca_sandbox/etc/scagent/config.yaml")
+	out=$(sca_feature_run --enable-features allow_setuid 2>&1)
+	sca_assert_eq "$(cat "$sca_sandbox/etc/scagent/config.yaml")" "$before"
+	sca_assert_contains "$out" "config.yaml exists"
+	sca_assert_contains "$out" "allow_setuid not turned on"
+	sca_ok
+	sca_teardown
+}
+
+# The names the option accepts are exactly the switches in the template.
+test_known_features_match_template() {
+	sca_begin test_known_features_match_template
+	sca_sandbox
+	sca_source_lib
+	tmpl=$(sed -n '/^features:/,$s/^  \([a-z_]*\): \(true\|false\)$/\1/p' "$sca_etc_dir/config.yaml.tmpl" | sort | tr '\n' ' ')
+	known=$(printf '%s\n' $sca_known_features | sort | tr '\n' ' ')
+	sca_assert_eq "$known" "$tmpl"
+	sca_ok
+	sca_teardown
+}
+
+test_dry_run_lists_features() {
+	sca_begin test_dry_run_lists_features
+	sca_sandbox
+	sca_source_lib
+	sca_parse_flags --dry-run --enable-features image_builds
+	sca_apply_env
+	sca_assert_contains "$(sca_dry_run)" "local features: image_builds"
+	sca_ok
+	sca_teardown
+}
+
 test_auto_updates_on_unless_declined
 test_builder_apparmor_profile_installed_where_apparmor_exists
 test_preflight_rejects_non_root
@@ -755,6 +871,13 @@ test_release_base_must_be_https
 test_piped_install_bootstraps_bundle
 test_release_host_dropin_allows_upgrades
 test_configure_podman_writes_full_storage_conf
+test_enable_features_flag
+test_enable_features_env_and_flag_wins
+test_features_off_unless_named
+test_enable_features_unknown_name_fails
+test_enable_features_leaves_existing_config
+test_known_features_match_template
+test_dry_run_lists_features
 
 printf '\n%d tests, %d failed\n' "$sca_tests_run" "$sca_tests_failed"
 [ "$sca_tests_failed" -eq 0 ]
