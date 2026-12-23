@@ -51,9 +51,14 @@ func purgeOnCleanup(t *testing.T, id string) {
 		c := cFor(t)
 		waitAgentUp(t, c)
 		op, err := c.DeleteDeployment(context.Background(), id, client.WithPurgeVolumes(true))
+		// Another operation may be running; the API says to retry after it.
+		for end := time.Now().Add(90 * time.Second); err != nil && strings.Contains(err.Error(), "operation_in_progress") && time.Now().Before(end); {
+			time.Sleep(time.Second)
+			op, err = c.DeleteDeployment(context.Background(), id, client.WithPurgeVolumes(true))
+		}
 		if err != nil {
 			if !strings.Contains(err.Error(), "not_found") {
-				t.Logf("cleanup of %s: %v", id, err)
+				t.Errorf("cleanup of %s: %v", id, err) // it would disturb later tests
 			}
 			return
 		}

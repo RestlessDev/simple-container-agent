@@ -112,34 +112,19 @@ func TestPusher_Retries5xxWithBackoff(t *testing.T) {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	done := make(chan struct{})
-	go func() { p.Run(ctx); close(done) }()
-	clk.BlockUntil(1)
-	clk.Advance(30 * time.Second) // first POST fails (500), queued
-	deadline := time.Now().Add(2 * time.Second)
-	for calls.Load() < 1 {
-		if time.Now().After(deadline) {
-			t.Fatal("first POST never happened")
-		}
-		time.Sleep(10 * time.Millisecond)
+	// Drive the ticks directly: moving the fake clock before Run had queued
+	// the failed batch would date its backoff after the next tick.
+	ctx := context.Background()
+	p.tick(ctx) // the POST fails (500) and is queued
+	if calls.Load() != 1 {
+		t.Fatalf("calls = %d, want 1", calls.Load())
 	}
-	clk.Advance(30 * time.Second) // next tick: backoff (1 s) has elapsed, retry succeeds
-	deadline = time.Now().Add(2 * time.Second)
-	for calls.Load() < 3 {
-		if time.Now().After(deadline) {
-			t.Fatal("retry never happened")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	// Call 1 failed (500), call 2 is the retry (200), call 3 is the new
-	// current batch of the same tick (200).
+	clk.Advance(30 * time.Second) // the backoff (1 s) has elapsed
+	p.tick(ctx)
+	// Call 2 is the retry, call 3 the new batch of the same tick.
 	if calls.Load() != 3 {
 		t.Fatalf("calls = %d, want 3", calls.Load())
 	}
-	cancel()
-	<-done
 }
 
 func TestPusher_Drops4xx(t *testing.T) {

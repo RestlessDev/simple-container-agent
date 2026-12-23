@@ -29,6 +29,7 @@ SCA_SMOKE_LEVEL="${SCA_SMOKE_LEVEL:-2}"  # 0 boot, 1 agent+API, 2 +registration/
 KEEP_VM="${KEEP_VM:-0}"                  # 1 = `test` does not destroy the VM afterwards
 FAKECP_PORT="${FAKECP_PORT:-9443}"
 FAKECP_ADMIN_PORT="${FAKECP_ADMIN_PORT:-9444}"
+REGISTRY_MIRROR="${REGISTRY_MIRROR:-}"      # e.g. mirror.gcr.io: tried before Docker Hub, which limits anonymous pulls
 RELEASE_PORT="${RELEASE_PORT:-9445}"     # HTTPS server of release-install
 # The operator host CIDR to keep reachable (SSH/API) after the agent's
 # fail-closed firewall comes up on registration. On the libvirt default
@@ -258,9 +259,15 @@ cmd_build() {
   return 0
 }
 
+set_registry_mirror() {
+  [ -n "$REGISTRY_MIRROR" ] || return 0
+  printf '[[registry]]\nlocation = "docker.io"\n[[registry.mirror]]\nlocation = "%s"\n' "$REGISTRY_MIRROR" |
+    ssh_vm 'sudo mkdir -p /etc/containers/registries.conf.d && sudo tee /etc/containers/registries.conf.d/50-sca-test-mirror.conf >/dev/null'
+}
 cmd_install() { # install the built agent into the VM using the real installer
   [ -x "$BIN_DIR/scagent" ] || { warn "no scagent binary built - skipping install"; return 0; }
   [ -f "$CODE_DIR/install/install.sh" ] || { warn "install/install.sh not written yet (task 42) - skipping install"; return 0; }
+  set_registry_mirror
   log "copying binary and installer to VM"
   scp_vm "$BIN_DIR/scagent" "$VM_USER@$(vm_ip):/tmp/scagent"
   ssh_vm 'rm -rf /tmp/sca-install && mkdir -p /tmp/sca-install'
@@ -306,6 +313,7 @@ PY
   srv=$!
   trap "kill $srv 2>/dev/null || true" EXIT
   base="https://$host:$RELEASE_PORT"
+  set_registry_mirror
   wait_for 15 "release server" curl -fsS --cacert "$tls/cert.pem" -o /dev/null "$base/SHA256SUMS"
   ssh_vm "printf %s '${SCA_FEATURES:-}' | sudo tee /etc/sca-test-features >/dev/null"
   ssh_vm "curl -fsSL $base/install.sh | sudo env SCA_DATA_DEVICE=/dev/disk/by-id/virtio-scadata SCA_ADMIN_SSH_CIDRS='$HOST_ADMIN_CIDR' ${SCA_ALLOW_DIRECT_ENV:-} ${SCA_INSECURE_CP_ENV:-} SCA_FEATURES='${SCA_FEATURES:-}' sh -s -- --release-base $base --yes --no-register" || rc=1
