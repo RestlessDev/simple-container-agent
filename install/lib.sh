@@ -1,3 +1,4 @@
+# shellcheck shell=sh
 # SPDX-License-Identifier: Apache-2.0
 #
 # lib.sh — the step functions of the scagent installer (task 42). POSIX
@@ -243,8 +244,8 @@ sca_check_clock() {
 
 # --- packages ----------------------------------------------------------
 
-# sca_install_packages installs the runtime packages. On Ubuntu 22.04 the
-# distro Podman is too old; fail unless --allow-old-podman.
+# sca_install_packages installs the runtime packages. On Ubuntu 22.04 and
+# Debian 12 the distro Podman is too old; fail unless --allow-old-podman.
 sca_install_packages() {
 	# Fresh cloud images often ship without package lists.
 	export DEBIAN_FRONTEND=noninteractive
@@ -272,14 +273,14 @@ sca_apt_install() {
 }
 
 # sca_check_podman_version verifies Podman >= 4.9, failing on Ubuntu
-# 22.04 unless --allow-old-podman.
+# 22.04 and Debian 12 unless --allow-old-podman.
 sca_check_podman_version() {
 	pver=$(sca_podman_version)
 	if sca_version_lt "$pver" "4.9"; then
 		if [ "$sca_allow_old_podman" -eq 1 ]; then
 			sca_warn "Podman $pver is older than 4.9; continuing with --allow-old-podman"
 		else
-			sca_fail "Podman $pver is too old (need >= 4.9). On Ubuntu 22.04 install a newer Podman (e.g. from the Kubic repo) or pass --allow-old-podman"
+			sca_fail "Podman $pver is too old (need >= 4.9). Use Ubuntu 24.04, install a newer Podman or pass --allow-old-podman"
 		fi
 	fi
 }
@@ -299,6 +300,7 @@ sca_version_lt() {
 	[ "$a" = "$b" ] && return 1
 	# shellcheck disable=SC2046
 	set -- $(printf '%s\n%s\n' "$a" "$b" | awk -F. '{ for (i=1;i<=NF;i++) printf "%03d%s", $i, (i==NF?"\n":".") }')
+	# shellcheck disable=SC3012 # not POSIX, but dash and bash have it
 	[ "$1" \< "$2" ]
 }
 
@@ -480,7 +482,7 @@ sca_fstab_add() {
 # podman.socket.
 #
 # storage.conf is written whole, not as a storage.conf.d drop-in: Podman
-# 4.9 (Ubuntu 24.04, Debian 12) does not read storage.conf.d, and the
+# 4.9 (Ubuntu 24.04) does not read storage.conf.d, and the
 # graph root must be under /var/lib/scagent so volumes land on the XFS
 # project-quota filesystem. An existing storage.conf that is not ours is
 # kept as storage.conf.scagent-orig (uninstall puts it back).
@@ -507,7 +509,7 @@ sca_configure_podman() {
 # cannot mount a named volume into an idmapped container and container
 # creation fails ('wrong fs type, bad option' from the volume mount).
 sca_provision_subid() {
-	local range_start=200000 range_size=65536
+	range_start=200000 range_size=65536
 	if [ "$sca_dry_run" -eq 1 ]; then
 		sca_log "  would provision containers subuid/subgid range"
 		return 0
@@ -517,7 +519,7 @@ sca_provision_subid() {
 			sca_run useradd -r -M -s /usr/sbin/nologin containers
 	fi
 	# Insert (or refresh) the containers range in subuid/subgid.
-	local subuid="${sca_root:-}/etc/subuid" subgid="${sca_root:-}/etc/subgid"
+	subuid="${sca_root:-}/etc/subuid" subgid="${sca_root:-}/etc/subgid"
 	[ -f "$subuid" ] || : > "$subuid"
 	[ -f "$subgid" ] || : > "$subgid"
 	if ! grep -q "^containers:" "$subuid" 2>/dev/null; then

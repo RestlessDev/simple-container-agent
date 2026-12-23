@@ -114,7 +114,7 @@ sca_teardown() {
 
 # sca_source_lib sources lib.sh with the sandbox paths.
 sca_source_lib() {
-	sca_self_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+	sca_self_dir=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 	# shellcheck source=../lib.sh
 	. "$sca_self_dir/lib.sh"
 	sca_units_dir=$sca_self_dir/units
@@ -633,7 +633,7 @@ test_release_host_dropin_allows_upgrades() {
 test_piped_install_bootstraps_bundle() {
 	sca_begin test_piped_install_bootstraps_bundle
 	sca_sandbox
-	repo=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+	repo=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
 	mirror=$sca_sandbox/mirror
 	mkdir -p "$mirror"
 	( cd "$repo" && tar -czf "$mirror/scagent-installer.tar.gz" install/install.sh install/lib.sh install/etc install/units )

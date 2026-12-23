@@ -48,10 +48,11 @@ sh-check:
 install-test:
 	sh install/test/install_test.sh
 
-# Shellcheck if installed (prints a skip message otherwise).
+# Shellcheck if installed (prints a skip message otherwise). The scripts
+# share variables with lib.sh, which SC2034 and SC2154 do not see.
 lint-sh:
 	@if command -v shellcheck >/dev/null 2>&1; then \
-		shellcheck install/*.sh install/test/*.sh; \
+		shellcheck -S warning -e SC2034,SC2154 install/*.sh install/test/*.sh; \
 	else \
 		echo "shellcheck not installed, skipped"; \
 	fi

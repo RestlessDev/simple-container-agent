@@ -23,3 +23,12 @@ linters:
         - name: package-comments
   exclusions:
     generated: lax
+    rules:
+      - path: _test\.go$ # fixtures: temp files and commands the test builds itself
+        linters: [gosec]
+
+# The linter first ran in CI after this commit and found about 470 older
+# issues. Only lines changed since then are checked; drop this once the
+# older ones are gone.
+issues:
+  new-from-rev: 05f9dfb1a1e1dc9e40224b3a2c0c01d707791859

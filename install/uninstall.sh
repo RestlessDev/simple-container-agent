@@ -6,7 +6,7 @@
 
 set -eu
 
-sca_self_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+sca_self_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 # shellcheck source=lib.sh
 . "$sca_self_dir/lib.sh"
 

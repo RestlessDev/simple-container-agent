@@ -96,7 +96,7 @@ sca_entry() {
 	# Resolve the script's own directory so lib.sh and the templates are
 	# found whether the script runs from a checkout or a bundle. When
 	# piped into sh there is no such directory: bootstrap instead.
-	sca_self_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+	sca_self_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 	if [ ! -f "$sca_self_dir/lib.sh" ] || [ ! -d "$sca_self_dir/units" ]; then
 		sca_bootstrap "$@"
 		return
